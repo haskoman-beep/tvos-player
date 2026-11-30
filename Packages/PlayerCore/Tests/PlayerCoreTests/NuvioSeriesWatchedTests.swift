@@ -497,9 +497,10 @@ private func book(_ entries: [WatchProgress]) -> (String) -> WatchProgress? {
     #expect(first.count == NuvioSeriesWatched.retriesPerPass && first.map(\.id) == ["tt101", "tt102"])
     now += NuvioSeriesWatched.retryGap
     #expect(s.seriesRetries(now: now, entry: book(marks)).map(\.id) == ["tt103", "tt101"])   // fewest lookups first
-    // Each mark goes after `maxRetries` lookups handed out (plus the one at the mark).
+    // Each mark gets `maxRetries` lookups handed out (plus the one at the mark), then stays without more.
     for _ in 0..<20 { now += NuvioSeriesWatched.retryGap; _ = s.seriesRetries(now: now, entry: book(marks)) }
-    #expect(s.pendingSeries.isEmpty)
+    #expect(s.pendingSeries.count == 3 && s.pendingSeries.allSatisfy { $0.retries == NuvioSeriesWatched.maxRetries })
+    #expect(s.seriesRetries(now: now + NuvioSeriesWatched.retryGap, entry: book(marks)).isEmpty)
     // At most `maxPending`, the oldest go; and none after `pendingMaxAge`.
     var c = chosen()
     for i in 0..<(NuvioSeriesWatched.maxPending + 5) {
@@ -1052,5 +1053,20 @@ private final class EchoNuvio: NuvioSyncAPI, @unchecked Sendable {
         now += NuvioSeriesWatched.retryGap
         handedOut += s.seriesRetries(now: now, entry: book([marker()])).count
     }
-    #expect(handedOut == NuvioSeriesWatched.maxRetries && s.pendingSeries.isEmpty)
+    #expect(handedOut == NuvioSeriesWatched.maxRetries && s.pendingSeries.map(\.retries) == [6])
+    // Round 7, item 2: the sixth lookup handed out may still run and end unreachable: that cannot note the mark
+    // again with a fresh count; the exhausted mark stays, without lookups, until it ages out.
+    #expect(s.noteLookedUpSeries(marker(), current: marker(), meta: nil, generation: s.generation, now: now).outcome
+        == .unreachable)
+    #expect(s.pendingSeries.map(\.retries) == [6] && s.pendingSeries.first?.notedAt == t0)
+    now += NuvioSeriesWatched.retryGap
+    #expect(s.seriesRetries(now: now, entry: book([marker()])).isEmpty && s.pendingSeries.count == 1)
+    // The series marked again after it was noted starts over.
+    var again = s
+    let remark = marker(at: now)
+    again.notePendingSeries(remark, now: now)
+    #expect(again.pendingSeries.map(\.retries) == [0] && again.pendingSeries.first?.notedAt == now)
+    // Aged out: gone.
+    let aged = t0.addingTimeInterval(NuvioSeriesWatched.pendingMaxAge + 1)
+    #expect(s.seriesRetries(now: aged, entry: book([marker()])).isEmpty && s.pendingSeries.isEmpty)
 }
