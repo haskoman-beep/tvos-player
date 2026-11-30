@@ -271,7 +271,7 @@ extension AppModel {
         notice = other ? NuvioTexts.otherAccount : NuvioTexts.signedIn
         if !kept { lastError = NuvioTexts.keychainFailed }
         RemoteLog.info("sync", "nuvio Anmeldung: ok" + (other ? " · anderes Konto, Stand zurückgesetzt" : ""))
-        if st.profileIndex != nil { await syncNuvio(.full, reason: "anmeldung") }
+        if st.profileIndex != nil { await syncNuvio(.full, reason: "anmeldung", firstOnly: true) }
         else { h.profileRequest += 1 }
     }
 
@@ -331,8 +331,9 @@ extension AppModel {
     /// T9: one pass for the active profile. While one runs for it, the request is merged into one more pass. A
     /// pass whose profile is no longer active when it ends does not touch the active one (its outbox waits on disk).
     /// `NuvioPassGate` is checked before the first suspension; the foreground interval is applied by
-    /// `nuvioForegroundPass` before it calls this.
-    func syncNuvio(_ mode: NuvioSyncMode = .full, reason: String, manual: Bool = false) async {
+    /// `nuvioForegroundPass` before it calls this. `firstOnly`: the call returns after its own pass; what follows
+    /// (chained series passes, merged requests) goes on in a task of its own, still as the one runner of the profile.
+    func syncNuvio(_ mode: NuvioSyncMode = .full, reason: String, manual: Bool = false, firstOnly: Bool = false) async {
         let h = NuvioHolder.shared, owner = profile.id
         guard nuvioSession != nil else { return }
         let due = nuvioState(for: owner).outbox.isDue(now: Date(), force: false)
@@ -343,8 +344,23 @@ extension AppModel {
             return
         }
         h.running.insert(owner)
-        var next: NuvioPassRequest? = request
+        await nuvioPasses(request, owner: owner, firstOnly: firstOnly)
+    }
+
+    /// The passes of one runner (`NuvioHolder.running` holds `owner` until the last ends).
+    private func nuvioPasses(_ first: NuvioPassRequest, owner: UUID, firstOnly: Bool) async {
+        let h = NuvioHolder.shared
+        var next: NuvioPassRequest? = first
+        var done = 0
         while let job = next {
+            if firstOnly, done > 0 {
+                // Review of A8, round 7, item 3: the sign-in waits for its first pass only (with the 2 s pauses a
+                // series chain could hold the phone commands for half a minute); `running` stays set meanwhile, so
+                // no second runner starts and new requests merge into `again` as before.
+                Task { await self.nuvioPasses(job, owner: owner, firstOnly: false) }
+                return
+            }
+            done += 1
             // A chained series pass waits a moment first (review of A8, round 6, item 5); a cancelled sleep just ends
             // early, the checks below decide as for every pass.
             if NuvioPushChain.pausesBefore(reason: job.reason) { try? await Task.sleep(for: NuvioPushChain.pause) }
