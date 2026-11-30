@@ -6,9 +6,10 @@ import Foundation
 /// addendum A8); a series with nothing plausible to send queues nothing, counted in the log.
 ///
 /// Episode rule: season ≥ 1 and episode ≥ 1 (specials and episode 0 are left out), one entry per (season, episode),
-/// and aired: a readable `released` date at or before now, or no readable date while a later episode in
-/// (season, episode) order has a readable date at or before now (a gap in the dates is filled; an undated tail,
-/// usually announced episodes, is not). Length: the episode's own runtime, else the series' typical runtime.
+/// and aired: a plausible `released` date at or before now, or no plausible date while a later episode in
+/// (season, episode) order has a plausible date at or before now (a gap in the dates is filled; an undated tail,
+/// usually announced episodes, is not). A date before `earliestAired` (a placeholder such as 0001-01-01, or the epoch
+/// itself) counts as no date. Length: the episode's own runtime, else the series' typical runtime.
 ///
 /// Already watched episodes are sent again: the push is an upsert where the newest `last_watched` wins, and the book
 /// cannot tell which finished episodes the account already has (a local one may never have gone out).
@@ -17,7 +18,7 @@ import Foundation
 /// not the time of the mark. The account's progress snapshot holds only the newest 200 rows; a long series stamped
 /// with the mark time would push every older in-progress title out of it for other devices and fresh sign-ins. An
 /// episode without a plausible date of its own takes the one of the nearest earlier dated episode, else of the nearest
-/// later one; the time is never later than the mark. Accepted: a newer row the account already holds for an episode
+/// later one; the time is never later than the mark, and an episode that aired after the mark is not sent at all. Accepted: a newer row the account already holds for an episode
 /// (a progress row) stays the newer one there. Everything local (the book's marker, the latest-wins decisions in the
 /// outbox, tombstones) keeps deciding with the mark time; the air instant is only what is sent.
 public enum NuvioSeriesWatched {
@@ -31,9 +32,13 @@ public enum NuvioSeriesWatched {
         public var aired: Date?
     }
 
-    /// Air instants before this (1 Jan 1950 UTC) are taken as broken data, not as the time to send: the episode
-    /// still counts as aired, its time comes from a neighbour.
-    public static let earliestAired = Date(timeIntervalSince1970: -631_152_000)
+    /// The first plausible air instant, 1970-01-02T00:00:00Z (review of A8, round 6, item 2). A date before it is
+    /// taken as no date at all (placeholders such as 0001-01-01, 1900-01-01 or 1970-01-01T00:00:00Z): it neither
+    /// counts as aired nor pulls undated episodes before it in, the gap rule decides, and its time comes from a
+    /// neighbour. Every instant sent is at or after it, so `last_watched` is always a positive epoch ms. Accepted: a
+    /// series that aired entirely before 1970 has no plausible date and is not sent (counted "ohne
+    /// Ausstrahlungsdatum").
+    public static let earliestAired = Date(timeIntervalSince1970: 86_400)
 
     /// What to do with a marked entry.
     public enum Start: Equatable, Sendable {
@@ -61,8 +66,8 @@ public enum NuvioSeriesWatched {
     }
 
     /// The aired episodes of the meta by the rule above, in (season, episode) order, each with its air instant: its
-    /// own readable date when it is not before `earliestAired`, else the one of the nearest earlier such episode in
-    /// the list, else of the nearest later one.
+    /// own plausible date (not before `earliestAired`), else the one of the nearest earlier such episode in the list,
+    /// else of the nearest later one.
     public static func episodes(meta: MetaDetail?, now: Date) -> [Episode] {
         guard let meta, let videos = meta.videos else { return [] }
         let series = NuvioWatchedLength.minutes(meta.runtime)
@@ -72,7 +77,8 @@ public enum NuvioSeriesWatched {
         for v in videos {
             guard let s = v.season, let e = v.episode, s >= 1, e >= 1, seen.insert([s, e]).inserted else { continue }
             let date = v.released.flatMap { parse($0.trimmingCharacters(in: .whitespaces)) }
-            let own = date.flatMap { $0 >= earliestAired && $0 <= now ? $0 : nil }
+                .flatMap { $0 >= earliestAired ? $0 : nil }
+            let own = date.flatMap { $0 <= now ? $0 : nil }
             all.append((Episode(season: s, episode: e, minutes: NuvioWatchedLength.minutes(v.runtime) ?? series,
                                 aired: own),
                         date.map { $0 <= now }))
@@ -99,6 +105,22 @@ public enum NuvioSeriesWatched {
             if let d = out[i].aired { later = d } else { out[i].aired = later }
         }
         return out
+    }
+
+    /// Episodes of the meta (season ≥ 1, episode ≥ 1, once each) with a readable date before `earliestAired`: what
+    /// a lookup without any aired episode counts as "ohne Ausstrahlungsdatum" (a series from before 1970).
+    public static func implausiblyDated(meta: MetaDetail?) -> Int {
+        guard let meta, let videos = meta.videos else { return 0 }
+        let parse = DateParser()
+        var seen = Set<[Int]>()
+        var n = 0
+        for v in videos {
+            guard let s = v.season, let e = v.episode, s >= 1, e >= 1, seen.insert([s, e]).inserted,
+                  let d = v.released.flatMap({ parse($0.trimmingCharacters(in: .whitespaces)) }),
+                  d < earliestAired else { continue }
+            n += 1
+        }
+        return n
     }
 
     /// Log line of a series lookup: counts only.
@@ -225,7 +247,9 @@ public struct NuvioSeriesWatchedResult: Equatable, Sendable {
         case queued
         /// Aired episodes, none sendable, at least one for want of a runtime (`noLength`, `noDate`): nothing queued.
         case noLength
-        /// Aired episodes, all with a runtime, none with a plausible air instant (`noDate`): nothing queued.
+        /// Aired episodes, all with a runtime, none with a plausible air instant (`noDate`), or no aired episode while
+        /// `noDate` episodes carry a date before `NuvioSeriesWatched.earliestAired` (a series from before 1970):
+        /// nothing queued.
         case noDate
         /// No aired episode in the meta: nothing queued.
         case noEpisodes
@@ -287,7 +311,11 @@ extension NuvioState {
         }
         forgetPendingSeries(marked.item.id)
         let episodes = NuvioSeriesWatched.episodes(meta: meta, now: now)
-        guard !episodes.isEmpty else { return .init(outcome: .noEpisodes) }
+        guard !episodes.isEmpty else {
+            // Nothing counts as aired: a list whose only dates are implausible (before 1970) says so in the log.
+            let undated = NuvioSeriesWatched.implausiblyDated(meta: meta)
+            return undated > 0 ? .init(outcome: .noDate, noDate: undated) : .init(outcome: .noEpisodes)
+        }
         guard episodes.count <= NuvioOutbox.maxBulk else { return .init(outcome: .tooMany, episodes: episodes.count) }
         let contentID = remoteID(local: marked.item.id, series: true)
         var pushes: [NuvioProgressPush] = []

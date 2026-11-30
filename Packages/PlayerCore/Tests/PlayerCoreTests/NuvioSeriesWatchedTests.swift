@@ -231,10 +231,10 @@ private func ms(_ s: String) -> Int { NuvioMapping.epochMS(ISODate.parse(s)!) }
     let head = meta([video(1, 1, released: nil), video(1, 2, released: "0000-01-01"), video(1, 3, released: "2012-01-01")])
     #expect(NuvioSeriesWatched.episodes(meta: head, now: t0).map { $0.aired.map(NuvioMapping.epochMS) }
             == Array(repeating: ms("2012-01-01T00:00:00Z"), count: 3))
+    // Only implausible dates: none of them counts as aired (review of A8, round 6, item 2).
     let none = meta([video(1, 1, released: "1940-01-01"), video(1, 2, released: nil), video(1, 3, released: "1949-12-31")])
-    let old = NuvioSeriesWatched.episodes(meta: none, now: t0)
-    #expect(pairs(old) == [[1, 1], [1, 2], [1, 3]] && old.allSatisfy { $0.aired == nil })
-    #expect(NuvioSeriesWatched.earliestAired == ISODate.parse("1950-01-01T00:00:00Z"))
+    #expect(NuvioSeriesWatched.episodes(meta: none, now: t0).isEmpty)
+    #expect(NuvioSeriesWatched.earliestAired == Date(timeIntervalSince1970: 86_400))
 }
 
 @Test func nuvioSeriesSendsTheAirInstantNeverAfterTheMark() {
@@ -258,12 +258,12 @@ private func ms(_ s: String) -> Int { NuvioMapping.epochMS(ISODate.parse(s)!) }
     var s = chosen()
     let none = meta([video(1, 1, released: nil), video(1, 2, released: "1940-01-01")])
     let r = s.noteLookedUpSeries(marker(), current: marker(), meta: none, generation: s.generation, now: t0)
-    #expect(r == NuvioSeriesWatchedResult(outcome: .noDate, noDate: 2))
+    #expect(r == NuvioSeriesWatchedResult(outcome: .noDate, noDate: 1))   // the dated one; the undated one is no tail
     #expect(s.outbox.isEmpty)
-    // Mixed with missing runtimes: nothing sendable, both counted.
+    // Missing runtimes do not matter when nothing counts as aired: every implausibly dated episode is counted.
     let mixed = meta(runtime: nil, [video(1, 1, released: "1940-01-01", runtime: "30 min"), video(1, 2, released: "1941-01-01")])
     #expect(s.noteLookedUpSeries(marker(), current: marker(), meta: mixed, generation: s.generation, now: t0)
-            == NuvioSeriesWatchedResult(outcome: .noLength, noLength: 1, noDate: 1))
+            == NuvioSeriesWatchedResult(outcome: .noDate, noDate: 2))
     // A mark that itself is implausibly old sends nothing earlier than 1950.
     let ancient = marker(at: Date(timeIntervalSince1970: -700_000_000))
     let r2 = s.noteLookedUpSeries(ancient, current: ancient, meta: meta([video(1, 1)]), generation: s.generation, now: t0)
@@ -983,4 +983,44 @@ private final class EchoNuvio: NuvioSyncAPI, @unchecked Sendable {
     var empty = chosen()
     let nothing = empty.clearForSignOut()
     #expect(!nothing)
+}
+
+@Test func nuvioSeriesPlaceholderDatesCountAsUndated() {
+    // Item 2: a date before `earliestAired` (1970-01-02T00:00:00Z) is no date at all; the gap rule decides.
+    for placeholder in ["0001-01-01", "1900-01-01", "1970-01-01T00:00:00.000Z", "1970-01-01T23:59:59Z"] {
+        // In the tail: not aired, and the undated announced episodes before it are not sent either.
+        let tail = meta([video(1, 1, released: "2010-03-01"), video(1, 2, released: nil), video(1, 3, released: "TBA"),
+                         video(1, 4, released: placeholder)])
+        #expect(pairs(NuvioSeriesWatched.episodes(meta: tail, now: t0)) == [[1, 1]], "\(placeholder)")
+        var s = chosen()
+        let r = s.noteLookedUpSeries(marker(), current: marker(), meta: tail, generation: s.generation, now: t0)
+        #expect(r == NuvioSeriesWatchedResult(outcome: .queued, queued: 1), "\(placeholder)")
+        #expect(s.outbox.keys == ["tt0903747_s1e1"], "\(placeholder)")
+        // Between aired episodes: filled by the gap rule, sent with a neighbour's date.
+        let gap = meta([video(1, 1, released: "2010-03-01"), video(1, 2, released: placeholder),
+                        video(1, 3, released: "2010-03-15")])
+        var g = chosen()
+        _ = g.noteLookedUpSeries(marker(), current: marker(), meta: gap, generation: g.generation, now: t0)
+        #expect(g.outbox.entry("tt0903747_s1e2")?.push.lastWatched == ms("2010-03-01T00:00:00Z"), "\(placeholder)")
+        #expect(g.outbox.count == 3 && g.outbox.bulkEntries.values.allSatisfy { $0.push.lastWatched > 0 })
+    }
+    // The bound itself is plausible and a positive epoch ms; a second before it is not.
+    #expect(NuvioMapping.epochMS(NuvioSeriesWatched.earliestAired) == 86_400_000)
+    let edge = meta([video(1, 1, released: "1970-01-02"), video(1, 2, released: "1970-01-01T23:59:59Z")])
+    let eps = NuvioSeriesWatched.episodes(meta: edge, now: t0)
+    #expect(pairs(eps) == [[1, 1]] && eps.first?.aired.map(NuvioMapping.epochMS) == 86_400_000)
+}
+
+@Test func nuvioSeriesFromBefore1970QueuesNothingAndIsCounted() {
+    // A real series that aired 1965-1969: every date is before the bound, nothing counts as aired, nothing is
+    // queued, and the lookup settles with the existing "ohne Ausstrahlungsdatum" count (dated episodes only).
+    var s = chosen()
+    s.notePendingSeries(marker(), now: t0)
+    let m = meta([video(1, 1, released: "1965-09-17"), video(1, 2, released: "1965-09-24"), video(1, 3, released: nil),
+                  video(2, 1, released: "1969-12-31T20:00:00.000Z"), video(0, 1, released: "1965-01-01")])
+    #expect(NuvioSeriesWatched.episodes(meta: m, now: t0).isEmpty)
+    let r = s.noteLookedUpSeries(marker(), current: marker(), meta: m, generation: s.generation, now: t0)
+    #expect(r == NuvioSeriesWatchedResult(outcome: .noDate, noDate: 3))
+    #expect(NuvioSeriesWatched.logLine(r) == "nuvio: gesehen ganze Serie ohne Ausstrahlungsdatum · 3 Folgen · 1 übersprungen")
+    #expect(s.outbox.isEmpty && s.pendingSeries.isEmpty)
 }
