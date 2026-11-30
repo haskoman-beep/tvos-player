@@ -146,10 +146,18 @@ struct DetailView: View {
                     let id = imdb
                     Task {
                         let list = await model.streams(type: "movie", id: id)
+                        // Phase 0a.2: parse the sources off the main actor (28.11.: 293/389/672 ms hangs right at
+                        // "Plaketten nach … (618/972 Quellen)"); the pick reuses the parse instead of a second one.
+                        let cached = model.cachedStreams(id: id)
+                        let wantsPick = instantPlayOn
+                        let (final, rankedList) = await Task.detached(priority: .userInitiated) {
+                            () -> (DetailQuality?, [RankedStream]?) in
+                            (cached.flatMap { DetailQuality.from(RankedStream.rank($0)) },
+                             wantsPick ? RankedStream.rank(list) : nil)
+                        }.value
                         // Task 3.7: the final state only adds to a row built from an intermediate result (no jump).
-                        let final = detailQuality(id)
                         best = best.map { $0.adding(final) } ?? final
-                        updateChoice(id, list: list)
+                        updateChoice(id, list: list, ranked: rankedList)
                         if !techBadges.isEmpty { logFirstBadges("Technik") }
                         markLoad(.tech, source: "neu, \(list.count) Quellen")
                         RemoteLog.info("detail", "Plaketten nach \(Int(Date().timeIntervalSince(opened) * 1000)) ms (\(list.count) Quellen)")
