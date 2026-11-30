@@ -825,6 +825,91 @@ private actor Counter {
     #expect(d.state.outbox.entries["tt0000004"]?.attempts == 0 && d.outcome == .partial)
 }
 
+// MARK: Review of A8, item 2: a refused full batch is halved, within a bound
+
+/// A full batch of `NuvioOutbox.maxEntries` films, in batch order `bx0` … `bx199`.
+private func fullOutbox() -> (state: NuvioState, ids: [String]) {
+    var s = chosen()
+    let ids = (0..<NuvioOutbox.maxEntries).map { "bx\($0)" }
+    for (i, cid) in ids.enumerated() { s.outbox.note(push(cid, at: 200 + Double(i)), now: t0) }
+    return (s, ids)
+}
+
+private func pushRequests(_ api: FakeNuvio) -> Int { api.calls.filter { if case .push = $0 { true } else { false } }.count }
+
+@Test func nuvioSyncBisectIsolatesOneRefusedEntryInAFullBatch() async {
+    let (s, ids) = fullOutbox()
+    let api = FakeNuvio()
+    api.refuse = [ids[137]]
+    var r = await run(api, state: s, mode: .pushOnly(force: true))
+    // The full batch, then at most 2 requests per halving level (8 levels for 200), instead of 200 one by one.
+    #expect(pushRequests(api) == 1 + 11)
+    #expect(r.summary.pushed == NuvioOutbox.maxEntries - 1 && r.state.outbox.keys == [ids[137]])
+    #expect(r.state.outbox.entries[ids[137]]?.attempts == 1)
+    #expect(Set(api.pushed.flatMap { $0 }.map(\.contentID)).count == NuvioOutbox.maxEntries - 1)
+    // Alone in the outbox it is refused alone: dropped at the third attempt, as before.
+    for _ in 1..<NuvioOutbox.maxAttempts { r = await run(api, book: r.book, state: r.state, mode: .pushOnly(force: true)) }
+    #expect(r.state.outbox.isEmpty && r.summary.pushDropped == 1)
+}
+
+@Test func nuvioSyncBisectWhenEveryEntryIsRefused() async {
+    let (s, ids) = fullOutbox()
+    let api = FakeNuvio()
+    api.refuse = Set(ids)
+    let r = await run(api, state: s, mode: .pushOnly(force: true))
+    #expect(pushRequests(api) == 1 + NuvioSync.bisectRequests)
+    #expect(r.summary.pushed == 0 && r.state.outbox.entries.count == NuvioOutbox.maxEntries)
+    // Only entries sent alone count an attempt; the rest waits for the next pass without one.
+    let singles = api.calls.filter { $0 == .push(1) }.count
+    let tried = r.state.outbox.entries.values.filter { $0.attempts > 0 }
+    #expect(singles == 10 && tried.count == singles && tried.allSatisfy { $0.attempts == 1 })
+    #expect(r.outcome == .failed(.status(400, code: "22P02")))
+}
+
+@Test func nuvioSyncBisectIsolatesTwoRefusedEntries() async {
+    let (s, ids) = fullOutbox()
+    let api = FakeNuvio()
+    api.refuse = [ids[10], ids[150]]
+    let r = await run(api, state: s, mode: .pushOnly(force: true))
+    // One in each half: both halves are sent, then each is halved on its own; this pair just fits the bound.
+    #expect(pushRequests(api) == 1 + 24)
+    #expect(r.summary.pushed == NuvioOutbox.maxEntries - 2 && r.state.outbox.keys == [ids[10], ids[150]])
+    #expect(r.state.outbox.entries.values.allSatisfy { $0.attempts == 1 })
+}
+
+@Test func nuvioSyncBisectBoundLeavesTheRestForTheNextPass() async {
+    let (s, ids) = fullOutbox()
+    let api = FakeNuvio()
+    let poison = [3, 40, 77, 120, 160, 199].map { ids[$0] }
+    api.refuse = Set(poison)
+    var r = await run(api, state: s, mode: .pushOnly(force: true))
+    #expect(pushRequests(api) == 1 + NuvioSync.bisectRequests)
+    // Not everything settled: good entries still wait, with no attempt counted against them.
+    let waiting = r.state.outbox.entries.filter { !poison.contains($0.key) }
+    #expect(!waiting.isEmpty && waiting.values.allSatisfy { $0.attempts == 0 })
+    #expect(r.state.outbox.entries.values.allSatisfy { $0.attempts <= 1 })
+    // Later passes go on; every accepted entry goes out, every refused one is dropped after its attempts.
+    var passes = 1
+    while !r.state.outbox.isEmpty && passes < 20 {
+        r = await run(api, book: r.book, state: r.state, mode: .pushOnly(force: true))
+        passes += 1
+    }
+    #expect(r.state.outbox.isEmpty)
+    #expect(Set(api.pushed.flatMap { $0 }.map(\.contentID)) == Set(ids).subtracting(poison))
+}
+
+@Test func nuvioSyncBisectStopsAtAServerFailure() async {
+    let (s, ids) = fullOutbox()
+    let api = FakeNuvio()
+    api.refuse = [ids[150]]
+    api.fail = { if case .push(100) = $0 { .status(503, code: nil) } else { nil } }
+    let r = await run(api, state: s, mode: .pushOnly(force: true))
+    // The full batch is refused, its first half meets a 5xx: no further request, no attempt, all stays.
+    #expect(pushRequests(api) == 2)
+    #expect(r.state.outbox.entries.count == NuvioOutbox.maxEntries)
+    #expect(r.state.outbox.entries.values.allSatisfy { $0.attempts == 0 })
+}
+
 // MARK: Review 2: profile, replay, session (findings 8, 10, 18)
 
 @Test func nuvioSyncProfileWithoutIdIsPinnedOnFirstPass() async {

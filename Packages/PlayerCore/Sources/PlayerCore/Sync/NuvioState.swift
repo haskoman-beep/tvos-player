@@ -149,12 +149,14 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
     /// Pulled rows the app could not address (other id schemes, whole-series rows), shown as a number.
     public var skipped = 0
     public var tombstones: [NuvioTombstone] = []
+    /// Whole series marked watched whose episode lookup has not got through yet (review of A8, item 4).
+    public var pendingSeries: [NuvioPendingSeries] = []
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case userID, profileIndex, profileID, progressCursor, watchedCursor, bootstrapDone, lastPullAt, remoteIDs
-        case pendingIDs, bootstrapResume, generation, outbox, staged, skipped, tombstones
+        case pendingIDs, bootstrapResume, generation, outbox, staged, skipped, tombstones, pendingSeries
     }
 
     /// Field by field: an unknown field is ignored, a missing or unreadable one takes its default, one unreadable
@@ -177,6 +179,7 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
         staged = (field(.staged, [Lossy<NuvioStaged>].self) ?? []).compactMap(\.value)
         skipped = field(.skipped, Int.self) ?? 0
         tombstones = (field(.tombstones, [Lossy<NuvioTombstone>].self) ?? []).compactMap(\.value)
+        pendingSeries = (field(.pendingSeries, [Lossy<NuvioPendingSeries>].self) ?? []).compactMap(\.value)
     }
 
     // MARK: Resets
@@ -367,11 +370,15 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
     // MARK: Tombstones (A4)
 
     /// Records a local removal; it replaces an older tombstone of the title. Pending pushes of the title go too
-    /// (they would put back what the user just removed). Beyond `maxTombstones` the oldest go.
+    /// (they would put back what the user just removed), and a series lookup still to retry. Beyond `maxTombstones`
+    /// the oldest go.
     public mutating func tombstone(itemID: String, kind: NuvioTombstone.Kind, at: Date) {
         tombstones.removeAll { $0.itemID == itemID }
         tombstones.append(NuvioTombstone(itemID: itemID, kind: kind, at: at))
-        outbox.remove(contentIDs: Set([itemID] + remoteIDs.filter { $0.local == itemID }.map(\.remote)))
+        let remote = remoteIDs.filter { $0.local == itemID }.map(\.remote)
+        outbox.remove(contentIDs: Set([itemID] + remote))
+        let linked = Set([itemID] + remote + remoteIDs.filter { $0.remote == itemID }.map(\.local))
+        pendingSeries.removeAll { linked.contains($0.itemID) }
         guard tombstones.count > Self.maxTombstones else { return }
         tombstones.sort { $0.at != $1.at ? $0.at < $1.at : $0.itemID < $1.itemID }
         tombstones.removeFirst(tombstones.count - Self.maxTombstones)
@@ -418,13 +425,13 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
 extension NuvioState {
     public var description: String {
         "NuvioState(profileIndex: \(profileIndex.map(String.init) ?? "nil"), bootstrapDone: \(bootstrapDone), "
-            + "outbox: \(outbox.entries.count), staged: \(staged.count), skipped: \(skipped), "
+            + "outbox: \(outbox.count), staged: \(staged.count), skipped: \(skipped), "
             + "tombstones: \(tombstones.count), pendingIDs: \(pendingIDs.count))"
     }
     public var debugDescription: String { description }
     public var customMirror: Mirror {
         Mirror(self, children: ["profileIndex": profileIndex as Any, "bootstrapDone": bootstrapDone,
-                                "outbox": outbox.entries.count, "staged": staged.count, "skipped": skipped,
+                                "outbox": outbox.count, "staged": staged.count, "skipped": skipped,
                                 "tombstones": tombstones.count], displayStyle: .struct)
     }
 }

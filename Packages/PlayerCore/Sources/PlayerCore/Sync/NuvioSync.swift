@@ -290,6 +290,11 @@ public enum NuvioSync {
     public static let maxDeltaPages = 10
     /// No Nuvio call for this long after a 429 that survived the client's retry.
     public static let cooldown: TimeInterval = 5 * 60
+    /// Requests per pass after a refused batch to find the refused entries by halving. One refused entry in a full
+    /// batch of `NuvioOutbox.maxEntries` (200) takes at most 2 per halving level, ⌈log2 200⌉ = 8 levels: 16; the rest
+    /// leaves room for a second one in most cases. A pass then makes at most 25 push requests instead of 201 (one by
+    /// one); what is not settled stays queued, without an attempt, for the next pass.
+    public static let bisectRequests = 24
     /// Title lookups for staged rows: at most this many at a time, and at most `metaPerPass` titles per pass.
     public static let lookupWidth = 4
     public static let metaPerPass = 40
@@ -570,30 +575,72 @@ private struct Pass {
 
     // MARK: Push
 
-    /// Sends the outbox in one batch. A 4xx (not 401/429) for several entries sends them one by one, so one refused
-    /// entry does not block the rest; an entry refused alone counts an attempt (finding 11). Returns the outcome that
-    /// ends the pass (signed out, rate limit, offline, cancelled), or nil; a refusal is kept in `summary.pushError`.
+    /// Sends the outbox in one batch. A 4xx (not 401/429) for several entries halves the refused batch until the
+    /// refused entries stand alone (`isolate`), so one refused entry does not block the rest; an entry refused alone
+    /// counts an attempt (finding 11). Returns the outcome that ends the pass (signed out, rate limit, offline,
+    /// cancelled), or nil; a refusal is kept in `summary.pushError`.
     mutating func push(_ index: Int) async -> NuvioSyncOutcome? {
         let batch = state.outbox.batch().map { NuvioSentPush(key: $0.key, push: $0.entry) }
         guard !batch.isEmpty else { return nil }
         switch await send(index, batch) {
-        case .done: return nil
+        case .done, .failed: return nil
         case .stop(let o): return o
         case .refused(let e):
             summary.pushError = e
             guard batch.count > 1 else { record(.pushRefused(batch[0], at: deps.now())); return nil }
-            for one in batch {
-                switch await send(index, [one]) {
-                case .done: break
-                case .stop(let o): return o
-                case .refused(let e): summary.pushError = e; record(.pushRefused(one, at: deps.now()))
-                }
-            }
-            return nil
+            var budget = NuvioSync.bisectRequests
+            return await isolate(index, batch[...], budget: &budget)
         }
     }
 
-    enum Sent { case done, stop(NuvioSyncOutcome), refused(NuvioError) }
+    /// `group` (two or more entries) holds at least one entry the account refuses: its first half is sent; accepted,
+    /// the refusal lies in the second half, which is split again without sending it whole; refused, the first half
+    /// is split, and the second half is sent on its own. A single entry is always sent alone before its refusal
+    /// counts. At most `budget` requests; what is not settled then stays queued without an attempt (the next pass
+    /// starts over). A failure other than a refusal (5xx …) ends the search for this pass (budget 0).
+    mutating func isolate(_ index: Int, _ group: ArraySlice<NuvioSentPush>, budget: inout Int) async -> NuvioSyncOutcome? {
+        let mid = group.startIndex + group.count / 2
+        let first = group[..<mid], second = group[mid...]
+        switch await probe(index, first, budget: &budget) {
+        case .stop(let o): return o
+        case .halt: return nil
+        case .accepted:
+            if second.count > 1 { return await isolate(index, second, budget: &budget) }
+            return await settle(index, second, budget: &budget)
+        case .refused:
+            if first.count > 1, let o = await isolate(index, first, budget: &budget) { return o }
+            return await settle(index, second, budget: &budget)
+        }
+    }
+
+    /// Sends `group`, not known to be refused, and isolates it when it is.
+    mutating func settle(_ index: Int, _ group: ArraySlice<NuvioSentPush>, budget: inout Int) async -> NuvioSyncOutcome? {
+        switch await probe(index, group, budget: &budget) {
+        case .stop(let o): return o
+        case .accepted, .halt: return nil
+        case .refused: return group.count > 1 ? await isolate(index, group, budget: &budget) : nil
+        }
+    }
+
+    enum Probe { case accepted, refused, halt, stop(NuvioSyncOutcome) }
+
+    /// Sends `group` as one request within `budget`; a single refused entry counts its attempt.
+    mutating func probe(_ index: Int, _ group: ArraySlice<NuvioSentPush>, budget: inout Int) async -> Probe {
+        guard budget > 0, !group.isEmpty else { return .halt }
+        budget -= 1
+        switch await send(index, Array(group)) {
+        case .done: return .accepted
+        case .failed: budget = 0; return .halt
+        case .stop(let o): return .stop(o)
+        case .refused(let e):
+            summary.pushError = e
+            if group.count == 1 { record(.pushRefused(group[group.startIndex], at: deps.now())) }
+            return .refused
+        }
+    }
+
+    /// `failed`: not sent for another reason than a refusal (5xx …), recorded; the entries stay without an attempt.
+    enum Sent { case done, failed, stop(NuvioSyncOutcome), refused(NuvioError) }
 
     mutating func send(_ index: Int, _ batch: [NuvioSentPush]) async -> Sent {
         do {
@@ -607,7 +654,7 @@ private struct Pass {
             if case .status(let code, _) = e, (400..<500).contains(code), code != 401, code != 429 { return .refused(e) }
             record(.pushFailed(at: deps.now()))
             summary.pushError = e
-            return .done
+            return .failed
         }
     }
 

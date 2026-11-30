@@ -347,11 +347,31 @@ extension NuvioState {
     /// Only local plays come here, never pulled entries (plan section 1.6).
     @discardableResult
     public mutating func noteLocal(_ e: WatchProgress, kind: NuvioOutbox.Kind = .progress, now: Date) -> Bool {
-        guard noteLocalAllowed(e) else { return false }
+        noteLocalChange(e, kind: kind, now: now) != .refused
+    }
+
+    /// What `noteLocal` did to the outbox.
+    public enum LocalNote: Equatable, Sendable {
+        /// Not queued (see `noteLocal`).
+        case refused
+        /// A queued key got the report (or kept a newer one): the outbox keys are the same.
+        case updated
+        /// A key not queued before (the oldest playback entry may have gone for it).
+        case added
+    }
+
+    /// `noteLocal`, telling whether the report added a key: the app stores the state at once only then (or for a
+    /// "watched"), without building the key set of a full outbox twice per report (review of A8, item 5).
+    @discardableResult
+    public mutating func noteLocalChange(_ e: WatchProgress, kind: NuvioOutbox.Kind = .progress,
+                                         now: Date) -> LocalNote {
+        guard noteLocalAllowed(e) else { return .refused }
         let series = e.season != nil || ContentKind.isEpisodic(type: e.item.type)
-        guard let p = NuvioMapping.push(e, contentID: remoteID(local: e.item.id, series: series)) else { return false }
+        guard let p = NuvioMapping.push(e, contentID: remoteID(local: e.item.id, series: series)) else { return .refused }
+        let key = NuvioOutbox.key(p)
+        let had = outbox.entry(key) != nil
         outbox.note(p, kind: kind, now: now)
-        return true
+        return !had && outbox.entry(key) != nil ? .added : .updated
     }
 
     /// A local removal ("Aus Weiterschauen entfernen", "als ungesehen") that later pulls must not undo (A4).

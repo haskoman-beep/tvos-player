@@ -391,7 +391,7 @@ final class AppModel {
                 b.markFinished(id: r.id)
                 if let n = r.nextRequest, let s = n.season, let ep = n.episode { b.recordNextUp(id: n.id, item: n.item, season: s, episode: ep) }
             }
-            nuvioNoteWatched(r.id)   // A8: the app's own "watched" goes to Nuvio as watched
+            nuvioNoteWatched(r.id)   // A8: the app's own "watched" goes to Nuvio as watched (never a whole series)
         }
         let previous = scrobbleChain
         scrobbleChain = Task {

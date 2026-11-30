@@ -223,7 +223,7 @@ extension AppModel {
         _ = NuvioHolder.shared.revision
         let s = nuvioState(for: profile.id)
         let time = s.lastPullAt.map { $0.formatted(date: .abbreviated, time: .shortened) }
-        return NuvioTexts.statusLine(lastSync: time, waiting: s.outbox.entries.count, skipped: s.skipped)
+        return NuvioTexts.statusLine(lastSync: time, waiting: s.outbox.count, skipped: s.skipped)
     }
 
     // MARK: Sign-in, profile choice, sign-out
@@ -415,6 +415,15 @@ extension AppModel {
         if reaction.clearProfile { h.profileNames[owner] = nil }
         if r.outcome != .cancelled { h.lastOutcome[owner] = r.outcome }
         if let p = r.profile, !p.name.isEmpty { h.profileNames[owner] = p.name }
+        // Series episodes beyond one request: one more push pass, started from the live state (an un-mark in between
+        // drops what is not sent yet). Only after a full request that shrank the stored outbox, so it ends.
+        if NuvioPushChain.another(outcome: r.outcome, summary: r.summary, waitingBefore: before.outbox.count,
+                                  waitingAfter: nuvioState(for: owner).outbox.count) {
+            h.again[owner] = NuvioPassRequest(mode: .pushOnly(force: true), manual: false, reason: "folgen")
+                .merged(with: h.again[owner])
+        }
+        // Whole series whose episode lookup did not get through: looked up again at a full pass (review of A8, 4).
+        if job.mode == .full, r.outcome == .ok || r.outcome == .partial { nuvioRetrySeries(owner) }
     }
 
     /// The closures of a pass. Lookups run on the main actor (AppModel); the clock is the wall clock.
@@ -483,9 +492,24 @@ extension AppModel {
     }
 
     /// A8: the app marked a title watched (stop from 80 %, tile action). A film or an episode without a known length
-    /// gets its runtime from the metadata first (`nuvioWatchedLookup`, the caller does not wait); a whole-series
-    /// marker or no runtime: counted in the log.
-    func nuvioNoteWatched(_ id: String) {
+    /// gets its runtime from the metadata first (`nuvioWatchedLookup`, the caller does not wait); a whole series gets
+    /// its aired episodes (`nuvioSeriesLookup`, owner decision 30 Nov 2026) only when the caller says so
+    /// (`wholeSeries`: the tile action on a series tile, never the stop from 80 %); no runtime: counted in the log.
+    func nuvioNoteWatched(_ id: String, wholeSeries: Bool = false) {
+        if nuvioSession != nil, let e = progress.entries[id],
+           let start = NuvioSeriesWatched.start(e, wholeSeries: wholeSeries, state: nuvioState(for: profile.id)) {
+            switch start {
+            case .lookup:
+                // Kept until the lookup settles, so a failed one (or a quit app) is retried at a later full pass.
+                var st = nuvioState(for: profile.id)
+                st.notePendingSeries(e, now: Date())
+                saveNuvioState(st, for: profile.id)
+                nuvioSeriesLookup(e)
+            case .notAddressable: RemoteLog.info("sync", NuvioSeriesWatched.notAddressableLine)
+            case .notChosen: break
+            }
+            return
+        }
         if nuvioSession != nil, let e = progress.entries[id], NuvioWatchedLength.needsLookup(e),
            nuvioState(for: profile.id).noteLocalAllowed(e) {
             nuvioWatchedLookup(e)
@@ -522,6 +546,45 @@ extension AppModel {
         }
     }
 
+    /// The aired episodes of a whole series marked watched, then their outbox entries in the state of the profile
+    /// that marked it, with the same checks as `nuvioWatchedLookup` (`NuvioState.noteLookedUpSeries`). Logs counts only.
+    private func nuvioSeriesLookup(_ marked: WatchProgress) {
+        let h = NuvioHolder.shared, owner = profile.id
+        let epoch = h.sessionEpoch, generation = nuvioState(for: owner).generation
+        Task { [weak self] in
+            guard let self else { return }
+            let meta = await self.nuvioRuntimeMeta(for: marked)
+            guard h.sessionEpoch == epoch, self.nuvioSession != nil else { return }
+            let current: WatchProgress?
+            if self.profile.id == owner { current = self.progress.entries[marked.id] }
+            else { current = self.progressStore.load(profile: owner, settling: self.saver)?.entries[marked.id] }
+            var st = self.nuvioState(for: owner)
+            let pending = st.pendingSeries
+            let r = st.noteLookedUpSeries(marked, current: current, meta: meta, generation: generation, now: Date())
+            RemoteLog.info("sync", NuvioSeriesWatched.logLine(r))
+            guard r.outcome == .queued else {
+                if st.pendingSeries != pending { self.saveNuvioState(st, for: owner) }
+                return
+            }
+            self.saveNuvioState(st, for: owner)
+            if self.profile.id == owner { await self.syncNuvio(.pushOnly(force: true), reason: "gesehen") }
+        }
+    }
+
+    /// Review of A8, item 4: the whole series of the active profile whose episode lookup did not get through, looked
+    /// up again (at most `NuvioSeriesWatched.retriesPerPass` per full pass) while their marker stays. Counts only.
+    private func nuvioRetrySeries(_ owner: UUID) {
+        guard nuvioSession != nil, profile.id == owner else { return }
+        var st = nuvioState(for: owner)
+        guard !st.pendingSeries.isEmpty else { return }
+        let book = progress
+        let due = st.seriesRetries(now: Date()) { book.entries[$0] }
+        saveNuvioState(st, for: owner)
+        guard !due.isEmpty else { return }
+        RemoteLog.info("sync", NuvioSeriesWatched.retryLine(due.count))
+        for m in due { nuvioSeriesLookup(m) }
+    }
+
     /// The title's metadata for its runtime (the series for an episode): one request per title at a time, however
     /// many of its episodes ask. A `tmdb:N` title needs its IMDb id first. nil: unknown or not reachable.
     private func nuvioRuntimeMeta(for e: WatchProgress) async -> MetaDetail? {
@@ -549,8 +612,8 @@ extension AppModel {
         let owner = profile.id
         var st = nuvioState(for: owner)
         let k = kind ?? (e.finished ? .watched : .progress)
-        let before = st.outbox.keys
-        guard st.noteLocal(e, kind: k, now: Date()) else {
+        let change = st.noteLocalChange(e, kind: k, now: Date())
+        guard change != .refused else {
             if k == .watched, st.noteLocalAllowed(e) {
                 let what = e.season == nil && ContentKind.isEpisodic(type: e.item.type) ? "ganze Serie" : "ohne Laufzeit"
                 RemoteLog.info("sync", "nuvio: gesehen \(what) · 1 übersprungen")
@@ -559,7 +622,7 @@ extension AppModel {
         }
         // A new title or a "watched" goes to disk at once; a newer position of a queued title (every few seconds
         // while playing) stays in memory until the next pass stores the state (at most 60 s, at once on pause/stop).
-        if k == .watched || st.outbox.keys != before { saveNuvioState(st, for: owner) }
+        if k == .watched || change == .added { saveNuvioState(st, for: owner) }
         else { NuvioHolder.shared.states[owner] = st }
         return true
     }

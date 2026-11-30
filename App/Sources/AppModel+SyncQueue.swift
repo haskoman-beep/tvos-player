@@ -92,7 +92,9 @@ extension AppModel {
                 if canonical.id != m.id { _ = b.removeFromContinueWatching(itemID: m.id) }
                 b.markWatched(item: canonical, series: series)
             }
-            nuvioNoteWatched(canonical.id)   // plan_nuvio_konto A8 (no length: runtime looked up first; whole series: not sent)
+            // plan_nuvio_konto A8: no length: runtime looked up first; a whole series: every aired episode (owner
+            // decision 30 Nov 2026), only from here (`wholeSeries`), never from the stop at 80 %.
+            nuvioNoteWatched(canonical.id, wholeSeries: series)
         case .markUnwatched:
             // A catalog tile may carry a TMDB ID while playback recorded the IMDb ID: clear both.
             editProgress { b in

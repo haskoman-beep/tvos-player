@@ -101,8 +101,10 @@ public enum NuvioWatchedLength {
         return isEpisode(e) || (e.season == nil && e.episode == nil && !ContentKind.isEpisodic(type: e.item.type))
     }
 
-    /// The type to ask the metadata for: the series of an episode, else the film.
-    public static func metaType(_ e: WatchProgress) -> String { isEpisode(e) ? "series" : "movie" }
+    /// The type to ask the metadata for: the series of an episode or of a whole-series marker, else the film.
+    public static func metaType(_ e: WatchProgress) -> String {
+        isEpisode(e) || ContentKind.isEpisodic(type: e.item.type) ? "series" : "movie"
+    }
 
     /// The length in seconds from the title's metadata: an episode its own runtime when the meta lists one, else the
     /// series' typical runtime; a film its runtime. nil when nothing plausible is known.
