@@ -179,15 +179,16 @@ private func entry(_ id: String = "tt0137523", item: String? = nil, season: Int?
 }
 
 /// The former row-by-row `stage(_:)` (linear search, sort on overflow), kept as the reference for the batch.
-private func referenceStage(_ s: NuvioStaged, staged: inout [NuvioStaged], skipped: inout Int) -> Int {
+private func referenceStage(_ s: NuvioStaged, staged: inout [NuvioStaged], skipped: inout Int,
+                            limit: Int = NuvioState.maxStaged) -> Int {
     if let i = staged.firstIndex(where: { $0.id == s.id }) {
         if staged[i].lastWatched > s.lastWatched { return 0 }
         staged.remove(at: i)
     }
     staged.append(s)
-    guard staged.count > NuvioState.maxStaged else { return 0 }
+    guard staged.count > limit else { return 0 }
     staged.sort { $0.lastWatched != $1.lastWatched ? $0.lastWatched > $1.lastWatched : $0.id < $1.id }
-    let n = staged.count - NuvioState.maxStaged
+    let n = staged.count - limit
     staged.removeLast(n)
     skipped += n
     return n
@@ -214,6 +215,77 @@ private func referenceStage(_ s: NuvioStaged, staged: inout [NuvioStaged], skipp
     #expect(batch.staged == refStaged && batch.skipped == refSkipped && refStaged.count == NuvioState.maxStaged)
     #expect(rows.map { single.stage($0) }.reduce(0, +) == refDropped)
     #expect(single.staged == refStaged && single.skipped == refSkipped)
+}
+
+private struct StageRandom {
+    var state: UInt64
+    mutating func next(_ n: Int) -> Int {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return Int((z ^ (z >> 31)) % UInt64(n))
+    }
+}
+
+/// Review 4, item 3: the batch against the row-by-row reference on seeded random input: ids repeating newer, equal
+/// and older, a progress row and a watched item of one key, overflow at small limits, stored lists above the limit
+/// and (rarely) a stored list with one id twice.
+@Test func nuvioStagedBatchEqualsOneByOneRandomized() {
+    var g = StageRandom(state: 0x5EED_2026)
+    var overflowed = 0, repeated = 0
+    for round in 0..<400 {
+        let limit = 1 + g.next(12), keys = 1 + g.next(8)
+        func random() -> NuvioStaged {
+            let c = "tt\(100 + g.next(keys))", last = g.next(6)
+            if g.next(3) == 0 {
+                return NuvioStaged(itemID: c, watched: NuvioWatchedItem(contentID: c, contentType: "movie", watchedAt: last),
+                                   stagedAt: t0)
+            }
+            return NuvioStaged(itemID: c, row: NuvioProgressRow(contentID: c, contentType: "movie", videoID: c, position: 1,
+                                                                 duration: 2, lastWatched: last), stagedAt: t0)
+        }
+        var base = NuvioState()
+        base.skipped = g.next(3)
+        for _ in 0..<g.next(limit + 3) {
+            let r = random()
+            if g.next(40) == 0 || !base.staged.contains(where: { $0.id == r.id }) { base.staged.append(r) }
+        }
+        let rows = (0..<g.next(17)).map { _ in random() }
+        repeated += rows.count - Set(rows.map(\.id)).count
+        var refStaged = base.staged, refSkipped = base.skipped, refDropped = 0
+        for r in rows { refDropped += referenceStage(r, staged: &refStaged, skipped: &refSkipped, limit: limit) }
+        overflowed += refDropped
+        var batch = base, work = 0
+        let dropped = batch.stage(contentsOf: rows, limit: limit, work: &work)
+        #expect(dropped == refDropped && batch.staged == refStaged && batch.skipped == refSkipped, "round \(round)")
+    }
+    #expect(overflowed > 100 && repeated > 100)
+}
+
+/// Review 4, item 3: re-staging a full list of 3000 rows is linear (the former table rebuild after every replaced row
+/// took about 9 million steps), and 3000 rows that each overflow the list stay near n log n.
+@Test func nuvioReStagingAFullListStaysLinear() {
+    func row(_ i: Int, last: Int) -> NuvioStaged {
+        let c = "tt\(1_000_000 + i)"
+        return NuvioStaged(itemID: c, row: NuvioProgressRow(contentID: c, contentType: "movie", videoID: c, position: 1,
+                                                            duration: 2, lastWatched: last), stagedAt: t0)
+    }
+    let n = NuvioState.maxStaged
+    let all = (0..<n).map { row($0, last: 1_000 + $0) }
+    var full = NuvioState()
+    full.stage(contentsOf: all)
+    #expect(full.staged == all)
+    var again = full, work = 0
+    #expect(again.stage(contentsOf: all, limit: n, work: &work) == 0)
+    #expect(again.staged == all && work <= 4 * 2 * n)
+
+    var over = full
+    work = 0
+    let newer = (0..<n).map { row(n + $0, last: 10_000 + $0) }
+    #expect(over.stage(contentsOf: newer, limit: n, work: &work) == n)
+    #expect(over.staged == Array(newer.reversed()) && over.skipped == n)
+    #expect(work <= 40 * 2 * n)
 }
 
 // MARK: Tombstones (addendum A4)
