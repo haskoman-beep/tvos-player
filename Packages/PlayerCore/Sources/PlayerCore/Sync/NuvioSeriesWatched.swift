@@ -81,6 +81,7 @@ public enum NuvioSeriesWatched {
             return parts.joined(separator: " · ")
         case .noLength: return "nuvio: gesehen ganze Serie ohne Laufzeit · \(r.noLength) Folgen · 1 übersprungen"
         case .noEpisodes: return "nuvio: gesehen ganze Serie ohne Folgenliste · 1 übersprungen"
+        case .unreachable: return "nuvio: gesehen ganze Serie, Folgenliste nicht erreichbar · 1 später erneut"
         case .tooMany:
             return "nuvio: gesehen ganze Serie · \(r.episodes) Folgen, mehr als \(NuvioOutbox.maxBulk) · 1 übersprungen"
         case .dropped: return "nuvio: gesehen ganze Serie inzwischen geändert · 1 verworfen"
@@ -89,6 +90,21 @@ public enum NuvioSeriesWatched {
 
     /// Log line for `Start.notAddressable`.
     public static let notAddressableLine = "nuvio: gesehen ganze Serie ohne Kontokennung · 1 übersprungen"
+
+    /// Log line of the series looked up again in a full pass (`NuvioState.seriesRetries`).
+    public static func retryLine(_ n: Int) -> String { "nuvio: ganze Serie erneut nachschlagen · \(n)" }
+
+    /// Review of A8, item 4: pending whole-series marks kept per profile (the oldest go beyond it).
+    public static let maxPending = 20
+    /// A pending mark older than this goes.
+    public static let pendingMaxAge: TimeInterval = 7 * 86400
+    /// Lookups of pending marks in one full pass.
+    public static let retriesPerPass = 2
+    /// Lookups of one pending mark before it goes (a `tmdb:N` series without an IMDb id never resolves).
+    public static let maxRetries = 6
+    /// A pending mark is looked up again at the earliest this long after it was noted or last tried (a lookup
+    /// started at the mark may still run).
+    public static let retryGap: TimeInterval = 5 * 60
 
     /// `ISODate.parse` with formatters of its own: the shared ones of `ISODate` are not safe to use from two threads
     /// at once (seen as a crash on Linux), and a series list can be thousands of dates.
@@ -116,8 +132,11 @@ public struct NuvioSeriesWatchedResult: Equatable, Sendable {
         case queued
         /// Aired episodes, none with a plausible runtime: nothing queued.
         case noLength
-        /// No meta, or no aired episode in it: nothing queued.
+        /// No aired episode in the meta: nothing queued.
         case noEpisodes
+        /// No meta (offline, timeout, no IMDb id yet): nothing queued, retried in a later full pass
+        /// (`NuvioState.pendingSeries`).
+        case unreachable
         /// More aired episodes (`episodes`) than `NuvioOutbox.maxBulk`: nothing queued.
         case tooMany
         /// The mark is gone, the profile choice changed or the series cannot go out: nothing queued.
@@ -141,13 +160,31 @@ extension NuvioState {
     /// After the series lookup for `marked` (taken from the book when the user marked it): queues every aired
     /// episode as `.watched` with its length, under the account's id of the series, when the profile choice is the
     /// one of the mark (`generation`), the book still holds the same marker (`current`) and no removal came after it.
+    ///
+    /// Review of A8, item 4: no meta (`unreachable`), or no marker at the id any more while nothing removed it (a
+    /// re-key to the IMDb id while the lookup ran), keeps the mark in `pendingSeries` for a later full pass; every
+    /// other outcome settles it there.
     @discardableResult
     public mutating func noteLookedUpSeries(_ marked: WatchProgress, current: WatchProgress?, meta: MetaDetail?,
                                             generation: Int, now: Date) -> NuvioSeriesWatchedResult {
-        guard generation == self.generation, NuvioSeriesWatched.isSeriesMarker(marked), noteLocalAllowed(marked),
-              NuvioWatchedLength.stillMarked(marked, current: current),
+        guard generation == self.generation else { return .init(outcome: .dropped) }
+        guard NuvioSeriesWatched.isSeriesMarker(marked), noteLocalAllowed(marked),
               !blocks(itemID: marked.item.id, updated: marked.updated, finished: true),
-              !blocks(itemID: marked.id, updated: marked.updated, finished: true) else { return .init(outcome: .dropped) }
+              !blocks(itemID: marked.id, updated: marked.updated, finished: true) else {
+            forgetPendingSeries(marked.item.id)
+            return .init(outcome: .dropped)
+        }
+        guard NuvioWatchedLength.stillMarked(marked, current: current) else {
+            // Gone without a removal: a re-key, or the book of another profile not read; the retry looks again.
+            // Changed (unfinished, marked again later): that state decides, the pending mark stays as it is.
+            if current == nil { notePendingSeries(marked, now: now) }
+            return .init(outcome: .dropped)
+        }
+        guard meta != nil else {
+            notePendingSeries(marked, now: now)
+            return .init(outcome: .unreachable)
+        }
+        forgetPendingSeries(marked.item.id)
         let episodes = NuvioSeriesWatched.episodes(meta: meta, now: now)
         guard !episodes.isEmpty else { return .init(outcome: .noEpisodes) }
         guard episodes.count <= NuvioOutbox.maxBulk else { return .init(outcome: .tooMany, episodes: episodes.count) }
@@ -179,5 +216,72 @@ public enum NuvioPushChain {
         guard outcome == .ok || outcome == .partial, summary.pushError == nil,
               summary.pushed >= NuvioOutbox.maxEntries else { return false }
         return waitingAfter > 0 && waitingAfter < waitingBefore
+    }
+}
+
+/// A whole series marked watched whose episode lookup has not got through (review of A8, item 4). Only in the
+/// profile's state file; log lines carry counts only.
+public struct NuvioPendingSeries: Codable, Equatable, Sendable {
+    /// Local item id of the series (the marker's id).
+    public var itemID: String
+    /// When the mark was noted (for `NuvioSeriesWatched.pendingMaxAge`).
+    public var notedAt: Date
+    /// When it was noted or last handed out for a lookup (for `NuvioSeriesWatched.retryGap`).
+    public var triedAt: Date
+    /// Lookups handed out for it in full passes.
+    public var retries: Int
+
+    public init(itemID: String, notedAt: Date, triedAt: Date, retries: Int = 0) {
+        self.itemID = itemID; self.notedAt = notedAt; self.triedAt = triedAt; self.retries = retries
+    }
+}
+
+extension NuvioState {
+    /// Notes a whole-series mark until its lookup settles (at the mark, and when a lookup did not get through). One
+    /// per series: a known one keeps its dates and count. Beyond `maxPending` the oldest go.
+    public mutating func notePendingSeries(_ marked: WatchProgress, now: Date) {
+        guard !pendingSeries.contains(where: { $0.itemID == marked.item.id }) else { return }
+        pendingSeries.append(NuvioPendingSeries(itemID: marked.item.id, notedAt: now, triedAt: now))
+        guard pendingSeries.count > NuvioSeriesWatched.maxPending else { return }
+        pendingSeries.sort { $0.notedAt != $1.notedAt ? $0.notedAt < $1.notedAt : $0.itemID < $1.itemID }
+        pendingSeries.removeFirst(pendingSeries.count - NuvioSeriesWatched.maxPending)
+    }
+
+    /// The lookup of the series settled (queued, nothing to queue, or dropped for good).
+    public mutating func forgetPendingSeries(_ itemID: String) {
+        let linked = Set([itemID] + remoteIDs.filter { $0.local == itemID && $0.series }.map(\.remote))
+        pendingSeries.removeAll { linked.contains($0.itemID) }
+    }
+
+    /// At a full pass: the markers to look up again, at most `retriesPerPass`, fewest lookups first, each counted.
+    /// Pending marks go when they aged out (`pendingMaxAge`), ran out of lookups (`maxRetries`), or their marker is
+    /// gone from the book (`entry` reads it by progress id; a re-keyed one is found under its linked local id and
+    /// kept under that id) or blocked by a removal. Marks tried less than `retryGap` ago wait.
+    public mutating func seriesRetries(now: Date, entry: (String) -> WatchProgress?) -> [WatchProgress] {
+        var keep: [NuvioPendingSeries] = []
+        var due: [WatchProgress] = []
+        let order = pendingSeries.sorted {
+            $0.retries != $1.retries ? $0.retries < $1.retries
+                : $0.notedAt != $1.notedAt ? $0.notedAt < $1.notedAt : $0.itemID < $1.itemID
+        }
+        for var p in order {
+            guard now.timeIntervalSince(p.notedAt) <= NuvioSeriesWatched.pendingMaxAge,
+                  p.retries < NuvioSeriesWatched.maxRetries else { continue }
+            let ids = [p.itemID] + (localID(remote: p.itemID, series: true).map { [$0] } ?? [])
+            let marker = ids.compactMap { entry($0) }.first { m in
+                NuvioSeriesWatched.isSeriesMarker(m) && !blocks(itemID: m.item.id, updated: m.updated, finished: true)
+            }
+            guard let marker, !keep.contains(where: { $0.itemID == marker.item.id }) else { continue }
+            p.itemID = marker.item.id
+            let gap = now.timeIntervalSince(p.triedAt)
+            if due.count < NuvioSeriesWatched.retriesPerPass, gap < 0 || gap >= NuvioSeriesWatched.retryGap {
+                p.retries += 1
+                p.triedAt = now
+                due.append(marker)
+            }
+            keep.append(p)
+        }
+        pendingSeries = keep
+        return due
     }
 }

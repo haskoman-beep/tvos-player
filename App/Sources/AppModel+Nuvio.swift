@@ -422,6 +422,8 @@ extension AppModel {
             h.again[owner] = NuvioPassRequest(mode: .pushOnly(force: true), manual: false, reason: "folgen")
                 .merged(with: h.again[owner])
         }
+        // Whole series whose episode lookup did not get through: looked up again at a full pass (review of A8, 4).
+        if job.mode == .full, r.outcome == .ok || r.outcome == .partial { nuvioRetrySeries(owner) }
     }
 
     /// The closures of a pass. Lookups run on the main actor (AppModel); the clock is the wall clock.
@@ -497,7 +499,12 @@ extension AppModel {
         if nuvioSession != nil, let e = progress.entries[id],
            let start = NuvioSeriesWatched.start(e, wholeSeries: wholeSeries, state: nuvioState(for: profile.id)) {
             switch start {
-            case .lookup: nuvioSeriesLookup(e)
+            case .lookup:
+                // Kept until the lookup settles, so a failed one (or a quit app) is retried at a later full pass.
+                var st = nuvioState(for: profile.id)
+                st.notePendingSeries(e, now: Date())
+                saveNuvioState(st, for: profile.id)
+                nuvioSeriesLookup(e)
             case .notAddressable: RemoteLog.info("sync", NuvioSeriesWatched.notAddressableLine)
             case .notChosen: break
             }
@@ -552,12 +559,30 @@ extension AppModel {
             if self.profile.id == owner { current = self.progress.entries[marked.id] }
             else { current = self.progressStore.load(profile: owner, settling: self.saver)?.entries[marked.id] }
             var st = self.nuvioState(for: owner)
+            let pending = st.pendingSeries
             let r = st.noteLookedUpSeries(marked, current: current, meta: meta, generation: generation, now: Date())
             RemoteLog.info("sync", NuvioSeriesWatched.logLine(r))
-            guard r.outcome == .queued else { return }
+            guard r.outcome == .queued else {
+                if st.pendingSeries != pending { self.saveNuvioState(st, for: owner) }
+                return
+            }
             self.saveNuvioState(st, for: owner)
             if self.profile.id == owner { await self.syncNuvio(.pushOnly(force: true), reason: "gesehen") }
         }
+    }
+
+    /// Review of A8, item 4: the whole series of the active profile whose episode lookup did not get through, looked
+    /// up again (at most `NuvioSeriesWatched.retriesPerPass` per full pass) while their marker stays. Counts only.
+    private func nuvioRetrySeries(_ owner: UUID) {
+        guard nuvioSession != nil, profile.id == owner else { return }
+        var st = nuvioState(for: owner)
+        guard !st.pendingSeries.isEmpty else { return }
+        let book = progress
+        let due = st.seriesRetries(now: Date()) { book.entries[$0] }
+        saveNuvioState(st, for: owner)
+        guard !due.isEmpty else { return }
+        RemoteLog.info("sync", NuvioSeriesWatched.retryLine(due.count))
+        for m in due { nuvioSeriesLookup(m) }
     }
 
     /// The title's metadata for its runtime (the series for an episode): one request per title at a time, however

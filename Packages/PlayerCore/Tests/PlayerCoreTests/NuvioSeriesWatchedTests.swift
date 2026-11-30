@@ -182,9 +182,109 @@ private func pairs(_ eps: [NuvioSeriesWatched.Episode]) -> [[Int]] { eps.map { [
     let r2 = s.noteLookedUpSeries(marker(), current: marker(), meta: some, generation: s.generation, now: t0)
     #expect(r2 == NuvioSeriesWatchedResult(outcome: .queued, queued: 1, noLength: 2))
     #expect(s.outbox.keys == ["tt0903747_s1e1"])
-    // Lookup failed or no aired episode: nothing.
-    let r3 = s.noteLookedUpSeries(marker(), current: marker(), meta: nil, generation: s.generation, now: t0)
+    // No aired episode: nothing. Lookup failed: nothing now, retried later (review of A8, item 4).
+    let r3 = s.noteLookedUpSeries(marker(), current: marker(), meta: meta([video(1, 1, released: future)]),
+                                  generation: s.generation, now: t0)
     #expect(r3 == NuvioSeriesWatchedResult(outcome: .noEpisodes))
+    let r4 = s.noteLookedUpSeries(marker(), current: marker(), meta: nil, generation: s.generation, now: t0)
+    #expect(r4 == NuvioSeriesWatchedResult(outcome: .unreachable))
+    #expect(s.pendingSeries.map(\.itemID) == ["tt0903747"])
+}
+
+// MARK: Retry of a lookup that did not get through (review of A8, item 4)
+
+private func book(_ entries: [WatchProgress]) -> (String) -> WatchProgress? {
+    let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+    return { byID[$0] }
+}
+
+@Test func nuvioSeriesRetryAfterAFailedLookup() {
+    var s = chosen()
+    let m = marker()
+    s.notePendingSeries(m, now: t0)                                       // at the mark (app killed meanwhile …)
+    #expect(s.noteLookedUpSeries(m, current: m, meta: nil, generation: s.generation, now: t0).outcome == .unreachable)
+    #expect(s.pendingSeries.count == 1 && s.outbox.isEmpty)
+    // A full pass right after the mark waits (the first lookup may still run); later it hands the marker out.
+    #expect(s.seriesRetries(now: t0.addingTimeInterval(10), entry: book([m])).isEmpty)
+    let later = t0.addingTimeInterval(NuvioSeriesWatched.retryGap)
+    #expect(s.seriesRetries(now: later, entry: book([m])) == [m])
+    #expect(s.pendingSeries.first?.retries == 1)
+    // The lookup gets through: queued, the pending mark settled.
+    let r = s.noteLookedUpSeries(m, current: m, meta: longMeta(12), generation: s.generation, now: later)
+    #expect(r.outcome == .queued && r.queued == 12 && s.pendingSeries.isEmpty)
+}
+
+@Test func nuvioSeriesRetryAtMostTwoPerPassAndBounded() {
+    var s = chosen()
+    let marks = (1...3).map { marker("tt\(100 + $0)", at: t0) }
+    for (i, m) in marks.enumerated() { s.notePendingSeries(m, now: t0.addingTimeInterval(Double(i))) }
+    var now = t0.addingTimeInterval(NuvioSeriesWatched.retryGap + 10)
+    let first = s.seriesRetries(now: now, entry: book(marks))
+    #expect(first.count == NuvioSeriesWatched.retriesPerPass && first.map(\.id) == ["tt101", "tt102"])
+    now += NuvioSeriesWatched.retryGap
+    #expect(s.seriesRetries(now: now, entry: book(marks)).map(\.id) == ["tt103", "tt101"])   // fewest lookups first
+    // Each mark goes after `maxRetries` lookups.
+    for _ in 0..<20 { now += NuvioSeriesWatched.retryGap; _ = s.seriesRetries(now: now, entry: book(marks)) }
+    #expect(s.pendingSeries.isEmpty)
+    // At most `maxPending`, the oldest go; and none after `pendingMaxAge`.
+    var c = chosen()
+    for i in 0..<(NuvioSeriesWatched.maxPending + 5) {
+        c.notePendingSeries(marker("tt\(500 + i)"), now: t0.addingTimeInterval(Double(i)))
+    }
+    #expect(c.pendingSeries.count == NuvioSeriesWatched.maxPending && c.pendingSeries.first?.itemID == "tt505")
+    let all = (0..<(NuvioSeriesWatched.maxPending + 5)).map { marker("tt\(500 + $0)") }
+    #expect(c.seriesRetries(now: t0.addingTimeInterval(NuvioSeriesWatched.pendingMaxAge + 30), entry: book(all)).isEmpty)
+    #expect(c.pendingSeries.isEmpty)
+}
+
+@Test func nuvioSeriesRetryEndsWithTheMarker() {
+    var s = chosen()
+    s.notePendingSeries(marker(), now: t0)
+    s.notePendingSeries(marker("tt0141842"), now: t0)
+    let later = t0.addingTimeInterval(NuvioSeriesWatched.retryGap)
+    // Un-marked without a tombstone reaching the state (other id), or the entry is now episode progress: gone.
+    var unfinished = marker("tt0141842"); unfinished.finished = false
+    #expect(s.seriesRetries(now: later, entry: book([unfinished])).isEmpty && s.pendingSeries.isEmpty)
+    // "Als ungesehen": the tombstone drops it at once.
+    s.notePendingSeries(marker(), now: t0)
+    s.tombstone(itemID: "tt0903747", kind: .markedUnwatched, at: t0.addingTimeInterval(1))
+    #expect(s.pendingSeries.isEmpty)
+    // Another account or another profile: gone with the rest of the state.
+    s.notePendingSeries(marker(), now: t0)
+    var other = s
+    other.resetForAccount("00000000-0000-4000-8000-0000000000AA")
+    #expect(other.pendingSeries.isEmpty)
+    s.choose(NuvioProfile(id: "00000000-0000-4000-8000-000000000103", profileIndex: 3, name: "Drei"))
+    #expect(s.pendingSeries.isEmpty)
+}
+
+@Test func nuvioSeriesRetryFollowsAReKey() {
+    // Marked as `tmdb:1396` (no IMDb id while offline); a pass moved the marker to `tt0903747` meanwhile.
+    var s = chosen()
+    let provisional = marker("tmdb:1396")
+    s.notePendingSeries(provisional, now: t0)
+    // The lookup that ran across the re-key finds no marker at the old id: kept for the retry.
+    #expect(s.noteLookedUpSeries(provisional, current: nil, meta: longMeta(3), generation: s.generation,
+                                 now: t0).outcome == .dropped)
+    #expect(s.pendingSeries.count == 1)
+    s.link(NuvioIDLink(local: "tt0903747", remote: "tmdb:1396", series: true))
+    let moved = marker()
+    let due = s.seriesRetries(now: t0.addingTimeInterval(NuvioSeriesWatched.retryGap), entry: book([moved]))
+    #expect(due == [moved] && s.pendingSeries.map(\.itemID) == ["tt0903747"])
+    let r = s.noteLookedUpSeries(moved, current: moved, meta: longMeta(3), generation: s.generation, now: t0)
+    #expect(r.outcome == .queued && s.pendingSeries.isEmpty)
+    #expect(s.outbox.keys == ["tmdb:1396_s1e1", "tmdb:1396_s1e2", "tmdb:1396_s1e3"])
+}
+
+@Test func nuvioSeriesPendingRoundTripsAndOldFilesLoad() throws {
+    var s = chosen()
+    s.notePendingSeries(marker(), now: t0)
+    let back = try JSONDecoder().decode(NuvioState.self, from: JSONEncoder().encode(s))
+    #expect(back == s && back.pendingSeries.count == 1)
+    let old = try JSONDecoder().decode(NuvioState.self, from: Data(#"{"profileIndex":2,"generation":3}"#.utf8))
+    #expect(old.pendingSeries.isEmpty && old.profileIndex == 2)
+    // Counts only in what the state prints.
+    #expect(!s.description.contains("tt0903747") && !String(reflecting: s).contains("tt0903747"))
 }
 
 @Test func nuvioSeriesDroppedWhenTheMarkOrTheChoiceChanged() {
