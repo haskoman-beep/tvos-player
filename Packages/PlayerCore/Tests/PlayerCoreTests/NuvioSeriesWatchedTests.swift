@@ -109,6 +109,46 @@ private func pairs(_ eps: [NuvioSeriesWatched.Episode]) -> [[Int]] { eps.map { [
     #expect(NuvioSeriesWatched.episodes(meta: implausible, now: t0).map(\.minutes) == [nil])
 }
 
+@Test func nuvioSeriesFastDatesReadAsTheFormattersDo() {
+    // Review of A8, item 5: the usual forms by hand, the same instant as ISO8601DateFormatter gives.
+    let fractional = ISO8601DateFormatter(), internet = ISO8601DateFormatter(), day = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    internet.formatOptions = [.withInternetDateTime]
+    day.formatOptions = [.withFullDate]
+    for s in ["2008-01-20T12:00:00.000Z", "1999-12-31T23:59:59.5Z", "2024-02-29T00:00:00.123456Z",
+              "2000-03-01T08:15:00.9Z", "1970-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z"] {
+        let want = fractional.date(from: s)
+        let got = NuvioSeriesWatched.fastDate(s)
+        #expect(want != nil && got != nil && abs(got!.timeIntervalSince(want!)) < 0.001, "\(s)")
+    }
+    for s in ["2008-01-20T12:00:00Z", "1900-02-28T01:02:03Z", "2400-02-29T10:00:00Z"] {
+        #expect(NuvioSeriesWatched.fastDate(s) == internet.date(from: s), "\(s)")
+    }
+    for s in ["2008-01-20", "2024-02-29", "1990-07-04"] {
+        #expect(NuvioSeriesWatched.fastDate(s) == day.date(from: s), "\(s)")
+    }
+    // Other forms are left to the formatters.
+    for s in ["2008-01-20T12:00:00+02:00", "2023-02-29", "2008-13-01", "2008-01-20T24:00:00Z", "TBA", "",
+              "2008-01-20T12:00Z", "2008-01-20T12:00:00.Z", "2008-01-20T12:00:00.000", "2008-01-20 12:00:00Z"] {
+        #expect(NuvioSeriesWatched.fastDate(s) == nil, "\(s)")
+    }
+    // An offset still reads through the formatters: aired at that instant.
+    let m = meta([video(1, 1, released: "2008-01-20T12:00:00+02:00"), video(1, 2, released: "2008-01-27")])
+    #expect(pairs(NuvioSeriesWatched.episodes(meta: m, now: t0)) == [[1, 1], [1, 2]])
+}
+
+@Test func nuvioNoteLocalChangeSaysWhenAKeyIsNew() {
+    var s = chosen()
+    let film = WatchProgress(id: "tt0137523", item: MetaPreview(id: "tt0137523", type: "movie", name: "F"),
+                             position: 600, duration: 6000, updated: t0, finished: false)
+    #expect(s.noteLocalChange(film, now: t0) == .added)
+    var later = film; later.position = 700; later.updated = t0.addingTimeInterval(5)
+    #expect(s.noteLocalChange(later, now: t0) == .updated)
+    #expect(s.noteLocalChange(film, now: t0) == .updated)                   // older: ignored, keys the same
+    #expect(s.noteLocalChange(marker(), kind: .watched, now: t0) == .refused)
+    #expect(s.outbox.count == 1)
+}
+
 // MARK: Start
 
 @Test func nuvioSeriesStartDecision() {

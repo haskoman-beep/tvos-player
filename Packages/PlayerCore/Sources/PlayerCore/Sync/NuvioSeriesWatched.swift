@@ -107,21 +107,78 @@ public enum NuvioSeriesWatched {
     public static let retryGap: TimeInterval = 5 * 60
 
     /// `ISODate.parse` with formatters of its own: the shared ones of `ISODate` are not safe to use from two threads
-    /// at once (seen as a crash on Linux), and a series list can be thousands of dates.
-    private struct DateParser {
-        let fractional = ISO8601DateFormatter()
-        let internet = ISO8601DateFormatter()
-        let fullDate = ISO8601DateFormatter()
+    /// at once (seen as a crash on Linux), and a series list can be thousands of dates. The usual forms
+    /// (`yyyy-MM-dd`, `yyyy-MM-ddTHH:mm:ss[.fff]Z`) are read by hand (`fastDate`): the formatters took about 60 µs
+    /// a date on Linux, 3000 episodes about 0.2 s on the main actor (review of A8, item 5). Anything else goes to the
+    /// formatters, made on first use.
+    private final class DateParser {
+        private var formatters: (fractional: ISO8601DateFormatter, internet: ISO8601DateFormatter,
+                                 fullDate: ISO8601DateFormatter)?
 
-        init() {
+        func callAsFunction(_ s: String) -> Date? {
+            if let d = NuvioSeriesWatched.fastDate(s) { return d }
+            let f = formatters ?? Self.make()
+            formatters = f
+            return f.fractional.date(from: s) ?? f.internet.date(from: s) ?? f.fullDate.date(from: String(s.prefix(10)))
+        }
+
+        private static func make() -> (fractional: ISO8601DateFormatter, internet: ISO8601DateFormatter,
+                                       fullDate: ISO8601DateFormatter) {
+            let fractional = ISO8601DateFormatter(), internet = ISO8601DateFormatter(), fullDate = ISO8601DateFormatter()
             fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             internet.formatOptions = [.withInternetDateTime]
             fullDate.formatOptions = [.withFullDate]
+            return (fractional, internet, fullDate)
         }
+    }
 
-        func callAsFunction(_ s: String) -> Date? {
-            fractional.date(from: s) ?? internet.date(from: s) ?? fullDate.date(from: String(s.prefix(10)))
+    /// `yyyy-MM-dd` (midnight UTC) or `yyyy-MM-ddTHH:mm:ss` with an optional fraction and `Z`, as the formatters read
+    /// them; nil for every other form (an offset, a missing part, an impossible date or time), which the formatters
+    /// then decide.
+    static func fastDate(_ s: String) -> Date? {
+        let u = Array(s.utf8)
+        func digits(_ at: Int, _ n: Int) -> Int? {
+            guard at + n <= u.count else { return nil }
+            var v = 0
+            for b in u[at..<(at + n)] {
+                guard b >= 48, b <= 57 else { return nil }
+                v = v * 10 + Int(b - 48)
+            }
+            return v
         }
+        guard u.count >= 10, let y = digits(0, 4), u[4] == 45, let mo = digits(5, 2), u[7] == 45, let d = digits(8, 2),
+              (1...12).contains(mo), d >= 1 else { return nil }
+        let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+        let monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        guard d <= monthDays[mo - 1] else { return nil }
+        var seconds = 0.0
+        if u.count > 10 {
+            guard u.count >= 20, u[10] == 84, let h = digits(11, 2), u[13] == 58, let mi = digits(14, 2), u[16] == 58,
+                  let se = digits(17, 2), h < 24, mi < 60, se < 60 else { return nil }
+            var i = 19
+            var fraction = 0.0
+            if u[i] == 46 {
+                i += 1
+                var scale = 0.1
+                let first = i
+                while i < u.count, u[i] >= 48, u[i] <= 57 {
+                    fraction += Double(u[i] - 48) * scale
+                    scale /= 10
+                    i += 1
+                }
+                guard i > first else { return nil }
+            }
+            guard i == u.count - 1, u[i] == 90 else { return nil }
+            seconds = Double(h * 3600 + mi * 60 + se) + fraction
+        }
+        // Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's days_from_civil).
+        let yy = mo <= 2 ? y - 1 : y
+        let era = (yy >= 0 ? yy : yy - 399) / 400
+        let yoe = yy - era * 400
+        let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        return Date(timeIntervalSince1970: Double(days) * 86400 + seconds)
     }
 }
 

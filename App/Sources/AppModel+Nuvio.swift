@@ -612,8 +612,8 @@ extension AppModel {
         let owner = profile.id
         var st = nuvioState(for: owner)
         let k = kind ?? (e.finished ? .watched : .progress)
-        let before = st.outbox.keys
-        guard st.noteLocal(e, kind: k, now: Date()) else {
+        let change = st.noteLocalChange(e, kind: k, now: Date())
+        guard change != .refused else {
             if k == .watched, st.noteLocalAllowed(e) {
                 let what = e.season == nil && ContentKind.isEpisodic(type: e.item.type) ? "ganze Serie" : "ohne Laufzeit"
                 RemoteLog.info("sync", "nuvio: gesehen \(what) · 1 übersprungen")
@@ -622,7 +622,7 @@ extension AppModel {
         }
         // A new title or a "watched" goes to disk at once; a newer position of a queued title (every few seconds
         // while playing) stays in memory until the next pass stores the state (at most 60 s, at once on pause/stop).
-        if k == .watched || st.outbox.keys != before { saveNuvioState(st, for: owner) }
+        if k == .watched || change == .added { saveNuvioState(st, for: owner) }
         else { NuvioHolder.shared.states[owner] = st }
         return true
     }
