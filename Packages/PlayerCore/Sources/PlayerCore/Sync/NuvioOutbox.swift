@@ -14,8 +14,11 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     /// evicts a playback entry and playback never evicts an episode. A series with more aired episodes is not queued.
     public static let maxBulk = 3000
     public static let maxAge: TimeInterval = 30 * 86400
-    /// Refusals of one entry sent alone before it is dropped (finding 11).
+    /// Refusals of one playback entry sent alone before it is dropped (finding 11).
     public static let maxAttempts = 3
+    /// Refusals of one series episode (`bulk`) sent alone before it is dropped (review of A8, round 6, item 4): a
+    /// series can queue thousands, and each refusal costs requests of a bounded pass, so one is enough.
+    public static let maxBulkAttempts = 1
 
     /// Why the entry is queued. `watched`: the app marked the title watched (80 % rule of Trakt/Simkl, or by hand);
     /// it is sent as position = duration so the account records it as complete (addendum A8).
@@ -213,15 +216,25 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     }
 
     /// The account refused `sent` when sent alone. The entry (if not replaced meanwhile) counts the attempt and goes
-    /// at `maxAttempts`. Returns true when it was dropped.
+    /// at `maxAttempts` (a series episode at `maxBulkAttempts`). Returns true when it was dropped.
     @discardableResult
     public mutating func refused(_ sent: (key: String, entry: NuvioProgressPush), now: Date) -> Bool {
         lastAttemptAt = now
         guard var e = entry(sent.key), e.push == sent.entry else { return false }
         e.attempts += 1
-        let gone = e.attempts >= Self.maxAttempts
+        let gone = e.attempts >= (e.bulk ? Self.maxBulkAttempts : Self.maxAttempts)
         if e.bulk { bulkEntries[sent.key] = gone ? nil : e } else { playbackEntries[sent.key] = gone ? nil : e }
         return gone
+    }
+
+    /// Drops the series episodes (`bulk`) of `contentID` queued at or before `notedBy` (the account refused several
+    /// of them alone, review of A8, round 6, item 4); playback entries and episodes queued later stay. Returns how
+    /// many went.
+    @discardableResult
+    public mutating func removeBulk(contentID: String, notedBy: Date) -> Int {
+        let before = bulkEntries.count
+        bulkEntries = bulkEntries.filter { $0.value.push.contentID != contentID || $0.value.notedAt > notedBy }
+        return before - bulkEntries.count
     }
 
     /// Drops entries the account already has in a newer or equal state: `seen` maps a progress key to the

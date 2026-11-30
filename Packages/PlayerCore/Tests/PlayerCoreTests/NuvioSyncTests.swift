@@ -84,6 +84,8 @@ private final class FakeNuvio: NuvioSyncAPI, @unchecked Sendable {
     var fail: @Sendable (Call) -> NuvioError? = { _ in nil }
     /// Pushes holding one of these content ids are refused with a 400 (review 2, finding 11).
     var refuse: Set<String> = []
+    /// Pushes holding one of these progress keys are refused with a 400.
+    var refuseKeys: Set<String> = []
     /// Runs after the profile call (a token refresh in the app stores a renewed session there).
     var afterProfiles: (@Sendable () -> Void)?
     private(set) var calls: [Call] = []
@@ -111,7 +113,9 @@ private final class FakeNuvio: NuvioSyncAPI, @unchecked Sendable {
     }
     func push(profile: Int, _ entries: [NuvioProgressPush], _ s: NuvioSession) async throws {
         try log(.push(entries.count), s)
-        if entries.contains(where: { refuse.contains($0.contentID) }) { throw NuvioError.status(400, code: "22P02") }
+        if entries.contains(where: { refuse.contains($0.contentID) || refuseKeys.contains(NuvioOutbox.key($0)) }) {
+            throw NuvioError.status(400, code: "22P02")
+        }
         lock.withLock { pushed.append(entries) }
     }
     func watched(profile: Int, page: Int, pageSize: Int, _ s: NuvioSession) async throws -> NuvioPage<NuvioWatchedItem> {
@@ -908,6 +912,85 @@ private func pushRequests(_ api: FakeNuvio) -> Int { api.calls.filter { if case 
     #expect(pushRequests(api) == 2)
     #expect(r.state.outbox.entries.count == NuvioOutbox.maxEntries)
     #expect(r.state.outbox.entries.values.allSatisfy { $0.attempts == 0 })
+}
+
+// MARK: Review of A8, round 6, item 4: refused series episodes are cheap to drop
+
+/// `n` episodes of one series as a whole-series mark queues them (bulk), in batch order e1 … en.
+private func seriesState(_ n: Int, cid: String = "tt0903747", playback: [(String, Double)] = []) -> NuvioState {
+    var s = chosen()
+    for (f, at) in playback { s.outbox.note(push(f, at: at), now: t0) }
+    s.outbox.noteBulk((1...n).map { e in
+        NuvioProgressPush(contentID: cid, contentType: "series", videoID: "\(cid):1:\(e)", season: 1, episode: e,
+                          position: 0, duration: 2_700_000, lastWatched: ms(Double(e)))
+    }, markedAt: t0, now: t0)
+    return s
+}
+
+@Test func nuvioSyncRefusedSeriesGoesInOnePass() async {
+    let s = seriesState(650)
+    let api = FakeNuvio()
+    api.refuse = ["tt0903747"]
+    let r = await run(api, state: s, mode: .pushOnly(force: true))
+    // The full batch, six halvings down to e1, then e2 and e3 alone: the third refused episode of the series drops
+    // every episode of it still queued (also the 450 not in the batch).
+    #expect(pushRequests(api) == 1 + 10)
+    #expect(r.state.outbox.isEmpty && r.summary.pushDropped == 650 && r.summary.pushed == 0)
+    #expect(r.outcome == .failed(.status(400, code: "22P02")))
+    // The replay onto the live state does the same; episodes queued after the pass started (marked again) stay.
+    var book = ProgressBook()
+    var live = s
+    #expect(r.changes.apply(to: &book, state: &live).applied && live.outbox.isEmpty)
+    var newer = s
+    newer.outbox.noteBulk((10...12).map { e in
+        NuvioProgressPush(contentID: "tt0903747", contentType: "series", videoID: "tt0903747:1:\(e)", season: 1,
+                          episode: e, position: 0, duration: 2_700_000, lastWatched: ms(Double(e)))
+    }, markedAt: clock.addingTimeInterval(60), now: clock.addingTimeInterval(60))
+    _ = r.changes.apply(to: &book, state: &newer)
+    #expect(newer.outbox.keys == ["tt0903747_s1e10", "tt0903747_s1e11", "tt0903747_s1e12"])
+}
+
+@Test func nuvioSyncOnePoisonEpisodeIsDroppedAtItsFirstRefusal() async {
+    let s = seriesState(200)
+    let api = FakeNuvio()
+    api.refuseKeys = ["tt0903747_s1e138"]
+    let r = await run(api, state: s, mode: .pushOnly(force: true))
+    #expect(pushRequests(api) == 1 + 11)
+    #expect(r.state.outbox.isEmpty && r.summary.pushDropped == 1 && r.summary.pushed == 199)
+    #expect(!api.pushed.flatMap { $0 }.contains { $0.episode == 138 })
+}
+
+@Test func nuvioSyncPlaybackEntriesKeepTheirAttemptsAndGoFirst() async {
+    let s = seriesState(650, playback: [("tt0000001", 200), ("tt0000002", 210)])
+    let api = FakeNuvio()
+    api.refuse = ["tt0903747", "tt0000002"]
+    let r = await run(api, state: s, mode: .pushOnly(force: true))
+    #expect(pushRequests(api) == 1 + 13)
+    #expect(api.calls.contains(.push(200)) && api.pushed.map { $0.map(\.contentID) } == [["tt0000001"]])
+    // The refused film counts one attempt of `maxAttempts` and waits; the series is gone.
+    #expect(r.state.outbox.keys == ["tt0000002"] && r.state.outbox.entry("tt0000002")?.attempts == 1)
+    #expect(r.summary.pushDropped == 650)
+}
+
+@Test func nuvioSyncFailuresMidBisectDropNoEpisode() async {
+    for e: NuvioError in [.signedOut, .rateLimited, .status(503, code: nil), .offline] {
+        let s = seriesState(650)
+        let api = FakeNuvio()
+        api.refuse = ["tt0903747"]
+        api.fail = { if case .push(100) = $0 { e } else { nil } }
+        let r = await run(api, state: s, mode: .pushOnly(force: true))
+        #expect(pushRequests(api) == 2, "\(e)")
+        #expect(r.state.outbox.count == 650 && r.summary.pushDropped == 0, "\(e)")
+        #expect(r.state.outbox.bulkEntries.values.allSatisfy { $0.attempts == 0 }, "\(e)")
+    }
+    // A failure after the first refused episode: only that one went, the rest waits without an attempt.
+    let s = seriesState(650)
+    let api = FakeNuvio()
+    api.refuse = ["tt0903747"]
+    api.fail = { if case .push(2) = $0 { .status(503, code: nil) } else { nil } }
+    let r = await run(api, state: s, mode: .pushOnly(force: true))
+    #expect(r.state.outbox.count == 649 && r.summary.pushDropped == 1)
+    #expect(r.state.outbox.bulkEntries.values.allSatisfy { $0.attempts == 0 })
 }
 
 // MARK: Review 2: profile, replay, session (findings 8, 10, 18)
