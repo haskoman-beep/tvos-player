@@ -973,3 +973,38 @@ private func expectEveryRowCounted(_ c: NuvioRowCounts) {
     #expect(line == "nuvio vordergrund (voll): ok · 0 gesendet · 0 übernommen · 0 gelöscht · 0 übersprungen"
             + " · 0 ohne Titel · empfangen 0 · 3 ms")
 }
+
+// MARK: Ageing (review 4, item 2)
+
+@Test func nuvioSyncPassStartAgesOutOldTombstonesAndOutboxEntries() async {
+    var s = chosen()
+    s.tombstone(itemID: "tt0000001", kind: .markedUnwatched, at: clock.addingTimeInterval(-NuvioState.tombstoneMaxAge - 60))
+    s.tombstone(itemID: "tt0000002", kind: .removedFromContinue, at: clock.addingTimeInterval(-86400))
+    s.outbox.note(push("tt0000003"), now: clock.addingTimeInterval(-NuvioOutbox.maxAge - 60))
+    s.outbox.note(push("tt0000004"), now: clock.addingTimeInterval(-60))
+    s.outbox.failed(now: clock.addingTimeInterval(-5))
+    // A push pass that is not due (tried 5 s ago): no account call, but the ageing still runs and is a replayable step.
+    let api = FakeNuvio()
+    let r = await run(api, state: s, mode: .pushOnly(force: false))
+    #expect(api.calls.isEmpty && r.outcome == .ok)
+    #expect(r.state.tombstones.map(\.itemID) == ["tt0000002"])
+    #expect(r.state.outbox.entries.count == 1 && r.state.outbox.entries.values.first?.push.contentID == "tt0000004")
+    #expect(r.changes.steps == [.pruned(at: clock)])
+    var book = ProgressBook(), live = s
+    #expect(r.changes.apply(to: &book, state: &live).applied && live == r.state)
+
+    // Nothing old: no step, so a quiet push pass stays without changes.
+    let fresh = await run(FakeNuvio(), state: r.state, mode: .pushOnly(force: false))
+    #expect(fresh.changes.isEmpty)
+}
+
+@Test func nuvioSyncAnotherAccountDropsTheOldAccountsTombstones() async {
+    var s = chosen()
+    s.userID = "00000000-0000-4000-8000-0000000000EE"
+    s.tombstone(itemID: "tt0137523", kind: .markedUnwatched, at: clock)
+    let api = FakeNuvio()
+    api.snapshot = [film()]
+    let r = await run(api, state: s)
+    // The reset ends the pass at "no profile chosen"; the removal made under the old account is gone.
+    #expect(r.outcome == .notChosen && r.state.userID == user && r.state.tombstones.isEmpty)
+}

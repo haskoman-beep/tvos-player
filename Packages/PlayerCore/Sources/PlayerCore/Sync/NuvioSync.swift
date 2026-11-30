@@ -183,6 +183,8 @@ public struct NuvioSentPush: Equatable, Sendable {
 public enum NuvioSyncChange: Equatable, Sendable {
     /// The session's account: sets `userID`, or resets the state when it belonged to another account.
     case account(String)
+    /// Ages out old tombstones and outbox entries (`NuvioState.prune(now:)`).
+    case pruned(at: Date)
     /// The chosen profile had no id stored; the fresh list gave one (finding 8).
     case profilePinned(String)
     case pushed([NuvioSentPush], at: Date)
@@ -299,6 +301,11 @@ public enum NuvioSync {
         let start = deps.now()
         if let until = cooldownUntil, start < until { return p.finish(.rateLimited(until: until)) }
         if p.state.userID != session.userID { p.record(.account(session.userID)) }
+        // Review 4, item 2: tombstones past `tombstoneMaxAge` and outbox entries past `NuvioOutbox.maxAge` go at
+        // every pass start (a step only when something goes, so a quiet push pass stays without changes).
+        var aged = p.state
+        aged.prune(now: start)
+        if aged.tombstones != p.state.tombstones || aged.outbox != p.state.outbox { p.record(.pruned(at: start)) }
         guard let index = p.state.profileIndex else { return p.finish(.notChosen) }
         if case .pushOnly(let f) = mode, !p.state.outbox.isDue(now: start, force: f) { return p.finish(.ok) }
 
@@ -343,6 +350,8 @@ public enum NuvioSync {
         switch c {
         case .account(let user):
             if state.userID == nil { state.userID = user } else if state.userID != user { state.resetForAccount(user) }
+        case .pruned(let at):
+            state.prune(now: at)
         case .profilePinned(let id):
             if state.profileID == nil { state.profileID = id }
         case .pushed(let sent, let at):

@@ -182,12 +182,13 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
     // MARK: Resets
 
     /// Another account signed in: nothing of the old account stays (profile choice, cursors, ids, outbox, staged
-    /// rows, counter). Tombstones stay: they are local decisions of this profile, not account data.
+    /// rows, counter, tombstones). Review 4, item 2: removals made under the old account must not block the rows of
+    /// another one. Choosing another profile of the same account (`choose`) keeps the tombstones.
     public mutating func resetForAccount(_ userID: String) {
-        let keep = (tombstones, generation + 1)
+        let next = generation + 1
         self = NuvioState()
         self.userID = userID
-        (tombstones, generation) = keep
+        generation = next
     }
 
     /// The book was replaced (restore): pull from scratch, keep the profile choice and the outbox.

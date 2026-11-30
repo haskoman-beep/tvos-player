@@ -93,8 +93,8 @@ private func entry(_ id: String = "tt0137523", item: String? = nil, season: Int?
     #expect(s.profileIndex == nil && s.profileID == nil)
     #expect(s.progressCursor == nil && s.watchedCursor == nil && !s.bootstrapDone && s.lastPullAt == nil)
     #expect(s.remoteIDs.isEmpty && s.outbox.isEmpty && s.staged.isEmpty && s.skipped == 0)
-    // Tombstones are local decisions of this profile, not account data: they stay.
-    #expect(s.tombstones.map(\.itemID) == ["tt0137523"])
+    // Review 4, item 2: removals made under the old account do not block the new account's rows.
+    #expect(s.tombstones.isEmpty)
 }
 
 @Test func nuvioResetCursorsKeepsTheProfileChoice() {
@@ -112,6 +112,8 @@ private func entry(_ id: String = "tt0137523", item: String? = nil, season: Int?
     s.choose(NuvioProfile(id: "00000000-0000-4000-8000-000000000103", profileIndex: 3, name: "C"))
     #expect(s.profileIndex == 3 && s.profileID == "00000000-0000-4000-8000-000000000103")
     #expect(!s.bootstrapDone && s.progressCursor == nil && s.outbox.isEmpty && s.staged.isEmpty && s.remoteIDs.isEmpty)
+    // Review 4, item 2: another profile of the same account keeps the local removals.
+    #expect(s.tombstones.map(\.itemID) == ["tt0137523"])
     s.clearProfile()
     #expect(s.profileIndex == nil && s.profileID == nil && s.userID == "00000000-0000-4000-8000-000000000001")
 }
