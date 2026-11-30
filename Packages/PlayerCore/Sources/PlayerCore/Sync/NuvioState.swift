@@ -222,6 +222,18 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
         profileID = nil
     }
 
+    /// "Abmelden": everything not sent yet goes, so a later sign-in never sends what was queued before it: the outbox
+    /// (playback entries and series episodes) and the whole-series marks whose lookup is still to retry (review of
+    /// A8, round 6, item 1). Profile choice, cursors, ids and tombstones stay. True when something went (the state
+    /// then needs a write). A refused renewal ("Sitzung abgelaufen") keeps both, as it keeps the outbox.
+    @discardableResult
+    public mutating func clearForSignOut() -> Bool {
+        guard !outbox.isEmpty || !pendingSeries.isEmpty else { return false }
+        outbox.removeAll()
+        pendingSeries.removeAll()
+        return true
+    }
+
     // MARK: Profile check (A3, D3)
 
     /// Checks the stored choice against a fresh profile list.

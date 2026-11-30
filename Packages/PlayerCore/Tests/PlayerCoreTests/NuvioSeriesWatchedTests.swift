@@ -946,3 +946,41 @@ private final class EchoNuvio: NuvioSyncAPI, @unchecked Sendable {
             == "nuvio: gesehen ganze Serie inzwischen geändert · 1 verworfen")
     #expect(NuvioSeriesWatched.notAddressableLine == "nuvio: gesehen ganze Serie ohne Kontokennung · 1 übersprungen")
 }
+
+// MARK: Review of A8, round 6
+
+@Test func nuvioSignOutClearsEverythingUnsentIncludingPendingSeries() {
+    // Item 1: a series marked while its lookup failed, then "Abmelden", then a sign-in to the same account within
+    // `pendingMaxAge`: the retry must not queue the series, as nothing else unsent survives the sign-out.
+    var s = chosen()
+    s.outbox.note(playback("tt0137523", last: 1), now: t0)
+    _ = s.noteLookedUpSeries(marker("tt0141842"), current: marker("tt0141842"), meta: longMeta(5),
+                             generation: s.generation, now: t0)
+    s.notePendingSeries(marker(), now: t0)
+    s.tombstone(itemID: "tt0000099", kind: .removedFromContinue, at: t0)
+    s.link(NuvioIDLink(local: "tt0000098", remote: "tmdb:98", series: false))
+    s.progressCursor = 7
+    #expect(s.outbox.playbackEntries.count == 1 && s.outbox.bulkEntries.count == 5 && s.pendingSeries.count == 1)
+    let before = s
+    let cleared = s.clearForSignOut()
+    #expect(cleared)
+    #expect(s.outbox.isEmpty && s.outbox.bulkEntries.isEmpty && s.pendingSeries.isEmpty)
+    // Profile choice, cursors, ids, tombstones and the generation stay (a sign-in to the same account goes on).
+    var kept = before
+    kept.outbox.removeAll()
+    kept.pendingSeries = []
+    #expect(s == kept)
+    let again = s.clearForSignOut()
+    #expect(!again)                                                        // nothing left: no write needed
+    // Only a pending series: still a change.
+    var p = chosen()
+    p.notePendingSeries(marker(), now: t0)
+    let pendingOnly = p.clearForSignOut()
+    #expect(pendingOnly && p.pendingSeries.isEmpty)
+    // Signed in again two days later: no retry, nothing queued.
+    let later = t0.addingTimeInterval(2 * 86400)
+    #expect(p.seriesRetries(now: later, entry: book([marker()])).isEmpty && p.outbox.isEmpty)
+    var empty = chosen()
+    let nothing = empty.clearForSignOut()
+    #expect(!nothing)
+}

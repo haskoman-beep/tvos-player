@@ -301,8 +301,9 @@ extension AppModel {
         Task { await syncNuvio(.full, reason: "profilwahl") }
     }
 
-    /// „Abmelden“: the session goes at once (memory, Keychain) and every outbox is emptied; then the server is told,
-    /// best effort. Profile choices and pulled progress stay.
+    /// „Abmelden“: the session goes at once (memory, Keychain) and every profile loses what it had not sent yet
+    /// (`NuvioState.clearForSignOut`: outbox and pending series lookups); then the server is told, best effort.
+    /// Profile choices and pulled progress stay.
     func nuvioSignOut() async {
         let h = NuvioHolder.shared
         let old = nuvioSession
@@ -311,8 +312,7 @@ extension AppModel {
         ids.formUnion(h.states.keys)
         for id in ids {
             var st = nuvioState(for: id)
-            guard !st.outbox.isEmpty else { continue }
-            st.outbox.removeAll()
+            guard st.clearForSignOut() else { continue }
             saveNuvioState(st, for: id)
         }
         h.lastOutcome.removeAll()
