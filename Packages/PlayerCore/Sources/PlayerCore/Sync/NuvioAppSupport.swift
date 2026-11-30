@@ -419,6 +419,8 @@ public enum NuvioLog {
         if s.bootstrapped { parts.append("Erstabgleich") }
         if s.moreToPull { parts.append("weitere Seiten") }
         if s.pushDropped > 0 { parts.append("\(s.pushDropped) verworfen") }
+        if s.seriesHeld > 0 { parts.append("\(s.seriesHeld) Serien zurückgestellt") }
+        if s.pushHeld > 0 { parts.append("\(s.pushHeld) Folgen zurückgehalten") }
         if s.pendingIDs > 0 { parts.append("\(s.pendingIDs) Kennungen offen") }
         if s.snapshotCapped { parts.append("Schnappschuss voll") }
         parts.append("\(max(0, ms)) ms")

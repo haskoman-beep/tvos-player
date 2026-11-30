@@ -354,13 +354,14 @@ public enum NuvioPushChain {
     /// and does not wait).
     public static func pausesBefore(reason r: String) -> Bool { r == reason }
 
-    /// True after a pass that sent a full request without a refusal, when entries still wait and the stored outbox
-    /// shrank (so a pass whose result was not stored cannot repeat itself).
+    /// True after a pass that sent a full request without a refusal, when entries still wait beyond the held ones
+    /// (`NuvioSyncSummary.pushHeld`: a series or episode under a strike waits for its hold, not for a chained pass)
+    /// and the stored outbox shrank (so a pass whose result was not stored cannot repeat itself).
     public static func another(outcome: NuvioSyncOutcome, summary: NuvioSyncSummary, waitingBefore: Int,
                                waitingAfter: Int) -> Bool {
         guard outcome == .ok || outcome == .partial, summary.pushError == nil,
               summary.pushed >= NuvioOutbox.maxEntries else { return false }
-        return waitingAfter > 0 && waitingAfter < waitingBefore
+        return waitingAfter > summary.pushHeld && waitingAfter < waitingBefore
     }
 }
 
