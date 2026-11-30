@@ -408,7 +408,9 @@ public enum NuvioLog {
     /// The pulled rows of a full pass: a bootstrap pass shows every count (zeros too); a delta pass the total and the
     /// counts that are not zero, so a pass without rows adds just "empfangen 0".
     static func rowParts(_ r: NuvioRowCounts) -> [String] {
-        let counts = [(r.tombstoned, "lokal entfernt"), (r.unchanged, "unverändert"), (r.superseded, "überholt"),
+        // All seven row fates, so the line alone shows that the counts add up to "empfangen".
+        let counts = [(r.taken, "neu"), (r.waiting, "wartend"), (r.unusable, "unbrauchbar"),
+                      (r.tombstoned, "lokal entfernt"), (r.unchanged, "unverändert"), (r.superseded, "überholt"),
                       (r.deletes, "Löschereignisse")]
         guard r.bootstrap else {
             return ["empfangen \(r.received)"] + counts.filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }

@@ -261,7 +261,7 @@ private func episode(_ item: String = "tt0903747", season: Int = 1, number: Int 
     first.rows.snapshot = 3; first.rows.history = 9; first.rows.tombstoned = 2; first.rows.unchanged = 9
     #expect(NuvioLog.passLine(reason: "start", mode: .full, outcome: .ok, summary: first, ms: 840)
             == "nuvio start (voll): ok · 3 gesendet · 12 übernommen · 1 gelöscht · 2 übersprungen · 5 ohne Titel"
-            + " · empfangen 12 (Stand 3 · Verlauf 9 · Delta 0) · 2 lokal entfernt · 9 unverändert · 0 überholt"
+            + " · empfangen 12 (Stand 3 · Verlauf 9 · Delta 0) · 0 neu · 0 wartend · 0 unbrauchbar · 2 lokal entfernt · 9 unverändert · 0 überholt"
             + " · 0 Löschereignisse · 840 ms")
     var later = NuvioSyncSummary()
     later.rows.delta = 4; later.rows.unchanged = 3; later.rows.deletes = 1

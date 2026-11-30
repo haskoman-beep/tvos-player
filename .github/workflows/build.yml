@@ -52,7 +52,7 @@ jobs:
           # A tag the one-line pattern above misses (split over lines, more tags, a suite) would run in the parallel
           # step unnoticed: every `.wallClock` in the test sources must be one of the listed names.
           uses=$( { grep -rho '\.wallClock\b' Tests || true; } | wc -l)
-          names=$(grep -c . <<< "$listed")
+          names=$(grep -c . <<< "$listed" || true)
           [ "$uses" -eq "$names" ] || { echo "::error title=Wall clock::$uses uses of .wallClock in Tests, $names names in WALL_CLOCK_TESTS; write each as @Test(.tags(.wallClock)) func name on one line"; exit 1; }
           swift test --skip-build --no-parallel --filter "$WALL_CLOCK_TESTS" 2>&1 | tee "$RUNNER_TEMP/wall-clock.log"
           for t in $listed; do

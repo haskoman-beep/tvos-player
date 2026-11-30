@@ -937,7 +937,7 @@ private func expectEveryRowCounted(_ c: NuvioRowCounts) {
     #expect(c.deletes == 1 && c.superseded == 1)
     expectEveryRowCounted(c)
     let line = NuvioLog.passLine(reason: "start", mode: .full, outcome: r.outcome, summary: r.summary, ms: 40)
-    #expect(line.contains(" · empfangen 12 (Stand 6 · Verlauf 1 · Delta 5) · 1 lokal entfernt · 2 unverändert"
+    #expect(line.contains(" · empfangen 12 (Stand 6 · Verlauf 1 · Delta 5) · 1 neu · 3 wartend · 3 unbrauchbar · 1 lokal entfernt · 2 unverändert"
                           + " · 1 überholt · 1 Löschereignisse · "))
 }
 
@@ -963,7 +963,7 @@ private func expectEveryRowCounted(_ c: NuvioRowCounts) {
     #expect(c.taken == 1 && c.tombstoned == 1 && c.unusable == 1 && c.superseded == 3 && c.deletes == 1 && c.waiting == 2)
     expectEveryRowCounted(c)
     let line = NuvioLog.passLine(reason: "vordergrund", mode: .full, outcome: r.outcome, summary: r.summary, ms: 9)
-    #expect(line.contains(" · empfangen 9 · 1 lokal entfernt · 3 überholt · 1 Löschereignisse · "))
+    #expect(line.contains(" · empfangen 9 · 1 neu · 2 wartend · 1 unbrauchbar · 1 lokal entfernt · 3 überholt · 1 Löschereignisse · "))
 }
 
 @Test func nuvioSyncQuietDeltaPassCountsNothing() async {
