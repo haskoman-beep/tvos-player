@@ -282,6 +282,12 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
             return gone
         }
         if Self.holds(e.struckAt, now: now) { return false }
+        // The clock went back behind the strike: no proof that the hold has passed, so the hold starts again.
+        if let at = e.struckAt, now < at {
+            e.struckAt = now
+            bulkEntries[sent.key] = e
+            return false
+        }
         if e.struckAt != nil {
             bulkEntries[sent.key] = nil
             tidy()
@@ -311,6 +317,11 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         lastAttemptAt = now
         if let at = seriesStrikes[contentID] {
             if Self.holds(at, now: now) { return .unchanged }
+            // The clock went back behind the strike: no proof that the hold has passed, so the hold starts again.
+            if now < at {
+                seriesStrikes[contentID] = now
+                return .held
+            }
             let before = bulkEntries.count
             bulkEntries = bulkEntries.filter { $0.value.push.contentID != contentID || $0.value.notedAt > now }
             seriesStrikes[contentID] = nil

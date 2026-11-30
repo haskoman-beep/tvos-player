@@ -1134,6 +1134,23 @@ private let afterHold = clock.addingTimeInterval(NuvioOutbox.hold + 60)
     #expect(dropped.outbox.seriesStrikes.isEmpty)
 }
 
+@Test func nuvioOutboxStrikeFromTheFutureRestartsTheHold() {
+    // The clock was set back after a strike: a second refusal must not count as "after the hold".
+    var s = seriesState(4)
+    let e1 = s.outbox.batch().first!
+    #expect(s.outbox.refused(e1, now: clock) == false)
+    #expect(s.outbox.refusedSeries("tt0903747", now: clock) == .held)
+    let earlier = clock.addingTimeInterval(-3600)
+    #expect(s.outbox.refused(e1, now: earlier) == false)
+    #expect(s.outbox.refusedSeries("tt0903747", now: earlier) == .held)
+    #expect(s.outbox.count == 4 && s.outbox.heldCount(now: earlier) == 4)
+    #expect(s.outbox.bulkEntries[e1.key]?.struckAt == earlier && s.outbox.seriesStrikes["tt0903747"] == earlier)
+    // The hold then runs from the corrected time and ends as usual.
+    let later = earlier.addingTimeInterval(NuvioOutbox.hold + 1)
+    #expect(s.outbox.heldCount(now: later) == 0)
+    #expect(s.outbox.refusedSeries("tt0903747", now: later) == .dropped(4))
+}
+
 @Test func nuvioPushChainStopsAtHeldEntries() {
     var full = NuvioSyncSummary()
     full.pushed = NuvioOutbox.maxEntries
