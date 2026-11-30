@@ -195,23 +195,56 @@ import PlayerCore
     /// A row reported that it holds the focus (`HomeRowView.onFocusInside`).
     func noteRowReported(_ id: UUID) { rowReports[id] = Self.now }
 
-    /// The row under a focus item of the home list (its centre in the list content, as `rescueLater`).
-    private func listRow(of item: UIFocusItem?, in sv: UIScrollView) -> UUID? {
-        guard let view = item as? UIView, view.window != nil, view.isDescendant(of: sv) else { return nil }
-        let y = Double(view.convert(view.bounds, to: sv).midY)
-        return HomeMoveRescue.row(atContentY: y, spans: usableRowSpans.map { ($0.key, $0.value) })
+    /// The row under a focus item of the home list (its centre in the list content, as `rescueLater`), or which
+    /// step of the lookup failed (Phase 0a.2).
+    private func lookup(_ item: UIFocusItem?, in sv: UIScrollView, spans: [UUID: HomeRowSpan]) -> HomeRowLookup {
+        guard let item else { return .miss(.noItem) }
+        guard let view = item as? UIView else {
+            return .miss(.notView(type: String(String(describing: type(of: item)).prefix(60))))
+        }
+        guard view.window != nil else { return .miss(.offWindow) }
+        guard view.isDescendant(of: sv) else { return .miss(.outsideList) }
+        return HomeRowLookup.locate(y: Double(view.convert(view.bounds, to: sv).midY), spans: spans)
+    }
+
+    /// Phase 0a.2: rate limit and tally of the `Reihenwechsel ungeprüft (UIKit)` lines (summary on `stop()`).
+    @ObservationIgnored private var gapProbe = HomeRowGapProbe()
+
+    /// Phase 0a.2: a row change the diagnosis below cannot judge, with the lookup that failed. Log only.
+    private func noteGap(_ gap: HomeRowGap, up: Bool, vertical: Bool, spans: [UUID: HomeRowSpan]) {
+        guard gapProbe.note(gap, now: Self.now) else { return }
+        let frames = HomeRowGap.Frames(stored: rowSpans.count, usable: spans.count, unconfirmed: unconfirmedRows.count,
+                                       rows: rowOrder.count,
+                                       missing: rowOrder.filter { spans[$0] == nil }.map { title(of: $0) })
+        RemoteLog.info("nav", gap.line(title: { self.title(of: $0) }, up: up, vertical: vertical, frames: frames,
+                                       order: rowOrder, count: gapProbe.count(gap)))
     }
 
     /// Phase 0a.1 (4 of 79 row changes on 28.11. jumped over rows): tells a real jump of the focus engine (one update
     /// over several rows: `Fokus sprang über Reihen (UIKit)`) from rows the focus passed through without reporting it
     /// (`… hatte den Fokus (UIKit), meldete ihn nicht …`). Log only; nothing moves.
+    /// Phase 0a.2 (28.11. 10:32:03.745 → 04.151: Trending → Weiterschauen without a line for For You and without
+    /// either line here): the updates this cannot judge log which lookup failed (`HomeRowGap`).
     private func noteListMove(_ context: UIFocusUpdateContext) {
-        guard let sv = TabBarGuard.shared.knownScrollView, sv.window != nil else { return }
-        let from = listRow(of: context.previouslyFocusedItem, in: sv) ?? uikitRow
-        let next = listRow(of: context.nextFocusedItem, in: sv)
-        uikitRow = next
         let up = context.focusHeading.contains(.up)
-        guard up || context.focusHeading.contains(.down), let next, let from, next != from else { return }
+        let vertical = up || context.focusHeading.contains(.down)
+        if vertical { gapProbe.noteStep() }
+        guard let sv = TabBarGuard.shared.knownScrollView, sv.window != nil else {
+            if vertical { noteGap(.target(.noList, from: uikitRow), up: up, vertical: true, spans: [:]) }
+            return
+        }
+        let spans = usableRowSpans
+        let previous = lookup(context.previouslyFocusedItem, in: sv, spans: spans)
+        let nextLookup = lookup(context.nextFocusedItem, in: sv, spans: spans)
+        let remembered = uikitRow
+        let from = previous.row ?? remembered
+        let next = nextLookup.row
+        uikitRow = next
+        if let gap = HomeRowGap.of(vertical: vertical, up: up, previous: previous, remembered: remembered,
+                                   next: nextLookup, order: rowOrder) {
+            noteGap(gap, up: up, vertical: vertical, spans: spans)
+        }
+        guard vertical, let next, let from, next != from else { return }
         let now = Self.now
         let since = lastVerticalMove.map { Int(((now - $0) * 1000).rounded()) }
         lastVerticalMove = now
@@ -333,6 +366,9 @@ import PlayerCore
         headingChecks?.cancel()
         headingChecks = nil
         logFocusScrollSummary()   // Build 8: calls of the vertical behaviour while the page was shown
+        // Phase 0a.2: vertical steps and unjudged row changes while the page was shown.
+        if let line = gapProbe.summaryLine() { RemoteLog.info("nav", line) }
+        gapProbe = HomeRowGapProbe()
     }
 
     private func focusEvent(_ note: Notification, failed: Bool) {
