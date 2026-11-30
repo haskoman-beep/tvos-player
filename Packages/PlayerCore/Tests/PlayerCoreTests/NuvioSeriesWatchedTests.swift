@@ -497,7 +497,7 @@ private func book(_ entries: [WatchProgress]) -> (String) -> WatchProgress? {
     #expect(first.count == NuvioSeriesWatched.retriesPerPass && first.map(\.id) == ["tt101", "tt102"])
     now += NuvioSeriesWatched.retryGap
     #expect(s.seriesRetries(now: now, entry: book(marks)).map(\.id) == ["tt103", "tt101"])   // fewest lookups first
-    // Each mark goes after `maxRetries` lookups.
+    // Each mark goes after `maxRetries` lookups handed out (plus the one at the mark).
     for _ in 0..<20 { now += NuvioSeriesWatched.retryGap; _ = s.seriesRetries(now: now, entry: book(marks)) }
     #expect(s.pendingSeries.isEmpty)
     // At most `maxPending`, the oldest go; and none after `pendingMaxAge`.
@@ -1040,4 +1040,17 @@ private final class EchoNuvio: NuvioSyncAPI, @unchecked Sendable {
     #expect(NuvioPushChain.reason == "folgen")
     #expect(NuvioPushChain.pausesBefore(reason: NuvioPushChain.reason))
     #expect(!NuvioPushChain.pausesBefore(reason: "gesehen") && !NuvioPushChain.pausesBefore(reason: "vordergrund"))
+}
+
+@Test func nuvioSeriesPendingMarkIsLookedUpAgainExactlyMaxRetriesTimes() {
+    // Item 6: the lookup at the mark, then `maxRetries` (6) lookups handed out by full passes: 7 in all.
+    #expect(NuvioSeriesWatched.maxRetries == 6)
+    var s = chosen()
+    s.notePendingSeries(marker(), now: t0)
+    var now = t0, handedOut = 0
+    for _ in 0..<20 {
+        now += NuvioSeriesWatched.retryGap
+        handedOut += s.seriesRetries(now: now, entry: book([marker()])).count
+    }
+    #expect(handedOut == NuvioSeriesWatched.maxRetries && s.pendingSeries.isEmpty)
 }

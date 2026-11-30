@@ -157,7 +157,8 @@ public enum NuvioSeriesWatched {
     public static let pendingMaxAge: TimeInterval = 7 * 86400
     /// Lookups of pending marks in one full pass.
     public static let retriesPerPass = 2
-    /// Lookups of one pending mark before it goes (a `tmdb:N` series without an IMDb id never resolves).
+    /// Lookups of one pending mark handed out again by full passes, after the lookup at the mark (a `tmdb:N` series
+    /// without an IMDb id never resolves): at most 6, so at most 7 lookups in all; then it goes.
     public static let maxRetries = 6
     /// A pending mark is looked up again at the earliest this long after it was noted or last tried (a lookup
     /// started at the mark may still run).
@@ -372,7 +373,8 @@ public struct NuvioPendingSeries: Codable, Equatable, Sendable {
     public var notedAt: Date
     /// When it was noted or last handed out for a lookup (for `NuvioSeriesWatched.retryGap`).
     public var triedAt: Date
-    /// Lookups handed out for it in full passes.
+    /// Lookups handed out for it in full passes (not counting the one at the mark; at most
+    /// `NuvioSeriesWatched.maxRetries`).
     public var retries: Int
 
     public init(itemID: String, notedAt: Date, triedAt: Date, retries: Int = 0) {
@@ -398,7 +400,7 @@ extension NuvioState {
     }
 
     /// At a full pass: the markers to look up again, at most `retriesPerPass`, fewest lookups first, each counted.
-    /// Pending marks go when they aged out (`pendingMaxAge`), ran out of lookups (`maxRetries`), or their marker is
+    /// Pending marks go when they aged out (`pendingMaxAge`), were handed out `maxRetries` times, or their marker is
     /// gone from the book (`entry` reads it by progress id; a re-keyed one is found under its linked local id and
     /// kept under that id) or blocked by a removal. Marks tried less than `retryGap` ago wait.
     public mutating func seriesRetries(now: Date, entry: (String) -> WatchProgress?) -> [WatchProgress] {
