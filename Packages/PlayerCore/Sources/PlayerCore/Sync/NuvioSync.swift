@@ -122,9 +122,15 @@ public struct NuvioSyncSummary: Equatable, Sendable {
     /// The push the account refused with a status or an unreadable answer (the pull still ran; the outbox is kept,
     /// except entries refused alone `NuvioOutbox.maxAttempts` times).
     public var pushError: NuvioError?
-    /// Outbox entries dropped in this pass after the account refused them alone too often (finding 11), and the
-    /// series episodes dropped with a series the account refuses (`NuvioSync.seriesRefusals`).
+    /// Outbox entries dropped in this pass after the account refused them alone too often (finding 11; a series
+    /// episode at its second strike, `NuvioOutbox.hold`), and the episodes of a series the account refused as a whole
+    /// a second time after its hold.
     public var pushDropped = 0
+    /// Series the account refused as a whole for the first time in this pass: held for `NuvioOutbox.hold`, nothing
+    /// dropped (review of A8, round 7, item 1).
+    public var seriesHeld = 0
+    /// Series episodes held out of the push at the end of the pass (a strike of their own or of their series).
+    public var pushHeld = 0
     /// The bootstrap snapshot came back full (200 rows, the server's cap without `p_since_last_watched`): older
     /// progress rows of the account were not in it (finding 6; the reference documents no paging for it).
     public var snapshotCapped = false
@@ -190,10 +196,12 @@ public enum NuvioSyncChange: Equatable, Sendable {
     case profilePinned(String)
     case pushed([NuvioSentPush], at: Date)
     case pushFailed(at: Date)
-    /// The account refused this entry sent alone (finding 11): one attempt counted, dropped at the limit.
+    /// The account refused this entry sent alone (finding 11): one attempt counted, dropped at the limit (a series
+    /// episode: a strike, dropped at the second after the hold, `NuvioOutbox.refused`).
     case pushRefused(NuvioSentPush, at: Date)
-    /// The account refused `NuvioSync.seriesRefusals` episodes of this series alone in one pass: its other episodes
-    /// queued at or before `at` go too (`NuvioOutbox.removeBulk`).
+    /// The account refused the first, middle and last queued episode of this series alone in one pass: the series is
+    /// held, or, refused so again after its hold, its episodes queued at or before `at` go
+    /// (`NuvioOutbox.refusedSeries`).
     case seriesRefused(contentID: String, at: Date)
     /// Progress key → `last_watched` (epoch ms) of pulled rows: queued entries not newer go (finding 4).
     case outboxSeen([String: Int])
@@ -299,11 +307,13 @@ public enum NuvioSync {
     /// leaves room for a second one in most cases. A pass then makes at most 25 push requests instead of 201 (one by
     /// one); what is not settled stays queued, without an attempt, for the next pass.
     public static let bisectRequests = 24
-    /// Episodes of one series (`bulk` entries of one content id) refused alone in one pass after which the series'
-    /// other queued episodes are dropped too, without sending them (review of A8, round 6, item 4): a series the
-    /// account refuses as a whole would otherwise cost a refused full batch and about ten requests per three
-    /// episodes, pass after pass.
-    public static let seriesRefusals = 3
+    /// Review of A8, round 7, item 1: when a series episode is refused alone, the first, middle and last queued
+    /// episode of its series (batch order) are sent alone (within `bisectRequests`; one of them may be the refused
+    /// episode itself). All three refused: the series is refused as a whole (`NuvioOutbox.refusedSeries`: held for
+    /// `NuvioOutbox.hold`, dropped when so again after it) and no longer bisected in this pass. One accepted: the
+    /// halving goes on. Once per series and pass; not when all three already carry a strike of their own (they then
+    /// go one by one, `NuvioOutbox.refused`).
+    public static let seriesProbes = 3
     /// Title lookups for staged rows: at most this many at a time, and at most `metaPerPass` titles per pass.
     public static let lookupWidth = 4
     public static let metaPerPass = 40
@@ -357,7 +367,7 @@ public enum NuvioSync {
     // MARK: Applying one change
 
     /// `filtered`: entries of a `.merge` step the tombstones dropped.
-    struct Applied { var merged = 0, deleted = 0, dropped = 0, pushDropped = 0, filtered = 0 }
+    struct Applied { var merged = 0, deleted = 0, dropped = 0, pushDropped = 0, filtered = 0, seriesHeld = 0 }
 
     static func apply(_ c: NuvioSyncChange, book: inout ProgressBook, state: inout NuvioState) -> Applied {
         var r = Applied()
@@ -375,7 +385,11 @@ public enum NuvioSync {
         case .pushRefused(let sent, let at):
             if state.outbox.refused((key: sent.key, entry: sent.push), now: at) { r.pushDropped = 1 }
         case .seriesRefused(let contentID, let at):
-            r.pushDropped = state.outbox.removeBulk(contentID: contentID, notedBy: at)
+            switch state.outbox.refusedSeries(contentID, now: at) {
+            case .held: r.seriesHeld = 1
+            case .dropped(let n): r.pushDropped = n
+            case .unchanged: break
+            }
         case .outboxSeen(let seen):
             state.outbox.dropSeen(seen)
         case .pending(let list):
@@ -539,8 +553,8 @@ private struct Pass {
     var changes: NuvioSyncChanges
     var summary = NuvioSyncSummary()
     var profile: NuvioProfile?
-    /// Series episodes refused alone in this pass, per content id (`NuvioSync.seriesRefusals`).
-    var refusedEpisodes: [String: Int] = [:]
+    /// Series judged as a whole in this pass (`NuvioSync.seriesProbes`), by content id.
+    var judgedSeries: Set<String> = []
 
     init(book: ProgressBook, state: NuvioState, deps: NuvioSyncDependencies, session: NuvioSession) {
         self.book = book; self.state = state; self.deps = deps; self.session = session
@@ -553,6 +567,7 @@ private struct Pass {
         summary.merged += r.merged
         summary.deleted += r.deleted
         summary.pushDropped += r.pushDropped
+        summary.seriesHeld += r.seriesHeld
         if r.dropped > 0 { summary.skipped += r.dropped; summary.moreToPull = true }
         changes.steps.append(c)
         return r
@@ -561,6 +576,7 @@ private struct Pass {
     mutating func finish(_ outcome: NuvioSyncOutcome) -> NuvioSyncResult {
         summary.staged = state.staged.count
         summary.pendingIDs = state.pendingIDs.count
+        summary.pushHeld = state.outbox.heldCount(now: deps.now())
         return NuvioSyncResult(outcome: outcome, summary: summary, book: book, state: state, changes: changes,
                                profile: profile)
     }
@@ -593,15 +609,15 @@ private struct Pass {
     /// counts an attempt (finding 11). Returns the outcome that ends the pass (signed out, rate limit, offline,
     /// cancelled), or nil; a refusal is kept in `summary.pushError`.
     mutating func push(_ index: Int) async -> NuvioSyncOutcome? {
-        let batch = state.outbox.batch().map { NuvioSentPush(key: $0.key, push: $0.entry) }
+        let batch = state.outbox.batch(now: deps.now()).map { NuvioSentPush(key: $0.key, push: $0.entry) }
         guard !batch.isEmpty else { return nil }
         switch await send(index, batch) {
         case .done, .failed: return nil
         case .stop(let o): return o
         case .refused(let e):
             summary.pushError = e
-            guard batch.count > 1 else { record(.pushRefused(batch[0], at: deps.now())); return nil }
             var budget = NuvioSync.bisectRequests
+            guard batch.count > 1 else { return await refusedAlone(index, batch[0], budget: &budget) }
             return await isolate(index, batch[...], budget: &budget)
         }
     }
@@ -610,8 +626,9 @@ private struct Pass {
     /// the refusal lies in the second half, which is split again without sending it whole; refused, the first half
     /// is split, and the second half is sent on its own. A single entry is always sent alone before its refusal
     /// counts. At most `budget` requests; what is not settled then stays queued without an attempt (the next pass
-    /// starts over). A failure other than a refusal (5xx …) ends the search for this pass (budget 0). Entries dropped
-    /// meanwhile (a refused series, `NuvioSync.seriesRefusals`) are left out of every later request.
+    /// starts over). A failure other than a refusal (5xx …) ends the search for this pass (budget 0). Entries sent
+    /// meanwhile, dropped or held (a strike, a series refused as a whole, `NuvioSync.seriesProbes`) are left out of
+    /// every later request.
     mutating func isolate(_ index: Int, _ group: ArraySlice<NuvioSentPush>, budget: inout Int) async -> NuvioSyncOutcome? {
         let group = queued(group)
         guard group.count > 1 else { return group.isEmpty ? nil : await settle(index, group, budget: &budget) }
@@ -639,24 +656,69 @@ private struct Pass {
         }
     }
 
-    /// The entries of `group` still queued as sent (`group` itself when none went).
+    /// The entries of `group` still queued as sent and not held (`group` itself when none went).
     func queued(_ group: ArraySlice<NuvioSentPush>) -> ArraySlice<NuvioSentPush> {
-        let live = group.filter { state.outbox.entry($0.key)?.push == $0.push }
+        let now = deps.now()
+        let live = group.filter { s in
+            guard let e = state.outbox.entry(s.key), e.push == s.push else { return false }
+            return !state.outbox.isHeld(e, now: now)
+        }
         return live.count == group.count ? group : live[...]
     }
 
-    /// One series episode refused alone: at the `NuvioSync.seriesRefusals`th of its series in this pass, the
-    /// series' other queued episodes go too.
-    mutating func noteRefusedEpisode(_ contentID: String) {
-        let n = refusedEpisodes[contentID, default: 0] + 1
-        refusedEpisodes[contentID] = n
-        if n == NuvioSync.seriesRefusals { record(.seriesRefused(contentID: contentID, at: deps.now())) }
+    /// `sent` was refused alone: its attempt or strike is recorded (`NuvioOutbox.refused`). A series episode also
+    /// has its series judged as a whole (`NuvioSync.seriesProbes`) once per pass: the candidates are taken before
+    /// any strike, so the refused episode itself counts as one of them without being sent again. All refused: only
+    /// the series strike is recorded (no strike of their own, so the same probe after the hold judges the series
+    /// again); otherwise every episode refused alone gets its own strike.
+    mutating func refusedAlone(_ index: Int, _ sent: NuvioSentPush, budget: inout Int) async -> NuvioSyncOutcome? {
+        let now = deps.now()
+        let live = state.outbox.entry(sent.key).flatMap { $0.push == sent.push ? $0 : nil }
+        let contentID = sent.push.contentID
+        var candidates: [NuvioSentPush] = []
+        if let live, live.bulk, !judgedSeries.contains(contentID) {
+            judgedSeries.insert(contentID)
+            let all = state.outbox.episodes(of: contentID, now: now)
+            if !all.isEmpty {
+                let picks = [0, all.count / 2, all.count - 1].map { all[$0] }
+                for p in picks where !candidates.contains(where: { $0.key == p.key }) {
+                    candidates.append(NuvioSentPush(key: p.key, push: p.entry))
+                }
+            }
+            // Candidates that all carry a strike already: they go one by one, no series judgement.
+            if candidates.allSatisfy({ state.outbox.entry($0.key)?.struckAt != nil }) { candidates = [] }
+        }
+        guard !candidates.isEmpty else {
+            record(.pushRefused(sent, at: now))
+            return nil
+        }
+        var refused = [sent]
+        var stop: NuvioSyncOutcome?
+        var judged = true
+        for c in candidates where c.key != sent.key || c.push != sent.push {
+            guard budget > 0, state.outbox.entry(c.key)?.push == c.push else { judged = false; break }
+            budget -= 1
+            switch await send(index, [c]) {
+            case .done: judged = false
+            case .failed: budget = 0; judged = false
+            case .stop(let o): stop = o; judged = false
+            case .refused(let e):
+                summary.pushError = e
+                refused.append(c)
+            }
+            if !judged { break }
+        }
+        if judged {
+            record(.seriesRefused(contentID: contentID, at: deps.now()))
+        } else {
+            for r in refused { record(.pushRefused(r, at: deps.now())) }
+        }
+        return stop
     }
 
     enum Probe { case accepted, refused, halt, stop(NuvioSyncOutcome) }
 
-    /// Sends `group` as one request within `budget`; a single refused entry counts its attempt (a series episode
-    /// also towards `NuvioSync.seriesRefusals`).
+    /// Sends `group` as one request within `budget`; a single refused entry goes to `refusedAlone`.
     mutating func probe(_ index: Int, _ group: ArraySlice<NuvioSentPush>, budget: inout Int) async -> Probe {
         guard budget > 0, !group.isEmpty else { return .halt }
         budget -= 1
@@ -666,11 +728,8 @@ private struct Pass {
         case .stop(let o): return .stop(o)
         case .refused(let e):
             summary.pushError = e
-            if group.count == 1 {
-                let sent = group[group.startIndex]
-                let bulk = state.outbox.entry(sent.key).map { $0.bulk && $0.push == sent.push } ?? false
-                record(.pushRefused(sent, at: deps.now()))
-                if bulk { noteRefusedEpisode(sent.push.contentID) }
+            if group.count == 1, let o = await refusedAlone(index, group[group.startIndex], budget: &budget) {
+                return .stop(o)
             }
             return .refused
         }

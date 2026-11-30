@@ -16,9 +16,11 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     public static let maxAge: TimeInterval = 30 * 86400
     /// Refusals of one playback entry sent alone before it is dropped (finding 11).
     public static let maxAttempts = 3
-    /// Refusals of one series episode (`bulk`) sent alone before it is dropped (review of A8, round 6, item 4): a
-    /// series can queue thousands, and each refusal costs requests of a bounded pass, so one is enough.
-    public static let maxBulkAttempts = 1
+    /// A series episode (`bulk`) refused alone is not dropped at once (review of A8, round 7, item 1): its first
+    /// refusal is a strike (`Entry.struckAt`) that keeps it out of `batch` for this long; refused alone again after
+    /// it, it goes (two strikes). A series refused as a whole (`seriesStrikes`) is held as long. A short blanket 4xx
+    /// of the account therefore never drops anything.
+    public static let hold: TimeInterval = 6 * 3600
 
     /// Why the entry is queued. `watched`: the app marked the title watched (80 % rule of Trakt/Simkl, or by hand);
     /// it is sent as position = duration so the account records it as complete (addendum A8).
@@ -38,18 +40,21 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         /// its `push.lastWatched` is the episode's air instant, which is what the account gets, but every local
         /// latest-wins decision for its key uses the time of the mark (`decidingMS`). nil for every other entry.
         public var markedMS: Int?
+        /// A series episode's first refusal alone (its strike, `NuvioOutbox.hold`); nil for every other entry.
+        public var struckAt: Date?
 
         public init(push: NuvioProgressPush, kind: Kind, notedAt: Date, attempts: Int = 0, bulk: Bool = false,
-                    markedMS: Int? = nil) {
+                    markedMS: Int? = nil, struckAt: Date? = nil) {
             self.push = push; self.kind = kind; self.notedAt = notedAt; self.attempts = attempts; self.bulk = bulk
-            self.markedMS = markedMS
+            self.markedMS = markedMS; self.struckAt = struckAt
         }
 
         /// The time that decides latest-wins against another entry of the key: the mark of a series episode, else
         /// its `lastWatched`.
         public var decidingMS: Int { markedMS ?? push.lastWatched }
 
-        enum CodingKeys: String, CodingKey { case push, kind, notedAt, attempts, markedMS }
+        /// `struckAt` is a key of its own that older builds never read.
+        enum CodingKeys: String, CodingKey { case push, kind, notedAt, attempts, markedMS, struckAt }
 
         /// An unknown kind (newer build) reads as `progress`; a missing or broken date reads as the reference date
         /// (2001), so the next `prune` drops the entry.
@@ -61,6 +66,7 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
             attempts = ((try? c.decodeIfPresent(Int.self, forKey: .attempts)) ?? nil) ?? 0
             bulk = false
             markedMS = (try? c.decodeIfPresent(Int.self, forKey: .markedMS)) ?? nil
+            struckAt = (try? c.decodeIfPresent(Date.self, forKey: .struckAt)) ?? nil
         }
     }
 
@@ -72,10 +78,14 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     public private(set) var bulkEntries: [String: Entry] = [:]
     /// Last send attempt, successful or not (throttle).
     public private(set) var lastAttemptAt: Date?
+    /// Series refused as a whole (first, middle and last queued episode refused alone, `NuvioSync`): content id →
+    /// that first strike. Its episodes stay out of `batch` for `hold`; refused as a whole again after it, they go. Only
+    /// for content ids with queued series episodes (`tidy`). A coding key of its own, written only when not empty.
+    public private(set) var seriesStrikes: [String: Date] = [:]
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case entries, bulkEntries, lastAttemptAt }
+    enum CodingKeys: String, CodingKey { case entries, bulkEntries, lastAttemptAt, seriesStrikes }
 
     /// One unreadable entry is dropped, the rest stays; a missing or broken field gives its default. A key in both
     /// parts (only an edited file) stays a playback entry.
@@ -91,6 +101,9 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         playbackEntries = part(.entries, bulk: false)
         bulkEntries = part(.bulkEntries, bulk: true).filter { playbackEntries[$0.key] == nil }
         lastAttemptAt = (try? c.decodeIfPresent(Date.self, forKey: .lastAttemptAt)) ?? nil
+        seriesStrikes = ((try? c.decodeIfPresent([String: Lossy<Date>].self, forKey: .seriesStrikes)) ?? [:])
+            .compactMapValues(\.value)
+        tidy()
     }
 
     /// `bulkEntries` only when there are some, so the file of a profile without a series marked watched stays as
@@ -100,6 +113,7 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         try c.encode(playbackEntries, forKey: .entries)
         if !bulkEntries.isEmpty { try c.encode(bulkEntries, forKey: .bulkEntries) }
         try c.encodeIfPresent(lastAttemptAt, forKey: .lastAttemptAt)
+        if !seriesStrikes.isEmpty { try c.encode(seriesStrikes, forKey: .seriesStrikes) }
     }
 
     /// Every entry, both parts (built on each call: for counting use `count`).
@@ -122,6 +136,7 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     public mutating func note(_ push: NuvioProgressPush, kind: Kind = .progress, now: Date) {
         _ = place(push, kind: kind, now: now, bulk: false, markedMS: nil)
         trim()
+        tidy()
     }
 
     /// What `noteBulk` did: entries now queued from the call, and older series episodes evicted for them.
@@ -142,7 +157,10 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         for p in pushes {
             if let k = place(p, kind: .watched, now: now, bulk: true, markedMS: marked) { placed.append(k) }
         }
+        // A series marked again starts clean: no strike of an earlier refusal holds its new episodes.
+        for k in placed { if let e = bulkEntries[k] { seriesStrikes[e.push.contentID] = nil } }
         let evicted = trim()
+        tidy()
         return BulkResult(queued: placed.filter { bulkEntries[$0] != nil }.count, evicted: evicted)
     }
 
@@ -157,10 +175,12 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         return k
     }
 
-    /// Something to send, and either `force` or the last attempt is at least `interval` ago (or in the future: a clock
-    /// that went back never blocks sending).
+    /// Something to send that is not held (`isHeld`), and either `force` or the last attempt is at least `interval`
+    /// ago (or in the future: a clock that went back never blocks sending).
     public func isDue(now: Date, force: Bool) -> Bool {
-        guard !isEmpty else { return false }
+        guard !playbackEntries.isEmpty || bulkEntries.values.contains(where: { !isHeld($0, now: now) }) else {
+            return false
+        }
         guard !force, let last = lastAttemptAt else { return true }
         let gap = now.timeIntervalSince(last)
         return gap < 0 || gap >= Self.interval
@@ -169,30 +189,60 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     /// One `p_entries` array of at most `maxEntries`: playback entries first, oldest `lastWatched` first; then series
     /// episodes in the order they were queued (`notedAt`, then the mark), each series by air instant (`lastWatched`),
     /// ties by key: a total order, so the same outbox always gives the same requests. What does not fit goes in a
-    /// later request (`NuvioPushChain`).
-    public func batch() -> [(key: String, entry: NuvioProgressPush)] {
+    /// later request (`NuvioPushChain`). With `now`, held series episodes (`isHeld`) are left out; without it, none is.
+    public func batch(now: Date? = nil) -> [(key: String, entry: NuvioProgressPush)] {
         let first = playbackEntries.sorted { a, b in
             a.value.push.lastWatched != b.value.push.lastWatched
                 ? a.value.push.lastWatched < b.value.push.lastWatched : a.key < b.key
         }.map { (key: $0.key, entry: $0.value.push) }
         guard first.count < Self.maxEntries, !bulkEntries.isEmpty else { return Array(first.prefix(Self.maxEntries)) }
-        let episodes = bulkEntries.sorted { a, b in
+        let sendable = now.map { t in bulkEntries.filter { !isHeld($0.value, now: t) } } ?? bulkEntries
+        return first + Self.inBatchOrder(sendable).prefix(Self.maxEntries - first.count)
+    }
+
+    /// Series episodes in the order `batch` sends them.
+    private static func inBatchOrder(_ part: [String: Entry]) -> [(key: String, entry: NuvioProgressPush)] {
+        part.sorted { a, b in
             let x = a.value, y = b.value
             if x.notedAt != y.notedAt { return x.notedAt < y.notedAt }
             if x.decidingMS != y.decidingMS { return x.decidingMS < y.decidingMS }
             if x.push.lastWatched != y.push.lastWatched { return x.push.lastWatched < y.push.lastWatched }
             return a.key < b.key
         }.map { (key: $0.key, entry: $0.value.push) }
-        return first + episodes.prefix(Self.maxEntries - first.count)
     }
 
-    /// The account took `sent` (204). An entry replaced while the request was in flight stays.
+    /// The queued series episodes of `contentID` that are not held, in batch order.
+    public func episodes(of contentID: String, now: Date) -> [(key: String, entry: NuvioProgressPush)] {
+        Self.inBatchOrder(bulkEntries.filter { $0.value.push.contentID == contentID && !isHeld($0.value, now: now) })
+    }
+
+    /// True while `at` (a strike) is less than `hold` ago; a strike in the future (the clock went back) holds nothing.
+    static func holds(_ at: Date?, now: Date) -> Bool {
+        guard let at else { return false }
+        let gap = now.timeIntervalSince(at)
+        return gap >= 0 && gap < hold
+    }
+
+    /// A series episode with a strike of its own, or of its series, less than `hold` ago. Playback entries never are.
+    public func isHeld(_ e: Entry, now: Date) -> Bool {
+        e.bulk && (Self.holds(e.struckAt, now: now) || Self.holds(seriesStrikes[e.push.contentID], now: now))
+    }
+
+    /// Entries held out of `batch` at `now` (for the log and `NuvioPushChain`).
+    public func heldCount(now: Date) -> Int { bulkEntries.values.filter { isHeld($0, now: now) }.count }
+
+    /// The account took `sent` (204). An entry replaced while the request was in flight stays. A series the account
+    /// took an episode of loses its series strike (a later refusal as a whole starts over with a hold).
     public mutating func confirm(_ sent: [(key: String, entry: NuvioProgressPush)], now: Date) {
         for s in sent {
             if playbackEntries[s.key]?.push == s.entry { playbackEntries[s.key] = nil }
-            if bulkEntries[s.key]?.push == s.entry { bulkEntries[s.key] = nil }
+            if bulkEntries[s.key]?.push == s.entry {
+                bulkEntries[s.key] = nil
+                seriesStrikes[s.entry.contentID] = nil
+            }
         }
         lastAttemptAt = now
+        tidy()
     }
 
     /// A send failed (offline, 429, 5xx …): everything stays, the throttle starts again.
@@ -204,6 +254,7 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         playbackEntries = playbackEntries.filter { now.timeIntervalSince($0.value.notedAt) <= Self.maxAge }
         bulkEntries = bulkEntries.filter { now.timeIntervalSince($0.value.notedAt) <= Self.maxAge }
         trim()
+        tidy()
     }
 
     /// Drops every entry of these content ids (all episodes of a series). Returns how many went.
@@ -212,29 +263,63 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         let before = count
         playbackEntries = playbackEntries.filter { !contentIDs.contains($0.value.push.contentID) }
         bulkEntries = bulkEntries.filter { !contentIDs.contains($0.value.push.contentID) }
+        tidy()
         return before - count
     }
 
-    /// The account refused `sent` when sent alone. The entry (if not replaced meanwhile) counts the attempt and goes
-    /// at `maxAttempts` (a series episode at `maxBulkAttempts`). Returns true when it was dropped.
+    /// The account refused `sent` when sent alone. A playback entry (if not replaced meanwhile) counts the attempt
+    /// and goes at `maxAttempts`. A series episode gets its strike (`struckAt`, held for `hold`) and goes when it is
+    /// refused alone again after the hold (a refusal while it is still held changes nothing). Returns true when it
+    /// was dropped.
     @discardableResult
     public mutating func refused(_ sent: (key: String, entry: NuvioProgressPush), now: Date) -> Bool {
         lastAttemptAt = now
         guard var e = entry(sent.key), e.push == sent.entry else { return false }
+        guard e.bulk else {
+            e.attempts += 1
+            let gone = e.attempts >= Self.maxAttempts
+            playbackEntries[sent.key] = gone ? nil : e
+            return gone
+        }
+        if Self.holds(e.struckAt, now: now) { return false }
+        if e.struckAt != nil {
+            bulkEntries[sent.key] = nil
+            tidy()
+            return true
+        }
         e.attempts += 1
-        let gone = e.attempts >= (e.bulk ? Self.maxBulkAttempts : Self.maxAttempts)
-        if e.bulk { bulkEntries[sent.key] = gone ? nil : e } else { playbackEntries[sent.key] = gone ? nil : e }
-        return gone
+        e.struckAt = now
+        bulkEntries[sent.key] = e
+        return false
     }
 
-    /// Drops the series episodes (`bulk`) of `contentID` queued at or before `notedBy` (the account refused several
-    /// of them alone, review of A8, round 6, item 4); playback entries and episodes queued later stay. Returns how
-    /// many went.
+    /// What `refusedSeries` did.
+    public enum SeriesRefusal: Equatable, Sendable {
+        /// First strike: the series' episodes are held for `hold`.
+        case held
+        /// Second strike after the hold: this many episodes went.
+        case dropped(Int)
+        /// Still held, or no episode of it queued: nothing changed.
+        case unchanged
+    }
+
+    /// The account refused the series `contentID` as a whole (`NuvioSync`: its first, middle and last queued episode
+    /// alone). The first time its episodes are held for `hold` (`seriesStrikes`); after the hold, its episodes queued
+    /// at or before `now` go (episodes queued later, a new mark, stay; playback entries are never touched).
     @discardableResult
-    public mutating func removeBulk(contentID: String, notedBy: Date) -> Int {
-        let before = bulkEntries.count
-        bulkEntries = bulkEntries.filter { $0.value.push.contentID != contentID || $0.value.notedAt > notedBy }
-        return before - bulkEntries.count
+    public mutating func refusedSeries(_ contentID: String, now: Date) -> SeriesRefusal {
+        lastAttemptAt = now
+        if let at = seriesStrikes[contentID] {
+            if Self.holds(at, now: now) { return .unchanged }
+            let before = bulkEntries.count
+            bulkEntries = bulkEntries.filter { $0.value.push.contentID != contentID || $0.value.notedAt > now }
+            seriesStrikes[contentID] = nil
+            tidy()
+            return .dropped(before - bulkEntries.count)
+        }
+        guard bulkEntries.values.contains(where: { $0.push.contentID == contentID }) else { return .unchanged }
+        seriesStrikes[contentID] = now
+        return .held
     }
 
     /// Drops entries the account already has in a newer or equal state: `seen` maps a progress key to the
@@ -246,14 +331,20 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         let before = count
         playbackEntries = playbackEntries.filter { k, e in seen[k].map { $0 < e.push.lastWatched } ?? true }
         bulkEntries = bulkEntries.filter { k, e in seen[k].map { $0 < e.push.lastWatched } ?? true }
+        tidy()
         return before - count
     }
 
     /// Entries queued under `from` (a local `tt…` id) go to `to` (the account's `content_id` of the title); on a key
-    /// collision the newer one stays (`Entry.decidingMS`, finding 2). An entry keeps its part.
+    /// collision the newer one stays (`Entry.decidingMS`, finding 2). An entry keeps its part and its strike; the
+    /// strike of the series moves with it (an earlier one under `to` stays).
     public mutating func rewrite(contentID from: String, to: String, series: Bool) {
         let moving = entries.filter { $0.value.push.contentID == from && ($0.value.push.season != nil) == series }
         guard !moving.isEmpty, from != to else { return }
+        if series, let at = seriesStrikes.removeValue(forKey: from) {
+            seriesStrikes[to] = min(at, seriesStrikes[to] ?? at)
+        }
+        defer { tidy() }
         for (k, var e) in moving {
             playbackEntries[k] = nil
             bulkEntries[k] = nil
@@ -267,10 +358,19 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         }
     }
 
-    /// Sign-out or account change.
+    /// Sign-out or account change (strikes too).
     public mutating func removeAll() {
         playbackEntries = [:]
         bulkEntries = [:]
+        seriesStrikes = [:]
+    }
+
+    /// Strikes of series with no episode queued any more go (sent, dropped, removed, aged out, evicted), so a series
+    /// marked again later starts clean.
+    private mutating func tidy() {
+        guard !seriesStrikes.isEmpty else { return }
+        let queued = Set(bulkEntries.values.map(\.push.contentID))
+        seriesStrikes = seriesStrikes.filter { queued.contains($0.key) }
     }
 
     /// The oldest notes (`notedAt`: when queued, not the air instant of a series episode) beyond `maxEntries`

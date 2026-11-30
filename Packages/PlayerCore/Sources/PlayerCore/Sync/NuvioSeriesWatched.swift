@@ -158,7 +158,9 @@ public enum NuvioSeriesWatched {
     /// Lookups of pending marks in one full pass.
     public static let retriesPerPass = 2
     /// Lookups of one pending mark handed out again by full passes, after the lookup at the mark (a `tmdb:N` series
-    /// without an IMDb id never resolves): at most 6, so at most 7 lookups in all; then it goes.
+    /// without an IMDb id never resolves): at most 6, so at most 7 lookups in all. Then it stays without lookups
+    /// until it ages out (`pendingMaxAge`), so a lookup still running that ends unreachable cannot note it again
+    /// with a fresh count (review of A8, round 7, item 2).
     public static let maxRetries = 6
     /// A pending mark is looked up again at the earliest this long after it was noted or last tried (a lookup
     /// started at the mark may still run).
@@ -354,13 +356,14 @@ public enum NuvioPushChain {
     /// and does not wait).
     public static func pausesBefore(reason r: String) -> Bool { r == reason }
 
-    /// True after a pass that sent a full request without a refusal, when entries still wait and the stored outbox
-    /// shrank (so a pass whose result was not stored cannot repeat itself).
+    /// True after a pass that sent a full request without a refusal, when entries still wait beyond the held ones
+    /// (`NuvioSyncSummary.pushHeld`: a series or episode under a strike waits for its hold, not for a chained pass)
+    /// and the stored outbox shrank (so a pass whose result was not stored cannot repeat itself).
     public static func another(outcome: NuvioSyncOutcome, summary: NuvioSyncSummary, waitingBefore: Int,
                                waitingAfter: Int) -> Bool {
         guard outcome == .ok || outcome == .partial, summary.pushError == nil,
               summary.pushed >= NuvioOutbox.maxEntries else { return false }
-        return waitingAfter > 0 && waitingAfter < waitingBefore
+        return waitingAfter > summary.pushHeld && waitingAfter < waitingBefore
     }
 }
 
@@ -384,9 +387,15 @@ public struct NuvioPendingSeries: Codable, Equatable, Sendable {
 
 extension NuvioState {
     /// Notes a whole-series mark until its lookup settles (at the mark, and when a lookup did not get through). One
-    /// per series: a known one keeps its dates and count. Beyond `maxPending` the oldest go.
+    /// per series: a known one keeps its dates and count, except a known one without lookups left
+    /// (`maxRetries`) for a mark made after it was noted (the series marked again): that one starts over. Beyond
+    /// `maxPending` the oldest go.
     public mutating func notePendingSeries(_ marked: WatchProgress, now: Date) {
-        guard !pendingSeries.contains(where: { $0.itemID == marked.item.id }) else { return }
+        if let i = pendingSeries.firstIndex(where: { $0.itemID == marked.item.id }) {
+            let known = pendingSeries[i]
+            guard known.retries >= NuvioSeriesWatched.maxRetries, marked.updated > known.notedAt else { return }
+            pendingSeries.remove(at: i)
+        }
         pendingSeries.append(NuvioPendingSeries(itemID: marked.item.id, notedAt: now, triedAt: now))
         guard pendingSeries.count > NuvioSeriesWatched.maxPending else { return }
         pendingSeries.sort { $0.notedAt != $1.notedAt ? $0.notedAt < $1.notedAt : $0.itemID < $1.itemID }
@@ -400,9 +409,10 @@ extension NuvioState {
     }
 
     /// At a full pass: the markers to look up again, at most `retriesPerPass`, fewest lookups first, each counted.
-    /// Pending marks go when they aged out (`pendingMaxAge`), were handed out `maxRetries` times, or their marker is
-    /// gone from the book (`entry` reads it by progress id; a re-keyed one is found under its linked local id and
-    /// kept under that id) or blocked by a removal. Marks tried less than `retryGap` ago wait.
+    /// Pending marks go when they aged out (`pendingMaxAge`) or their marker is gone from the book (`entry` reads it
+    /// by progress id; a re-keyed one is found under its linked local id and kept under that id) or blocked by a
+    /// removal. One handed out `maxRetries` times stays without being handed out again until it ages out. Marks
+    /// tried less than `retryGap` ago wait.
     public mutating func seriesRetries(now: Date, entry: (String) -> WatchProgress?) -> [WatchProgress] {
         var keep: [NuvioPendingSeries] = []
         var due: [WatchProgress] = []
@@ -411,8 +421,7 @@ extension NuvioState {
                 : $0.notedAt != $1.notedAt ? $0.notedAt < $1.notedAt : $0.itemID < $1.itemID
         }
         for var p in order {
-            guard now.timeIntervalSince(p.notedAt) <= NuvioSeriesWatched.pendingMaxAge,
-                  p.retries < NuvioSeriesWatched.maxRetries else { continue }
+            guard now.timeIntervalSince(p.notedAt) <= NuvioSeriesWatched.pendingMaxAge else { continue }
             let ids = [p.itemID] + (localID(remote: p.itemID, series: true).map { [$0] } ?? [])
             let marker = ids.compactMap { entry($0) }.first { m in
                 NuvioSeriesWatched.isSeriesMarker(m) && !blocks(itemID: m.item.id, updated: m.updated, finished: true)
@@ -420,7 +429,8 @@ extension NuvioState {
             guard let marker, !keep.contains(where: { $0.itemID == marker.item.id }) else { continue }
             p.itemID = marker.item.id
             let gap = now.timeIntervalSince(p.triedAt)
-            if due.count < NuvioSeriesWatched.retriesPerPass, gap < 0 || gap >= NuvioSeriesWatched.retryGap {
+            if p.retries < NuvioSeriesWatched.maxRetries, due.count < NuvioSeriesWatched.retriesPerPass,
+               gap < 0 || gap >= NuvioSeriesWatched.retryGap {
                 p.retries += 1
                 p.triedAt = now
                 due.append(marker)
