@@ -389,7 +389,7 @@ extension NuvioState {
     /// Notes a whole-series mark until its lookup settles (at the mark, and when a lookup did not get through). One
     /// per series: a known one keeps its dates and count, except a known one without lookups left
     /// (`maxRetries`) for a mark made after it was noted (the series marked again): that one starts over. Beyond
-    /// `maxPending` the oldest go.
+    /// `maxPending` those without lookups left go first, then the oldest.
     public mutating func notePendingSeries(_ marked: WatchProgress, now: Date) {
         if let i = pendingSeries.firstIndex(where: { $0.itemID == marked.item.id }) {
             let known = pendingSeries[i]
@@ -398,7 +398,12 @@ extension NuvioState {
         }
         pendingSeries.append(NuvioPendingSeries(itemID: marked.item.id, notedAt: now, triedAt: now))
         guard pendingSeries.count > NuvioSeriesWatched.maxPending else { return }
-        pendingSeries.sort { $0.notedAt != $1.notedAt ? $0.notedAt < $1.notedAt : $0.itemID < $1.itemID }
+        // Marks without lookups left go first, so they cannot push out one that still has some.
+        let spent = { (p: NuvioPendingSeries) in p.retries >= NuvioSeriesWatched.maxRetries }
+        pendingSeries.sort {
+            if spent($0) != spent($1) { return spent($0) }
+            return $0.notedAt != $1.notedAt ? $0.notedAt < $1.notedAt : $0.itemID < $1.itemID
+        }
         pendingSeries.removeFirst(pendingSeries.count - NuvioSeriesWatched.maxPending)
     }
 

@@ -507,6 +507,15 @@ private func book(_ entries: [WatchProgress]) -> (String) -> WatchProgress? {
         c.notePendingSeries(marker("tt\(500 + i)"), now: t0.addingTimeInterval(Double(i)))
     }
     #expect(c.pendingSeries.count == NuvioSeriesWatched.maxPending && c.pendingSeries.first?.itemID == "tt505")
+    // A mark without lookups left goes before an older one that still has some.
+    var e = chosen()
+    e.pendingSeries = (0..<NuvioSeriesWatched.maxPending).map {
+        NuvioPendingSeries(itemID: "tt\(700 + $0)", notedAt: t0.addingTimeInterval(Double($0)), triedAt: t0,
+                           retries: $0 == 5 ? NuvioSeriesWatched.maxRetries : 0)
+    }
+    e.notePendingSeries(marker("tt799"), now: t0.addingTimeInterval(100))
+    #expect(e.pendingSeries.count == NuvioSeriesWatched.maxPending)
+    #expect(!e.pendingSeries.contains { $0.itemID == "tt705" } && e.pendingSeries.contains { $0.itemID == "tt700" })
     let all = (0..<(NuvioSeriesWatched.maxPending + 5)).map { marker("tt\(500 + $0)") }
     #expect(c.seriesRetries(now: t0.addingTimeInterval(NuvioSeriesWatched.pendingMaxAge + 30), entry: book(all)).isEmpty)
     #expect(c.pendingSeries.isEmpty)

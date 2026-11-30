@@ -598,8 +598,9 @@ extension AppModel {
         var st = nuvioState(for: owner)
         guard !st.pendingSeries.isEmpty else { return }
         let book = progress
+        let before = st.pendingSeries
         let due = st.seriesRetries(now: Date()) { book.entries[$0] }
-        saveNuvioState(st, for: owner)
+        if st.pendingSeries != before { saveNuvioState(st, for: owner) }
         guard !due.isEmpty else { return }
         RemoteLog.info("sync", NuvioSeriesWatched.retryLine(due.count))
         for m in due { nuvioSeriesLookup(m) }
