@@ -253,7 +253,21 @@ private func episode(_ item: String = "tt0903747", season: Int = 1, number: Int 
     var sum = NuvioSyncSummary()
     sum.pushed = 3; sum.merged = 12; sum.deleted = 1; sum.skipped = 2; sum.staged = 5
     let line = NuvioLog.passLine(reason: "start", mode: .full, outcome: .ok, summary: sum, ms: 840)
-    #expect(line == "nuvio start (voll): ok · 3 gesendet · 12 übernommen · 1 gelöscht · 2 übersprungen · 5 ohne Titel · 840 ms")
+    #expect(line == "nuvio start (voll): ok · 3 gesendet · 12 übernommen · 1 gelöscht · 2 übersprungen · 5 ohne Titel"
+            + " · empfangen 0 · 840 ms")
+    // Review 4, item 1: a bootstrap pass shows every row count, zeros too; a delta pass only the ones that are not zero.
+    var first = sum
+    first.rows.bootstrap = true
+    first.rows.snapshot = 3; first.rows.history = 9; first.rows.tombstoned = 2; first.rows.unchanged = 9
+    #expect(NuvioLog.passLine(reason: "start", mode: .full, outcome: .ok, summary: first, ms: 840)
+            == "nuvio start (voll): ok · 3 gesendet · 12 übernommen · 1 gelöscht · 2 übersprungen · 5 ohne Titel"
+            + " · empfangen 12 (Stand 3 · Verlauf 9 · Delta 0) · 2 lokal entfernt · 9 unverändert · 0 überholt"
+            + " · 0 Löschereignisse · 840 ms")
+    var later = NuvioSyncSummary()
+    later.rows.delta = 4; later.rows.unchanged = 3; later.rows.deletes = 1
+    #expect(NuvioLog.passLine(reason: "vordergrund", mode: .full, outcome: .ok, summary: later, ms: 7)
+            == "nuvio vordergrund (voll): ok · 0 gesendet · 0 übernommen · 0 gelöscht · 0 übersprungen · 0 ohne Titel"
+            + " · empfangen 4 · 3 unverändert · 1 Löschereignisse · 7 ms")
     var more = NuvioSyncSummary()
     more.bootstrapped = true; more.moreToPull = true; more.pushDropped = 1; more.pendingIDs = 4
     let l2 = NuvioLog.passLine(reason: "pause", mode: .pushOnly(force: true), outcome: .failed(.status(403, code: "x")),

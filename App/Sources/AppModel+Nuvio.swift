@@ -254,7 +254,7 @@ extension AppModel {
         newNuvioSessionEpoch()
         var kept = true
         do { try NuvioSessionStore(store: secrets).save(session) } catch { kept = false }
-        // Another account than the one this profile was synced with: choice and cursors start over (tombstones stay).
+        // Another account than the one this profile was synced with: choice, cursors and tombstones start over.
         let id = profile.id
         var st = nuvioState(for: id)
         var other = false

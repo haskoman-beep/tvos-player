@@ -182,12 +182,13 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
     // MARK: Resets
 
     /// Another account signed in: nothing of the old account stays (profile choice, cursors, ids, outbox, staged
-    /// rows, counter). Tombstones stay: they are local decisions of this profile, not account data.
+    /// rows, counter, tombstones). Review 4, item 2: removals made under the old account must not block the rows of
+    /// another one. Choosing another profile of the same account (`choose`) keeps the tombstones.
     public mutating func resetForAccount(_ userID: String) {
-        let keep = (tombstones, generation + 1)
+        let next = generation + 1
         self = NuvioState()
         self.userID = userID
-        (tombstones, generation) = keep
+        generation = next
     }
 
     /// The book was replaced (restore): pull from scratch, keep the profile choice and the outbox.
@@ -239,34 +240,96 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
     @discardableResult
     public mutating func stage(_ s: NuvioStaged) -> Int { stage(contentsOf: [s]) }
 
-    /// `stage(_:)` for each row in order, with the same result, but one id lookup table per batch instead of a
-    /// linear search per row (a pass can stage thousands of rows; the per-row search made that quadratic). The table
-    /// keeps the first index of an id (as `firstIndex` did) and is rebuilt after anything that moves indices.
+    /// `stage(_:)` for each row in order, with the same result (rows, order, `skipped`, return value) as the
+    /// row-by-row way, in about linear time (review 4, item 3): a pass can stage thousands of rows, and a per-row
+    /// search or a table rebuilt after every replaced or dropped row made that quadratic.
     @discardableResult
     public mutating func stage(contentsOf rows: [NuvioStaged]) -> Int {
-        var index: [String: Int]?
+        var work = 0
+        return stage(contentsOf: rows, limit: Self.maxStaged, work: &work)
+    }
+
+    /// How the row-by-row way behaves, and how this follows it without its cost:
+    /// - A row whose id is staged replaces it unless the staged one is newer; the replacement goes to the end.
+    ///   Here every row gets a new slot (slots only grow, so slot order is list order) and the old slot is emptied.
+    /// - Beyond `limit` the whole list is sorted newest first (`lastWatched` descending, then `id` ascending; ids are
+    ///   unique, so the order is total) and the tail goes. Here a heap of the live slots, built at the first overflow,
+    ///   yields the rows that sort last; the sort itself happens once, at the end: rows in slots up to the last overflow
+    ///   are in key order, the rows added after it follow in slot order.
+    /// `work` counts the basic steps (tests bound it).
+    mutating func stage(contentsOf rows: [NuvioStaged], limit: Int, work: inout Int) -> Int {
+        guard !rows.isEmpty else { return 0 }
+        var slotOf: [String: Int] = [:]
+        slotOf.reserveCapacity(staged.count + rows.count)
+        for (i, s) in staged.enumerated() {
+            work += 1
+            // Two stored rows with one id (only an edited file): the row-by-row way, which takes the first one.
+            guard slotOf.updateValue(i, forKey: s.id) == nil else { return stageOneByOne(rows, limit: limit, work: &work) }
+        }
+        var slots: [NuvioStaged?] = staged
+        var live = staged.count
+        var heap: StagedHeap?
+        var sortedThrough = -1
         var dropped = 0
         for s in rows {
+            work += 1
             let id = s.id
-            let table = index ?? Dictionary(staged.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
-            index = table
-            if let i = table[id] {
+            if let i = slotOf[id], let old = slots[i] {
+                if old.lastWatched > s.lastWatched { continue }
+                slots[i] = nil
+                live -= 1
+            }
+            slots.append(s)
+            live += 1
+            slotOf[id] = slots.count - 1
+            heap?.push(StagedHeap.Item(last: s.lastWatched, id: id, slot: slots.count - 1), work: &work)
+            guard live > limit else { continue }
+            if heap == nil {
+                heap = StagedHeap(slots.indices.compactMap { i in
+                    slots[i].map { StagedHeap.Item(last: $0.lastWatched, id: $0.id, slot: i) }
+                }, work: &work)
+            }
+            while live > limit, let out = heap?.pop(work: &work) {
+                guard slots[out.slot] != nil else { continue }
+                slots[out.slot] = nil
+                slotOf[out.id] = nil
+                live -= 1
+                dropped += 1
+            }
+            sortedThrough = slots.count - 1
+        }
+        work += slots.count
+        if sortedThrough < 0 {
+            staged = slots.compactMap { $0 }
+        } else {
+            let head = slots[...sortedThrough].compactMap { $0 }.map { (last: $0.lastWatched, id: $0.id, row: $0) }
+                .sorted { a, b in
+                    work += 1
+                    return a.last != b.last ? a.last > b.last : a.id < b.id
+                }
+                .map(\.row)
+            staged = head + slots[(sortedThrough + 1)...].compactMap { $0 }
+        }
+        skipped += dropped
+        return dropped
+    }
+
+    /// The row-by-row way (first index of an id, full sort at every overflow).
+    private mutating func stageOneByOne(_ rows: [NuvioStaged], limit: Int, work: inout Int) -> Int {
+        var dropped = 0
+        for s in rows {
+            work += staged.count
+            if let i = staged.firstIndex(where: { $0.id == s.id }) {
                 if staged[i].lastWatched > s.lastWatched { continue }
                 staged.remove(at: i)
-                index = nil
             }
             staged.append(s)
-            if index != nil { index?[id] = staged.count - 1 }
-            guard staged.count > Self.maxStaged else { continue }
-            // Sort keys computed once per row; same order as comparing the computed properties directly.
-            staged = staged.map { (last: $0.lastWatched, id: $0.id, row: $0) }
-                .sorted { $0.last != $1.last ? $0.last > $1.last : $0.id < $1.id }
-                .map(\.row)
-            let n = staged.count - Self.maxStaged
+            guard staged.count > limit else { continue }
+            staged.sort { $0.lastWatched != $1.lastWatched ? $0.lastWatched > $1.lastWatched : $0.id < $1.id }
+            let n = staged.count - limit
             staged.removeLast(n)
             skipped += n
             dropped += n
-            index = nil
         }
         return dropped
     }
@@ -363,6 +426,63 @@ extension NuvioState {
         Mirror(self, children: ["profileIndex": profileIndex as Any, "bootstrapDone": bootstrapDone,
                                 "outbox": outbox.entries.count, "staged": staged.count, "skipped": skipped,
                                 "tombstones": tombstones.count], displayStyle: .struct)
+    }
+}
+
+/// The staged rows by the order they leave in at an overflow: the one that sorts last (oldest `lastWatched`, then the
+/// largest id) on top (review 4, item 3).
+private struct StagedHeap {
+    struct Item {
+        var last: Int
+        var id: String
+        var slot: Int
+    }
+
+    private var items: [Item]
+
+    init(_ items: [Item], work: inout Int) {
+        self.items = items
+        var i = items.count / 2 - 1
+        while i >= 0 {
+            siftDown(i, work: &work)
+            i -= 1
+        }
+    }
+
+    static func before(_ a: Item, _ b: Item) -> Bool { a.last != b.last ? a.last < b.last : a.id > b.id }
+
+    mutating func push(_ x: Item, work: inout Int) {
+        items.append(x)
+        var i = items.count - 1
+        while i > 0 {
+            work += 1
+            let parent = (i - 1) / 2
+            guard Self.before(items[i], items[parent]) else { return }
+            items.swapAt(i, parent)
+            i = parent
+        }
+    }
+
+    mutating func pop(work: inout Int) -> Item? {
+        guard !items.isEmpty else { return nil }
+        items.swapAt(0, items.count - 1)
+        let top = items.removeLast()
+        if !items.isEmpty { siftDown(0, work: &work) }
+        return top
+    }
+
+    private mutating func siftDown(_ start: Int, work: inout Int) {
+        var i = start
+        while true {
+            work += 1
+            let l = 2 * i + 1, r = l + 1
+            var m = i
+            if l < items.count, Self.before(items[l], items[m]) { m = l }
+            if r < items.count, Self.before(items[r], items[m]) { m = r }
+            if m == i { return }
+            items.swapAt(i, m)
+            i = m
+        }
     }
 }
 

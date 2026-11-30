@@ -49,6 +49,11 @@ jobs:
           tagged=$(grep -rhoE '@Test\(\.tags\(\.wallClock\)\) func [A-Za-z0-9_]+' Tests | sed 's/.* func //' | sort)
           listed=$(tr '|' '\n' <<< "$WALL_CLOCK_TESTS" | sort)
           [ "$tagged" = "$listed" ] || { echo "::error title=Wall clock::WALL_CLOCK_TESTS differs from the .wallClock tests: $(echo $tagged)"; exit 1; }
+          # A tag the one-line pattern above misses (split over lines, more tags, a suite) would run in the parallel
+          # step unnoticed: every `.wallClock` in the test sources must be one of the listed names.
+          uses=$( { grep -rho '\.wallClock\b' Tests || true; } | wc -l)
+          names=$(grep -c . <<< "$listed")
+          [ "$uses" -eq "$names" ] || { echo "::error title=Wall clock::$uses uses of .wallClock in Tests, $names names in WALL_CLOCK_TESTS; write each as @Test(.tags(.wallClock)) func name on one line"; exit 1; }
           swift test --skip-build --no-parallel --filter "$WALL_CLOCK_TESTS" 2>&1 | tee "$RUNNER_TEMP/wall-clock.log"
           for t in $listed; do
             grep -E "Test $t\(\) passed" "$RUNNER_TEMP/wall-clock.log" || { echo "::error title=Wall clock::$t did not run"; exit 1; }
