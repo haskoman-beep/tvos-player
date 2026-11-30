@@ -7,7 +7,12 @@ import Foundation
 public struct NuvioOutbox: Codable, Equatable, Sendable {
     /// While playing, at most one push per this many seconds (`force` skips it: pause, stop, before a pull).
     public static let interval: TimeInterval = 60
+    /// Playback entries kept (beyond it the oldest go), and the most entries one push request carries. The API
+    /// reference names 500 items per request for large writes; 200 stays well below.
     public static let maxEntries = 200
+    /// Episodes of whole series marked watched (`bulk` entries), kept apart from `maxEntries`, so a long series never
+    /// evicts a playback entry and playback never evicts an episode. A series with more aired episodes is not queued.
+    public static let maxBulk = 3000
     public static let maxAge: TimeInterval = 30 * 86400
     /// Refusals of one entry sent alone before it is dropped (finding 11).
     public static let maxAttempts = 3
@@ -23,12 +28,14 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         public var notedAt: Date
         /// How often the account refused this entry on its own (4xx, finding 11); at `maxAttempts` it is dropped.
         public var attempts: Int
+        /// An episode of a whole series marked watched (counted against `maxBulk`, sent after playback entries).
+        public var bulk: Bool
 
-        public init(push: NuvioProgressPush, kind: Kind, notedAt: Date, attempts: Int = 0) {
-            self.push = push; self.kind = kind; self.notedAt = notedAt; self.attempts = attempts
+        public init(push: NuvioProgressPush, kind: Kind, notedAt: Date, attempts: Int = 0, bulk: Bool = false) {
+            self.push = push; self.kind = kind; self.notedAt = notedAt; self.attempts = attempts; self.bulk = bulk
         }
 
-        enum CodingKeys: String, CodingKey { case push, kind, notedAt, attempts }
+        enum CodingKeys: String, CodingKey { case push, kind, notedAt, attempts, bulk }
 
         /// An unknown kind (newer build) reads as `progress`; a missing or broken date reads as the reference date
         /// (2001), so the next `prune` drops the entry.
@@ -38,6 +45,7 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
             kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? .progress
             notedAt = (try? c.decodeIfPresent(Date.self, forKey: .notedAt)) ?? Date(timeIntervalSinceReferenceDate: 0)
             attempts = ((try? c.decodeIfPresent(Int.self, forKey: .attempts)) ?? nil) ?? 0
+            bulk = ((try? c.decodeIfPresent(Bool.self, forKey: .bulk)) ?? nil) ?? false
         }
     }
 
@@ -66,14 +74,38 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     }
 
     /// Queues a push under its progress key. A note with an older `lastWatched` than the queued one is ignored; an
-    /// equal or newer one replaces it. Beyond `maxEntries` the oldest notes go.
+    /// equal or newer one replaces it (a queued series episode too). Beyond `maxEntries` the oldest playback notes go.
     public mutating func note(_ push: NuvioProgressPush, kind: Kind = .progress, now: Date) {
+        _ = place(push, kind: kind, now: now, bulk: false)
+        trim()
+    }
+
+    /// What `noteBulk` did: entries now queued from the call, and older series episodes evicted for them.
+    public struct BulkResult: Equatable, Sendable {
+        public var queued: Int
+        public var evicted: Int
+        public init(queued: Int, evicted: Int) { self.queued = queued; self.evicted = evicted }
+    }
+
+    /// The episodes of a whole series marked watched, as `.watched` entries (position = duration) with the same
+    /// latest-wins rule as `note`. They count against `maxBulk` only; beyond it the oldest series episodes go (never a
+    /// playback entry), and their number is returned.
+    @discardableResult
+    public mutating func noteBulk(_ pushes: [NuvioProgressPush], now: Date) -> BulkResult {
+        var placed: [String] = []
+        for p in pushes { if let k = place(p, kind: .watched, now: now, bulk: true) { placed.append(k) } }
+        let evicted = trim()
+        return BulkResult(queued: placed.filter { entries[$0] != nil }.count, evicted: evicted)
+    }
+
+    /// The key when the push was queued; nil when a newer one of the key is queued already.
+    private mutating func place(_ push: NuvioProgressPush, kind: Kind, now: Date, bulk: Bool) -> String? {
         var p = push
         if kind == .watched { p.position = p.duration }
         let k = Self.key(p)
-        if let old = entries[k], old.push.lastWatched > p.lastWatched { return }
-        entries[k] = Entry(push: p, kind: kind, notedAt: now)
-        trim()
+        if let old = entries[k], old.push.lastWatched > p.lastWatched { return nil }
+        entries[k] = Entry(push: p, kind: kind, notedAt: now, bulk: bulk)
+        return k
     }
 
     /// Something to send, and either `force` or the last attempt is at least `interval` ago (or in the future: a clock
@@ -85,10 +117,13 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         return gap < 0 || gap >= Self.interval
     }
 
-    /// Everything to send in one `p_entries` array, oldest `lastWatched` first, at most `maxEntries`.
+    /// One `p_entries` array of at most `maxEntries`: playback entries first, then series episodes; each part oldest
+    /// `lastWatched` first. What does not fit goes in a later request (`NuvioPushChain`).
     public func batch() -> [(key: String, entry: NuvioProgressPush)] {
         entries.sorted { a, b in
-            a.value.push.lastWatched != b.value.push.lastWatched ? a.value.push.lastWatched < b.value.push.lastWatched : a.key < b.key
+            if a.value.bulk != b.value.bulk { return !a.value.bulk }
+            return a.value.push.lastWatched != b.value.push.lastWatched
+                ? a.value.push.lastWatched < b.value.push.lastWatched : a.key < b.key
         }.prefix(Self.maxEntries).map { (key: $0.key, entry: $0.value.push) }
     }
 
@@ -101,7 +136,7 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     /// A send failed (offline, 429, 5xx …): everything stays, the throttle starts again.
     public mutating func failed(now: Date) { lastAttemptAt = now }
 
-    /// Drops entries queued more than `maxAge` ago and the oldest beyond `maxEntries`.
+    /// Drops entries queued more than `maxAge` ago (series episodes too) and the oldest beyond the caps.
     public mutating func prune(now: Date) {
         entries = entries.filter { now.timeIntervalSince($0.value.notedAt) <= Self.maxAge }
         trim()
@@ -154,11 +189,20 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
     /// Sign-out or account change.
     public mutating func removeAll() { entries = [:] }
 
-    private mutating func trim() {
-        guard entries.count > Self.maxEntries else { return }
-        let gone = entries.sorted { a, b in
-            a.value.notedAt != b.value.notedAt ? a.value.notedAt < b.value.notedAt : a.key < b.key
-        }.prefix(entries.count - Self.maxEntries).map(\.key)
-        for k in gone { entries[k] = nil }
+    /// The oldest notes beyond `maxEntries` (playback) and beyond `maxBulk` (series episodes), each cap on its own
+    /// part. Returns how many series episodes went.
+    @discardableResult
+    private mutating func trim() -> Int {
+        var evicted = 0
+        for (bulk, cap) in [(false, Self.maxEntries), (true, Self.maxBulk)] {
+            let part = entries.filter { $0.value.bulk == bulk }
+            guard part.count > cap else { continue }
+            let gone = part.sorted { a, b in
+                a.value.notedAt != b.value.notedAt ? a.value.notedAt < b.value.notedAt : a.key < b.key
+            }.prefix(part.count - cap).map(\.key)
+            for k in gone { entries[k] = nil }
+            if bulk { evicted = gone.count }
+        }
+        return evicted
     }
 }

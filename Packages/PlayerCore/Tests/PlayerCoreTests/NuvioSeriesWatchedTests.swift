@@ -1,0 +1,433 @@
+import Foundation
+import Testing
+@testable import PlayerCore
+
+// Owner decision 30 Nov 2026 ("Ja, alle Folgen senden"): a whole series marked watched from its tile goes to the
+// account as one `.watched` entry per aired episode (runtime from the series' metadata), in bounded batches, and an
+// un-mark before they are sent drops them again. Invented values only.
+
+private let t0 = Date(timeIntervalSince1970: 1_750_000_000)
+private let past = "2008-01-20T12:00:00.000Z"
+private let future = "2099-01-01T00:00:00.000Z"
+private let user = "00000000-0000-4000-8000-000000000001"
+private let profile2 = NuvioProfile(id: "00000000-0000-4000-8000-000000000102", userID: user, profileIndex: 2,
+                                    name: "Zwei")
+private let session = NuvioSession(accessToken: "AT1", refreshToken: "RT1", expiresAt: t0.addingTimeInterval(3600),
+                                   userID: user)
+
+private func chosen() -> NuvioState {
+    var s = NuvioState()
+    s.userID = user
+    s.choose(profile2)
+    return s
+}
+
+private func marker(_ item: String = "tt0903747", type: String = "series", at: Date = t0) -> WatchProgress {
+    WatchProgress(id: item, item: MetaPreview(id: item, type: type, name: "Serie"), position: 0, duration: 0,
+                  updated: at, finished: true)
+}
+
+private func video(_ s: Int?, _ e: Int?, released: String? = past, runtime: String? = nil) -> String {
+    var parts = [#""id":"x:\#(s.map(String.init) ?? "-"):\#(e.map(String.init) ?? "-")""#]
+    if let s { parts.append(#""season":\#(s)"#) }
+    if let e { parts.append(#""episode":\#(e)"#) }
+    if let released { parts.append(#""released":"\#(released)""#) }
+    if let runtime { parts.append(#""runtime":"\#(runtime)""#) }
+    return "{" + parts.joined(separator: ",") + "}"
+}
+
+private func meta(runtime: String? = "45 min", _ videos: [String]) -> MetaDetail? {
+    let r = runtime.map { #","runtime":"\#($0)""# } ?? ""
+    let json = #"{"id":"tt0903747","type":"series","name":"S"\#(r),"videos":[\#(videos.joined(separator: ","))]}"#
+    return try? JSONDecoder().decode(MetaDetail.self, from: Data(json.utf8))
+}
+
+/// A series with `n` aired episodes in seasons of 10.
+private func longMeta(_ n: Int) -> MetaDetail? {
+    meta((0..<n).map { video($0 / 10 + 1, $0 % 10 + 1) })
+}
+
+private func playback(_ cid: String, last: Int) -> NuvioProgressPush {
+    NuvioProgressPush(contentID: cid, contentType: "movie", videoID: cid, position: 1000, duration: 120_000,
+                      lastWatched: last)
+}
+
+private func pairs(_ eps: [NuvioSeriesWatched.Episode]) -> [[Int]] { eps.map { [$0.season, $0.episode] } }
+
+// MARK: Which episodes
+
+@Test func nuvioSeriesEpisodesAiredWithoutSpecials() {
+    let m = meta([
+        video(0, 1),                              // special: never
+        video(1, 1), video(1, 2),
+        video(1, 2),                              // duplicate: once
+        video(1, 0),                              // episode 0: not addressable as an episode here
+        video(nil, 3),                            // no season
+        video(2, 1),
+        video(2, 2, released: future),            // not aired yet
+    ])
+    #expect(pairs(NuvioSeriesWatched.episodes(meta: m, now: t0)) == [[1, 1], [1, 2], [2, 1]])
+}
+
+@Test func nuvioSeriesEpisodesUndatedOnlyBeforeAnAiredOne() {
+    // Rule: an episode without a (readable) date counts only when a dated, aired episode comes after it in
+    // (season, episode) order; so a gap in the dates is filled, an undated tail (announced, not aired) is not.
+    let m = meta([
+        video(1, 1), video(1, 2, released: nil), video(1, 3, released: "TBA"), video(1, 4),
+        video(2, 1, released: nil), video(2, 2),
+        video(2, 3, released: nil),               // after the last aired one
+        video(2, 4, released: future), video(3, 1, released: nil),
+    ])
+    #expect(pairs(NuvioSeriesWatched.episodes(meta: m, now: t0)) == [[1, 1], [1, 2], [1, 3], [1, 4], [2, 1], [2, 2]])
+    // No dated episode at all: nothing (the list cannot tell what has aired).
+    #expect(NuvioSeriesWatched.episodes(meta: meta([video(1, 1, released: nil), video(1, 2, released: nil)]), now: t0).isEmpty)
+    // A plain date counts (midnight UTC); one in the future does not.
+    let days = meta([video(1, 1, released: "2008-01-20"), video(1, 2, released: "2099-02-01")])
+    #expect(pairs(NuvioSeriesWatched.episodes(meta: days, now: t0)) == [[1, 1]])
+    #expect(NuvioSeriesWatched.episodes(meta: nil, now: t0).isEmpty)
+    #expect(NuvioSeriesWatched.episodes(meta: meta([]), now: t0).isEmpty)
+}
+
+@Test func nuvioSeriesEpisodesAreSortedAndAiredAtNow() {
+    let m = meta([video(2, 1, released: "2025-06-15T00:00:00Z"), video(1, 2), video(1, 1)])
+    #expect(pairs(NuvioSeriesWatched.episodes(meta: m, now: t0)) == [[1, 1], [1, 2], [2, 1]])
+    // `now` is the boundary: aired at or before it.
+    let at = ISODate.parse("2025-06-15T00:00:00Z")!
+    #expect(pairs(NuvioSeriesWatched.episodes(meta: m, now: at)).count == 3)
+    #expect(pairs(NuvioSeriesWatched.episodes(meta: m, now: at.addingTimeInterval(-1))) == [[1, 1], [1, 2]])
+}
+
+// MARK: Runtime per episode
+
+@Test func nuvioSeriesEpisodeRuntimeOwnElseSeries() {
+    let m = meta(runtime: "45 min", [video(1, 1, runtime: "58 min"), video(1, 2), video(1, 3, runtime: "?")])
+    let eps = NuvioSeriesWatched.episodes(meta: m, now: t0)
+    #expect(eps.map(\.minutes) == [58, 45, 45])
+    let noSeries = meta(runtime: nil, [video(1, 1, runtime: "22 min"), video(1, 2)])
+    #expect(NuvioSeriesWatched.episodes(meta: noSeries, now: t0).map(\.minutes) == [22, nil])
+    let implausible = meta(runtime: "2019", [video(1, 1)])
+    #expect(NuvioSeriesWatched.episodes(meta: implausible, now: t0).map(\.minutes) == [nil])
+}
+
+// MARK: Start
+
+@Test func nuvioSeriesStartDecision() {
+    let s = chosen()
+    #expect(NuvioSeriesWatched.start(marker(), state: s) == .lookup)
+    #expect(NuvioSeriesWatched.start(marker("tmdb:1396"), state: s) == .lookup)          // resolved by the lookup
+    #expect(NuvioSeriesWatched.start(marker("kitsu:1", type: "anime"), state: s) == .notAddressable)
+    #expect(NuvioSeriesWatched.start(marker(), state: NuvioState()) == .notChosen)      // no lookup at all
+    // Not a whole-series marker: the existing paths decide.
+    let film = WatchProgress(id: "tt1", item: MetaPreview(id: "tt1", type: "movie", name: "F"), position: 0,
+                             duration: 0, updated: t0, finished: true)
+    #expect(NuvioSeriesWatched.start(film, state: s) == nil)
+    let ep = WatchProgress(id: "tt0903747:1:1", item: MetaPreview(id: "tt0903747", type: "series", name: "S"),
+                           season: 1, episode: 1, position: 0, duration: 0, updated: t0, finished: true)
+    #expect(NuvioSeriesWatched.start(ep, state: s) == nil)
+    var unfinished = marker(); unfinished.finished = false
+    #expect(NuvioSeriesWatched.start(unfinished, state: s) == nil)
+    // The series lookup asks for the series meta.
+    #expect(NuvioWatchedLength.metaType(marker()) == "series")
+    #expect(NuvioWatchedLength.metaType(marker("tt1", type: "anime")) == "series")
+}
+
+// MARK: Queue after the lookup
+
+@Test func nuvioSeriesQueuesEveryAiredEpisodeAtItsLength() {
+    var s = chosen()
+    let m = meta(runtime: "45 min", [video(0, 1), video(1, 1, runtime: "58 min"), video(1, 2), video(2, 1),
+                                     video(2, 2, released: future)])
+    let r = s.noteLookedUpSeries(marker(), current: marker(), meta: m, generation: s.generation, now: t0)
+    #expect(r == NuvioSeriesWatchedResult(outcome: .queued, queued: 3))
+    #expect(s.outbox.keys == ["tt0903747_s1e1", "tt0903747_s1e2", "tt0903747_s2e1"])
+    let e = s.outbox.entries["tt0903747_s1e1"]
+    #expect(e?.kind == .watched && e?.bulk == true)
+    #expect(e?.push.duration == 58 * 60_000 && e?.push.position == 58 * 60_000)
+    #expect(e?.push.contentType == "series" && e?.push.videoID == "tt0903747:1:1")
+    #expect(e?.push.lastWatched == NuvioMapping.epochMS(t0))               // the time of the mark
+    #expect(s.outbox.entries["tt0903747_s1e2"]?.push.duration == 45 * 60_000)
+}
+
+@Test func nuvioSeriesUsesTheAccountsContentID() {
+    var s = chosen()
+    s.link(NuvioIDLink(local: "tt0903747", remote: "tmdb:1396", series: true))
+    let r = s.noteLookedUpSeries(marker(), current: marker(), meta: meta([video(1, 1)]), generation: s.generation, now: t0)
+    #expect(r.outcome == .queued)
+    #expect(s.outbox.keys == ["tmdb:1396_s1e1"])
+}
+
+@Test func nuvioSeriesWithoutRuntimeQueuesNothingOrCountsTheGaps() {
+    var s = chosen()
+    let none = meta(runtime: nil, [video(1, 1), video(1, 2)])
+    let r1 = s.noteLookedUpSeries(marker(), current: marker(), meta: none, generation: s.generation, now: t0)
+    #expect(r1 == NuvioSeriesWatchedResult(outcome: .noLength, noLength: 2))
+    #expect(s.outbox.isEmpty)
+    let some = meta(runtime: nil, [video(1, 1, runtime: "30 min"), video(1, 2), video(1, 3)])
+    let r2 = s.noteLookedUpSeries(marker(), current: marker(), meta: some, generation: s.generation, now: t0)
+    #expect(r2 == NuvioSeriesWatchedResult(outcome: .queued, queued: 1, noLength: 2))
+    #expect(s.outbox.keys == ["tt0903747_s1e1"])
+    // Lookup failed or no aired episode: nothing.
+    let r3 = s.noteLookedUpSeries(marker(), current: marker(), meta: nil, generation: s.generation, now: t0)
+    #expect(r3 == NuvioSeriesWatchedResult(outcome: .noEpisodes))
+}
+
+@Test func nuvioSeriesDroppedWhenTheMarkOrTheChoiceChanged() {
+    let m = meta([video(1, 1)])
+    // Un-marked (the book entry is gone), replaced by episode progress, or marked again later.
+    var s = chosen()
+    #expect(s.noteLookedUpSeries(marker(), current: nil, meta: m, generation: s.generation, now: t0).outcome == .dropped)
+    var unfinished = marker(); unfinished.finished = false
+    #expect(s.noteLookedUpSeries(marker(), current: unfinished, meta: m, generation: s.generation, now: t0).outcome == .dropped)
+    #expect(s.noteLookedUpSeries(marker(), current: marker(at: t0.addingTimeInterval(5)), meta: m,
+                                 generation: s.generation, now: t0).outcome == .dropped)
+    // A tombstone made after the mark ("als ungesehen" in the same moment).
+    s.tombstone(itemID: "tt0903747", kind: .markedUnwatched, at: t0.addingTimeInterval(1))
+    #expect(s.noteLookedUpSeries(marker(), current: marker(), meta: m, generation: s.generation, now: t0).outcome == .dropped)
+    #expect(s.outbox.isEmpty)
+    // Another account profile chosen meanwhile (or another account).
+    var c = chosen()
+    let before = c.generation
+    c.choose(NuvioProfile(id: "00000000-0000-4000-8000-000000000103", profileIndex: 3, name: "Drei"))
+    #expect(c.noteLookedUpSeries(marker(), current: marker(), meta: m, generation: before, now: t0).outcome == .dropped)
+    #expect(c.outbox.isEmpty)
+    // No profile, an id the account cannot address, or not a whole-series marker.
+    var none = NuvioState()
+    #expect(none.noteLookedUpSeries(marker(), current: marker(), meta: m, generation: none.generation, now: t0).outcome == .dropped)
+    var k = chosen()
+    let kitsu = marker("kitsu:1", type: "anime")
+    #expect(k.noteLookedUpSeries(kitsu, current: kitsu, meta: m, generation: k.generation, now: t0).outcome == .dropped)
+    #expect(k.outbox.isEmpty)
+}
+
+@Test func nuvioSeriesOverTheCapIsSkippedWhole() {
+    var s = chosen()
+    let r = s.noteLookedUpSeries(marker(), current: marker(), meta: longMeta(NuvioOutbox.maxBulk + 1),
+                                 generation: s.generation, now: t0)
+    #expect(r == NuvioSeriesWatchedResult(outcome: .tooMany, episodes: NuvioOutbox.maxBulk + 1))
+    #expect(s.outbox.isEmpty)
+    let fits = s.noteLookedUpSeries(marker(), current: marker(), meta: longMeta(NuvioOutbox.maxBulk),
+                                    generation: s.generation, now: t0)
+    #expect(fits.outcome == .queued && fits.queued == NuvioOutbox.maxBulk)
+}
+
+@Test func nuvioSeriesKeepsANewerQueuedEpisode() {
+    // A newer local play of one episode stays (latest wins); the others are queued.
+    var s = chosen()
+    let later = NuvioProgressPush(contentID: "tt0903747", contentType: "series", videoID: "tt0903747:1:1", season: 1,
+                                  episode: 1, position: 1000, duration: 2_700_000,
+                                  lastWatched: NuvioMapping.epochMS(t0) + 5000)
+    s.outbox.note(later, now: t0)
+    let r = s.noteLookedUpSeries(marker(), current: marker(), meta: meta([video(1, 1), video(1, 2)]),
+                                 generation: s.generation, now: t0)
+    #expect(r.outcome == .queued && r.queued == 1)
+    #expect(s.outbox.entries["tt0903747_s1e1"]?.push == later)
+    #expect(s.outbox.entries["tt0903747_s1e1"]?.bulk == false)
+}
+
+// MARK: Outbox bounds
+
+@Test func nuvioOutboxBulkNeverEvictsPlayback() {
+    var o = NuvioOutbox()
+    for i in 0..<NuvioOutbox.maxEntries { o.note(playback("tt\(1000 + i)", last: 1000 + i), now: t0) }
+    let eps = (1...650).map { (e: Int) -> NuvioProgressPush in
+        NuvioProgressPush(contentID: "tt0903747", contentType: "series", videoID: "tt0903747:1:\(e)", season: 1,
+                          episode: e, position: 0, duration: 2_700_000, lastWatched: 5000)
+    }
+    let r = o.noteBulk(eps, now: t0.addingTimeInterval(10))
+    #expect(r == NuvioOutbox.BulkResult(queued: 650, evicted: 0))
+    #expect(o.entries.count == NuvioOutbox.maxEntries + 650)
+    #expect(o.entries.values.filter { !$0.bulk }.count == NuvioOutbox.maxEntries)
+    // Bulk entries go out as watched: position = duration.
+    #expect(o.entries["tt0903747_s1e7"]?.push.position == 2_700_000)
+    // More playback beyond its own cap evicts the oldest playback, never an episode of the series.
+    o.note(playback("tt9999", last: 9999), now: t0.addingTimeInterval(20))
+    #expect(o.entries.values.filter { !$0.bulk }.count == NuvioOutbox.maxEntries)
+    #expect(o.entries["tt1000"] == nil && o.entries["tt9999"] != nil)
+    #expect(o.entries.values.filter(\.bulk).count == 650)
+}
+
+@Test func nuvioOutboxBulkCapEvictsTheOldestSeriesEpisodes() {
+    var o = NuvioOutbox()
+    func eps(_ cid: String, _ n: Int) -> [NuvioProgressPush] {
+        (1...n).map { e in
+            NuvioProgressPush(contentID: cid, contentType: "series", videoID: "\(cid):1:\(e)", season: 1, episode: e,
+                              position: 0, duration: 2_700_000, lastWatched: 5000)
+        }
+    }
+    o.note(playback("tt1", last: 1), now: t0)
+    #expect(o.noteBulk(eps("tt100", NuvioOutbox.maxBulk - 10), now: t0).evicted == 0)
+    let r = o.noteBulk(eps("tt200", 30), now: t0.addingTimeInterval(1))
+    #expect(r == NuvioOutbox.BulkResult(queued: 30, evicted: 20))
+    #expect(o.entries.values.filter(\.bulk).count == NuvioOutbox.maxBulk)
+    #expect(o.entries.values.filter { $0.bulk && $0.push.contentID == "tt200" }.count == 30)   // the newer series whole
+    #expect(o.entries["tt1"] != nil)
+}
+
+@Test func nuvioOutboxBatchesPlaybackFirstAndBounded() {
+    var o = NuvioOutbox()
+    let eps = (1...650).map { e in
+        NuvioProgressPush(contentID: "tt0903747", contentType: "series", videoID: "tt0903747:\(e / 100 + 1):\(e)",
+                          season: e / 100 + 1, episode: e, position: 0, duration: 2_700_000, lastWatched: 1)
+    }
+    o.noteBulk(eps, now: t0)
+    o.note(playback("tt5", last: 9000), now: t0)
+    o.note(playback("tt6", last: 8000), now: t0)
+    // The documented server batch is at most 500 items; one request carries at most `maxEntries`.
+    #expect(NuvioOutbox.maxEntries <= 500)
+    var sent = Set<String>(), requests = 0
+    while !o.isEmpty {
+        let b = o.batch()
+        #expect(b.count <= NuvioOutbox.maxEntries)
+        if requests == 0 { #expect(b.prefix(2).map(\.key) == ["tt6", "tt5"]) }   // playback before the backlog
+        for x in b { #expect(sent.insert(x.key).inserted) }
+        o.confirm(b, now: t0)
+        requests += 1
+        if requests > 10 { break }
+    }
+    #expect(requests == 4)
+    #expect(sent.count == 652)                                             // nothing dropped
+}
+
+@Test func nuvioOutboxBulkAgesLikeEveryEntry() {
+    var o = NuvioOutbox()
+    o.noteBulk([NuvioProgressPush(contentID: "tt1", contentType: "series", videoID: "tt1:1:1", season: 1, episode: 1,
+                                  position: 0, duration: 2_700_000, lastWatched: 1)], now: t0)
+    o.prune(now: t0.addingTimeInterval(NuvioOutbox.maxAge - 1))
+    #expect(o.entries.count == 1)
+    o.prune(now: t0.addingTimeInterval(NuvioOutbox.maxAge + 1))
+    #expect(o.isEmpty)
+}
+
+@Test func nuvioOutboxBulkFlagRoundTrips() throws {
+    var o = NuvioOutbox()
+    o.noteBulk([NuvioProgressPush(contentID: "tt1", contentType: "series", videoID: "tt1:1:1", season: 1, episode: 1,
+                                  position: 0, duration: 2_700_000, lastWatched: 1)], now: t0)
+    let back = try JSONDecoder().decode(NuvioOutbox.self, from: JSONEncoder().encode(o))
+    #expect(back == o && back.entries["tt1_s1e1"]?.bulk == true)
+    // A file written before the flag existed reads as playback.
+    let json = """
+    {"entries":{"tt1":{"push":{"content_id":"tt1","content_type":"movie","video_id":"tt1","position":1,"duration":2,
+    "last_watched":3},"kind":"watched","notedAt":0}}}
+    """
+    #expect(try JSONDecoder().decode(NuvioOutbox.self, from: Data(json.utf8)).entries["tt1"]?.bulk == false)
+}
+
+// MARK: Un-mark
+
+@Test func nuvioSeriesUnmarkDropsTheUnsentEpisodes() {
+    var s = chosen()
+    s.link(NuvioIDLink(local: "tt0903747", remote: "tmdb:1396", series: true))
+    s.outbox.note(playback("tt0137523", last: 1), now: t0)
+    let r = s.noteLookedUpSeries(marker(), current: marker(), meta: longMeta(450), generation: s.generation, now: t0)
+    #expect(r.queued == 450)
+    // One batch went out before the un-mark.
+    s.outbox.confirm(s.outbox.batch(), now: t0)
+    #expect(s.outbox.entries.count == 251)
+    // "Als ungesehen" on the tile: the book loses the marker, the tombstone drops what is still queued; nothing is
+    // deleted on the account (owner decision "Nein, nur lokal").
+    var book = ProgressBook()
+    book.markWatched(item: MetaPreview(id: "tt0903747", type: "series", name: "S"), series: true, now: t0)
+    book.markUnwatched(itemID: "tt0903747")
+    #expect(book.entries["tt0903747"] == nil)
+    let recorded = s.noteRemoval(["tt0903747"], kind: .markedUnwatched, now: t0.addingTimeInterval(2))
+    #expect(recorded)
+    #expect(s.outbox.entries.values.allSatisfy { $0.push.contentID != "tmdb:1396" })
+    #expect(s.outbox.isEmpty)                                              // the playback entry went in the first batch
+    // A lookup still running for that mark queues nothing afterwards.
+    let late = s.noteLookedUpSeries(marker(), current: book.entries["tt0903747"], meta: longMeta(10),
+                                    generation: s.generation, now: t0)
+    #expect(late.outcome == .dropped && s.outbox.isEmpty)
+}
+
+@Test func nuvioSeriesUnmarkKeepsOtherTitles() {
+    var s = chosen()
+    _ = s.noteLookedUpSeries(marker(), current: marker(), meta: longMeta(30), generation: s.generation, now: t0)
+    s.outbox.note(playback("tt0137523", last: 1), now: t0)
+    s.tombstone(itemID: "tt0903747", kind: .markedUnwatched, at: t0.addingTimeInterval(2))
+    #expect(s.outbox.keys == ["tt0137523"])
+}
+
+// MARK: Passes
+
+/// Takes every push; counts the requests.
+private final class TakingNuvio: NuvioSyncAPI, @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var pushed: [[NuvioProgressPush]] = []
+    func profiles(_ s: NuvioSession) async throws -> [NuvioProfile] { [profile2] }
+    func progress(profile: Int, _ s: NuvioSession) async throws -> NuvioPage<NuvioProgressRow> { NuvioPage(rows: []) }
+    func progressCursor(profile: Int, _ s: NuvioSession) async throws -> Int { 0 }
+    func progressDelta(profile: Int, since: Int, limit: Int, _ s: NuvioSession) async throws -> NuvioPage<NuvioProgressEvent> {
+        NuvioPage(rows: [])
+    }
+    func push(profile: Int, _ entries: [NuvioProgressPush], _ s: NuvioSession) async throws {
+        lock.withLock { pushed.append(entries) }
+    }
+    func watched(profile: Int, page: Int, pageSize: Int, _ s: NuvioSession) async throws -> NuvioPage<NuvioWatchedItem> {
+        NuvioPage(rows: [])
+    }
+    func watchedCursor(profile: Int, _ s: NuvioSession) async throws -> Int { 0 }
+    func watchedDelta(profile: Int, since: Int, limit: Int, _ s: NuvioSession) async throws -> NuvioPage<NuvioWatchedEvent> {
+        NuvioPage(rows: [])
+    }
+}
+
+@Test func nuvioSeriesGoesOutInBoundedPushPasses() async {
+    var s = chosen()
+    _ = s.noteLookedUpSeries(marker(), current: marker(), meta: longMeta(650), generation: s.generation, now: t0)
+    s.outbox.note(playback("tt0137523", last: NuvioMapping.epochMS(t0) + 1), now: t0)
+    let api = TakingNuvio()
+    let deps = NuvioSyncDependencies(api: api, imdbID: { _ in .notFound }, meta: { _ in nil }, now: { t0 })
+    var passes = 0
+    while true {
+        let before = s.outbox.entries.count
+        let r = await NuvioSync.run(.pushOnly(force: true), session: session, book: ProgressBook(), state: s, using: deps)
+        s = r.state
+        passes += 1
+        #expect(r.summary.pushed <= NuvioOutbox.maxEntries)
+        guard NuvioPushChain.another(outcome: r.outcome, summary: r.summary, waitingBefore: before,
+                                     waitingAfter: s.outbox.entries.count), passes < 20 else { break }
+    }
+    #expect(passes == 4)
+    #expect(s.outbox.isEmpty)
+    #expect(api.pushed.map(\.count) == [200, 200, 200, 51])
+    #expect(api.pushed[0].first?.contentID == "tt0137523")                 // playback first
+    let keys = Set(api.pushed.flatMap { $0 }.map(NuvioOutbox.key))
+    #expect(keys.count == 651)
+    let episodes = api.pushed.flatMap { $0 }.filter { $0.contentID == "tt0903747" }
+    #expect(episodes.count == 650 && episodes.allSatisfy { $0.position == $0.duration })
+}
+
+@Test func nuvioPushChainOnlyAfterAFullBatchThatMadeProgress() {
+    var full = NuvioSyncSummary()
+    full.pushed = NuvioOutbox.maxEntries
+    #expect(NuvioPushChain.another(outcome: .ok, summary: full, waitingBefore: 650, waitingAfter: 450))
+    #expect(NuvioPushChain.another(outcome: .partial, summary: full, waitingBefore: 650, waitingAfter: 450))
+    #expect(!NuvioPushChain.another(outcome: .ok, summary: full, waitingBefore: 650, waitingAfter: 0))     // done
+    #expect(!NuvioPushChain.another(outcome: .ok, summary: full, waitingBefore: 650, waitingAfter: 650))   // not stored
+    var small = full; small.pushed = 12
+    #expect(!NuvioPushChain.another(outcome: .ok, summary: small, waitingBefore: 650, waitingAfter: 450))
+    var refused = full; refused.pushError = .status(400, code: nil)
+    #expect(!NuvioPushChain.another(outcome: .partial, summary: refused, waitingBefore: 650, waitingAfter: 450))
+    #expect(!NuvioPushChain.another(outcome: .offline, summary: full, waitingBefore: 650, waitingAfter: 450))
+    #expect(!NuvioPushChain.another(outcome: .cancelled, summary: full, waitingBefore: 650, waitingAfter: 450))
+}
+
+// MARK: Log
+
+@Test func nuvioSeriesLogLinesAreCountsOnly() {
+    #expect(NuvioSeriesWatched.logLine(NuvioSeriesWatchedResult(outcome: .queued, queued: 62, noLength: 3))
+            == "nuvio: gesehen ganze Serie · 62 Folgen vorgemerkt · 3 ohne Laufzeit")
+    #expect(NuvioSeriesWatched.logLine(NuvioSeriesWatchedResult(outcome: .queued, queued: 1))
+            == "nuvio: gesehen ganze Serie · 1 Folgen vorgemerkt")
+    #expect(NuvioSeriesWatched.logLine(NuvioSeriesWatchedResult(outcome: .queued, queued: 30, evicted: 20))
+            == "nuvio: gesehen ganze Serie · 30 Folgen vorgemerkt · 20 ältere Serienfolgen verdrängt")
+    #expect(NuvioSeriesWatched.logLine(NuvioSeriesWatchedResult(outcome: .noLength, noLength: 8))
+            == "nuvio: gesehen ganze Serie ohne Laufzeit · 8 Folgen · 1 übersprungen")
+    #expect(NuvioSeriesWatched.logLine(NuvioSeriesWatchedResult(outcome: .noEpisodes))
+            == "nuvio: gesehen ganze Serie ohne Folgenliste · 1 übersprungen")
+    #expect(NuvioSeriesWatched.logLine(NuvioSeriesWatchedResult(outcome: .tooMany, episodes: 4000))
+            == "nuvio: gesehen ganze Serie · 4000 Folgen, mehr als \(NuvioOutbox.maxBulk) · 1 übersprungen")
+    #expect(NuvioSeriesWatched.logLine(NuvioSeriesWatchedResult(outcome: .dropped))
+            == "nuvio: gesehen ganze Serie inzwischen geändert · 1 verworfen")
+    #expect(NuvioSeriesWatched.notAddressableLine == "nuvio: gesehen ganze Serie ohne Kontokennung · 1 übersprungen")
+}

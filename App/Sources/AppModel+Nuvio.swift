@@ -415,6 +415,13 @@ extension AppModel {
         if reaction.clearProfile { h.profileNames[owner] = nil }
         if r.outcome != .cancelled { h.lastOutcome[owner] = r.outcome }
         if let p = r.profile, !p.name.isEmpty { h.profileNames[owner] = p.name }
+        // Series episodes beyond one request: one more push pass, started from the live state (an un-mark in between
+        // drops what is not sent yet). Only after a full request that shrank the stored outbox, so it ends.
+        if NuvioPushChain.another(outcome: r.outcome, summary: r.summary, waitingBefore: before.outbox.entries.count,
+                                  waitingAfter: nuvioState(for: owner).outbox.entries.count) {
+            h.again[owner] = NuvioPassRequest(mode: .pushOnly(force: true), manual: false, reason: "folgen")
+                .merged(with: h.again[owner])
+        }
     }
 
     /// The closures of a pass. Lookups run on the main actor (AppModel); the clock is the wall clock.
@@ -483,9 +490,18 @@ extension AppModel {
     }
 
     /// A8: the app marked a title watched (stop from 80 %, tile action). A film or an episode without a known length
-    /// gets its runtime from the metadata first (`nuvioWatchedLookup`, the caller does not wait); a whole-series
-    /// marker or no runtime: counted in the log.
+    /// gets its runtime from the metadata first (`nuvioWatchedLookup`, the caller does not wait); a whole series gets
+    /// its aired episodes (`nuvioSeriesLookup`, owner decision 30 Nov 2026); no runtime: counted in the log.
     func nuvioNoteWatched(_ id: String) {
+        if nuvioSession != nil, let e = progress.entries[id],
+           let start = NuvioSeriesWatched.start(e, state: nuvioState(for: profile.id)) {
+            switch start {
+            case .lookup: nuvioSeriesLookup(e)
+            case .notAddressable: RemoteLog.info("sync", NuvioSeriesWatched.notAddressableLine)
+            case .notChosen: break
+            }
+            return
+        }
         if nuvioSession != nil, let e = progress.entries[id], NuvioWatchedLength.needsLookup(e),
            nuvioState(for: profile.id).noteLocalAllowed(e) {
             nuvioWatchedLookup(e)
@@ -519,6 +535,27 @@ extension AppModel {
             case .dropped:
                 RemoteLog.info("sync", "nuvio: gesehen inzwischen geändert · 1 verworfen")
             }
+        }
+    }
+
+    /// The aired episodes of a whole series marked watched, then their outbox entries in the state of the profile
+    /// that marked it, with the same checks as `nuvioWatchedLookup` (`NuvioState.noteLookedUpSeries`). Logs counts only.
+    private func nuvioSeriesLookup(_ marked: WatchProgress) {
+        let h = NuvioHolder.shared, owner = profile.id
+        let epoch = h.sessionEpoch, generation = nuvioState(for: owner).generation
+        Task { [weak self] in
+            guard let self else { return }
+            let meta = await self.nuvioRuntimeMeta(for: marked)
+            guard h.sessionEpoch == epoch, self.nuvioSession != nil else { return }
+            let current: WatchProgress?
+            if self.profile.id == owner { current = self.progress.entries[marked.id] }
+            else { current = self.progressStore.load(profile: owner, settling: self.saver)?.entries[marked.id] }
+            var st = self.nuvioState(for: owner)
+            let r = st.noteLookedUpSeries(marked, current: current, meta: meta, generation: generation, now: Date())
+            RemoteLog.info("sync", NuvioSeriesWatched.logLine(r))
+            guard r.outcome == .queued else { return }
+            self.saveNuvioState(st, for: owner)
+            if self.profile.id == owner { await self.syncNuvio(.pushOnly(force: true), reason: "gesehen") }
         }
     }
 
