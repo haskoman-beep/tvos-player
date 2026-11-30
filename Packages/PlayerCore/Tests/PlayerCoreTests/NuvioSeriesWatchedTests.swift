@@ -240,16 +240,24 @@ private func ms(_ s: String) -> Int { NuvioMapping.epochMS(ISODate.parse(s)!) }
 @Test func nuvioSeriesSendsTheAirInstantNeverAfterTheMark() {
     var s = chosen()
     let m = meta([video(1, 1, released: "2010-03-01"), video(1, 2, released: nil), video(1, 3, released: "2010-03-15"),
-                  video(1, 4, released: "2025-06-20T00:00:00Z")])     // after the mark (t0 = 2025-06-15)
-    // A lookup retried 10 days after the mark: the episode that aired in between goes out at the mark.
+                  video(1, 4, released: nil),
+                  video(1, 5, released: "2025-06-20T00:00:00Z")])     // after the mark (t0 = 2025-06-15)
+    // A lookup retried 10 days after the mark (review of A8, round 6, item 3): the episode that aired in between is
+    // not sent (the user marked what had aired then), nor the undated one before it.
     let r = s.noteLookedUpSeries(marker(), current: marker(), meta: m, generation: s.generation,
                                  now: t0.addingTimeInterval(10 * 86400))
-    #expect(r == NuvioSeriesWatchedResult(outcome: .queued, queued: 4))
+    #expect(r == NuvioSeriesWatchedResult(outcome: .queued, queued: 3))
+    #expect(s.outbox.keys == ["tt0903747_s1e1", "tt0903747_s1e2", "tt0903747_s1e3"])
     let last = { (k: String) in s.outbox.entries[k]?.push.lastWatched }
     #expect(last("tt0903747_s1e1") == ms("2010-03-01T00:00:00Z"))
     #expect(last("tt0903747_s1e2") == ms("2010-03-01T00:00:00Z"))
     #expect(last("tt0903747_s1e3") == ms("2010-03-15T00:00:00Z"))
-    #expect(last("tt0903747_s1e4") == NuvioMapping.epochMS(t0))
+    // Aired exactly at the mark: still sent, at the mark.
+    var at = chosen()
+    let edge = meta([video(1, 1, released: "2010-03-01"), video(1, 2, released: "2025-06-15T15:06:40.000Z")])
+    _ = at.noteLookedUpSeries(marker(), current: marker(), meta: edge, generation: at.generation,
+                              now: t0.addingTimeInterval(10 * 86400))
+    #expect(at.outbox.entry("tt0903747_s1e2")?.push.lastWatched == NuvioMapping.epochMS(t0))
     #expect(s.outbox.bulkEntries.values.allSatisfy { $0.push.lastWatched > 0 && $0.markedMS == NuvioMapping.epochMS(t0) })
     #expect(s.outbox.bulkEntries.values.allSatisfy { $0.notedAt == t0.addingTimeInterval(10 * 86400) })
 }
@@ -264,10 +272,10 @@ private func ms(_ s: String) -> Int { NuvioMapping.epochMS(ISODate.parse(s)!) }
     let mixed = meta(runtime: nil, [video(1, 1, released: "1940-01-01", runtime: "30 min"), video(1, 2, released: "1941-01-01")])
     #expect(s.noteLookedUpSeries(marker(), current: marker(), meta: mixed, generation: s.generation, now: t0)
             == NuvioSeriesWatchedResult(outcome: .noDate, noDate: 2))
-    // A mark that itself is implausibly old sends nothing earlier than 1950.
+    // A mark that itself is implausibly old: nothing had aired by then, nothing is sent.
     let ancient = marker(at: Date(timeIntervalSince1970: -700_000_000))
     let r2 = s.noteLookedUpSeries(ancient, current: ancient, meta: meta([video(1, 1)]), generation: s.generation, now: t0)
-    #expect(r2 == NuvioSeriesWatchedResult(outcome: .noDate, noDate: 1) && s.outbox.isEmpty)
+    #expect(r2 == NuvioSeriesWatchedResult(outcome: .noEpisodes) && s.outbox.isEmpty)
 }
 
 @Test func nuvioOutboxSeriesEpisodeDecidesWithTheMark() {

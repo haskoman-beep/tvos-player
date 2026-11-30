@@ -282,9 +282,10 @@ extension NuvioState {
     /// After the series lookup for `marked` (taken from the book when the user marked it): queues every aired
     /// episode as `.watched` with its length, under the account's id of the series, when the profile choice is the
     /// one of the mark (`generation`), the book still holds the same marker (`current`) and no removal came after it.
-    /// Each goes out with its air instant as `last_watched`, at most the time of the mark (an episode that aired
-    /// between the mark and a later lookup); the outbox keeps the time of the mark beside it for every local
-    /// latest-wins decision. The marker in the book is not touched.
+    /// "Aired" is judged at the time of the mark, not at the lookup (review of A8, round 6, item 3): a lookup retried
+    /// days later sends no episode that aired after the mark. Each goes out with its air instant as `last_watched`
+    /// (at most the time of the mark); the outbox keeps the time of the mark beside it for every local latest-wins
+    /// decision. The marker in the book is not touched.
     ///
     /// Review of A8, item 4: no meta (`unreachable`), or no marker at the id any more while nothing removed it (a
     /// re-key to the IMDb id while the lookup ran), keeps the mark in `pendingSeries` for a later full pass; every
@@ -310,7 +311,7 @@ extension NuvioState {
             return .init(outcome: .unreachable)
         }
         forgetPendingSeries(marked.item.id)
-        let episodes = NuvioSeriesWatched.episodes(meta: meta, now: now)
+        let episodes = NuvioSeriesWatched.episodes(meta: meta, now: min(now, marked.updated))
         guard !episodes.isEmpty else {
             // Nothing counts as aired: a list whose only dates are implausible (before 1970) says so in the log.
             let undated = NuvioSeriesWatched.implausiblyDated(meta: meta)
