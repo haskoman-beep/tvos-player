@@ -1032,3 +1032,12 @@ private final class EchoNuvio: NuvioSyncAPI, @unchecked Sendable {
     #expect(NuvioSeriesWatched.logLine(r) == "nuvio: gesehen ganze Serie ohne Ausstrahlungsdatum · 3 Folgen · 1 übersprungen")
     #expect(s.outbox.isEmpty && s.pendingSeries.isEmpty)
 }
+
+@Test func nuvioPushChainPausesBetweenChainedPasses() {
+    // Item 5: 3000 episodes are 15 chained push passes; a short pause before each spreads them out. The app sleeps
+    // `pause` before a pass requested with `reason`, then checks session and profile as before every pass.
+    #expect(NuvioPushChain.pause == .seconds(2))
+    #expect(NuvioPushChain.reason == "folgen")
+    #expect(NuvioPushChain.pausesBefore(reason: NuvioPushChain.reason))
+    #expect(!NuvioPushChain.pausesBefore(reason: "gesehen") && !NuvioPushChain.pausesBefore(reason: "vordergrund"))
+}

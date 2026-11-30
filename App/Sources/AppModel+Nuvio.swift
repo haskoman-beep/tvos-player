@@ -345,6 +345,9 @@ extension AppModel {
         h.running.insert(owner)
         var next: NuvioPassRequest? = request
         while let job = next {
+            // A chained series pass waits a moment first (review of A8, round 6, item 5); a cancelled sleep just ends
+            // early, the checks below decide as for every pass.
+            if NuvioPushChain.pausesBefore(reason: job.reason) { try? await Task.sleep(for: NuvioPushChain.pause) }
             guard profile.id == owner, nuvioSession != nil else { break }
             await nuvioPass(job, owner: owner)
             next = h.again.removeValue(forKey: owner)
@@ -419,7 +422,7 @@ extension AppModel {
         // drops what is not sent yet). Only after a full request that shrank the stored outbox, so it ends.
         if NuvioPushChain.another(outcome: r.outcome, summary: r.summary, waitingBefore: before.outbox.count,
                                   waitingAfter: nuvioState(for: owner).outbox.count) {
-            h.again[owner] = NuvioPassRequest(mode: .pushOnly(force: true), manual: false, reason: "folgen")
+            h.again[owner] = NuvioPassRequest(mode: .pushOnly(force: true), manual: false, reason: NuvioPushChain.reason)
                 .merged(with: h.again[owner])
         }
         // Whole series whose episode lookup did not get through: looked up again at a full pass (review of A8, 4).

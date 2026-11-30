@@ -343,6 +343,16 @@ extension NuvioState {
 /// Series episodes beyond one push request: the app runs one more push pass, from the live state, so an un-mark in
 /// between holds for everything not sent yet.
 public enum NuvioPushChain {
+    /// Log reason of a chained pass (`NuvioPassRequest.reason` in the app).
+    public static let reason = "folgen"
+    /// Wait before a chained pass (review of A8, round 6, item 5), so 3000 episodes (15 passes of two requests) do
+    /// not go out back to back. Cancellable; session and profile are checked after it as before every pass.
+    public static let pause: Duration = .seconds(2)
+
+    /// True for a pass that waits `pause` first: one requested by the chain (a merged full pass keeps its own reason
+    /// and does not wait).
+    public static func pausesBefore(reason r: String) -> Bool { r == reason }
+
     /// True after a pass that sent a full request without a refusal, when entries still wait and the stored outbox
     /// shrank (so a pass whose result was not stored cannot repeat itself).
     public static func another(outcome: NuvioSyncOutcome, summary: NuvioSyncSummary, waitingBefore: Int,
