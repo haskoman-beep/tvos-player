@@ -491,10 +491,11 @@ extension AppModel {
 
     /// A8: the app marked a title watched (stop from 80 %, tile action). A film or an episode without a known length
     /// gets its runtime from the metadata first (`nuvioWatchedLookup`, the caller does not wait); a whole series gets
-    /// its aired episodes (`nuvioSeriesLookup`, owner decision 30 Nov 2026); no runtime: counted in the log.
-    func nuvioNoteWatched(_ id: String) {
+    /// its aired episodes (`nuvioSeriesLookup`, owner decision 30 Nov 2026) only when the caller says so
+    /// (`wholeSeries`: the tile action on a series tile, never the stop from 80 %); no runtime: counted in the log.
+    func nuvioNoteWatched(_ id: String, wholeSeries: Bool = false) {
         if nuvioSession != nil, let e = progress.entries[id],
-           let start = NuvioSeriesWatched.start(e, state: nuvioState(for: profile.id)) {
+           let start = NuvioSeriesWatched.start(e, wholeSeries: wholeSeries, state: nuvioState(for: profile.id)) {
             switch start {
             case .lookup: nuvioSeriesLookup(e)
             case .notAddressable: RemoteLog.info("sync", NuvioSeriesWatched.notAddressableLine)

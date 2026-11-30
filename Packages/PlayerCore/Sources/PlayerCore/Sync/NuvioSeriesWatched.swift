@@ -35,9 +35,12 @@ public enum NuvioSeriesWatched {
         e.finished && e.season == nil && e.episode == nil && ContentKind.isEpisodic(type: e.item.type)
     }
 
-    /// nil when `e` is not a whole-series marker (the other paths decide).
-    public static func start(_ e: WatchProgress, state: NuvioState) -> Start? {
-        guard isSeriesMarker(e) else { return nil }
+    /// nil when the other paths decide: `wholeSeries` false, or `e` not a whole-series marker. Only the tile action
+    /// that marks a whole series passes `wholeSeries`; the shape of the entry alone cannot tell it apart from a stop
+    /// from 80 % of a quick play that ran as a film while the tile's type is episodic ("anime", "*.series"), and that
+    /// must never queue every episode of a series (review of A8, item 1).
+    public static func start(_ e: WatchProgress, wholeSeries: Bool, state: NuvioState) -> Start? {
+        guard wholeSeries, isSeriesMarker(e) else { return nil }
         guard state.profileIndex != nil else { return .notChosen }
         return state.noteLocalAllowed(e) ? .lookup : .notAddressable
     }

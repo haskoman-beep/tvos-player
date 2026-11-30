@@ -113,22 +113,38 @@ private func pairs(_ eps: [NuvioSeriesWatched.Episode]) -> [[Int]] { eps.map { [
 
 @Test func nuvioSeriesStartDecision() {
     let s = chosen()
-    #expect(NuvioSeriesWatched.start(marker(), state: s) == .lookup)
-    #expect(NuvioSeriesWatched.start(marker("tmdb:1396"), state: s) == .lookup)          // resolved by the lookup
-    #expect(NuvioSeriesWatched.start(marker("kitsu:1", type: "anime"), state: s) == .notAddressable)
-    #expect(NuvioSeriesWatched.start(marker(), state: NuvioState()) == .notChosen)      // no lookup at all
+    #expect(NuvioSeriesWatched.start(marker(), wholeSeries: true, state: s) == .lookup)
+    #expect(NuvioSeriesWatched.start(marker("tmdb:1396"), wholeSeries: true, state: s) == .lookup)   // by the lookup
+    #expect(NuvioSeriesWatched.start(marker("kitsu:1", type: "anime"), wholeSeries: true, state: s) == .notAddressable)
+    #expect(NuvioSeriesWatched.start(marker(), wholeSeries: true, state: NuvioState()) == .notChosen)   // no lookup
     // Not a whole-series marker: the existing paths decide.
     let film = WatchProgress(id: "tt1", item: MetaPreview(id: "tt1", type: "movie", name: "F"), position: 0,
                              duration: 0, updated: t0, finished: true)
-    #expect(NuvioSeriesWatched.start(film, state: s) == nil)
+    #expect(NuvioSeriesWatched.start(film, wholeSeries: true, state: s) == nil)
     let ep = WatchProgress(id: "tt0903747:1:1", item: MetaPreview(id: "tt0903747", type: "series", name: "S"),
                            season: 1, episode: 1, position: 0, duration: 0, updated: t0, finished: true)
-    #expect(NuvioSeriesWatched.start(ep, state: s) == nil)
+    #expect(NuvioSeriesWatched.start(ep, wholeSeries: true, state: s) == nil)
     var unfinished = marker(); unfinished.finished = false
-    #expect(NuvioSeriesWatched.start(unfinished, state: s) == nil)
+    #expect(NuvioSeriesWatched.start(unfinished, wholeSeries: true, state: s) == nil)
+    // Without the tile's explicit intent a marker-shaped entry never starts a series lookup.
+    #expect(NuvioSeriesWatched.start(marker(), wholeSeries: false, state: s) == nil)
     // The series lookup asks for the series meta.
     #expect(NuvioWatchedLength.metaType(marker()) == "series")
     #expect(NuvioWatchedLength.metaType(marker("tt1", type: "anime")) == "series")
+}
+
+@Test func nuvioSeriesStopFrom80PercentNeverQueuesASeries() {
+    // Review of A8, item 1: a Hero quick play of an "anime" tile with an IMDb id runs as a film request; the stop
+    // from 80 % leaves a finished, seasonless entry of an episodic type, shaped like a whole-series marker. That path
+    // passes no intent: no series lookup, and the old path skips it (counted as "ganze Serie · 1 übersprungen").
+    var s = chosen()
+    for type in ["anime", "series", "tv.series"] {
+        let stopped = marker("tt0388629", type: type)
+        #expect(NuvioSeriesWatched.start(stopped, wholeSeries: false, state: s) == nil)
+        #expect(!NuvioWatchedLength.needsLookup(stopped))                     // no film runtime lookup either
+        #expect(s.noteLocalAllowed(stopped) && !s.noteLocal(stopped, kind: .watched, now: t0))
+    }
+    #expect(s.outbox.isEmpty)
 }
 
 // MARK: Queue after the lookup
