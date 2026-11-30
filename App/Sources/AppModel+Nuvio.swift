@@ -46,6 +46,8 @@ final class NuvioHolder {
     @ObservationIgnored var sessionEpoch = 0
     /// The running pass per local profile (cancelled at a new epoch).
     @ObservationIgnored var passTasks: [UUID: Task<NuvioSyncResult, Never>] = [:]
+    /// A8: runtime lookups for titles marked watched without a length, one per title at a time (key type:id).
+    @ObservationIgnored var runtimeLookups: [String: Task<MetaDetail?, Never>] = [:]
     @ObservationIgnored var observing = false
 }
 
@@ -328,13 +330,13 @@ extension AppModel {
 
     /// T9: one pass for the active profile. While one runs for it, the request is merged into one more pass. A
     /// pass whose profile is no longer active when it ends does not touch the active one (its outbox waits on disk).
-    /// `foreground`: app start, foreground or profile switch; with the other full passes at most one per 5 min and
-    /// profile (`NuvioPassGate`, checked before the first suspension, so two triggers at once give one pass).
-    func syncNuvio(_ mode: NuvioSyncMode = .full, reason: String, manual: Bool = false, foreground: Bool = false) async {
+    /// `NuvioPassGate` is checked before the first suspension; the foreground interval is applied by
+    /// `nuvioForegroundPass` before it calls this.
+    func syncNuvio(_ mode: NuvioSyncMode = .full, reason: String, manual: Bool = false) async {
         let h = NuvioHolder.shared, owner = profile.id
         guard nuvioSession != nil else { return }
         let due = nuvioState(for: owner).outbox.isDue(now: Date(), force: false)
-        guard h.gate.admit(mode, profile: owner, now: Date(), manual: manual, foreground: foreground, outboxDue: due) else { return }
+        guard h.gate.admit(mode, profile: owner, now: Date(), manual: manual, outboxDue: due) else { return }
         let request = NuvioPassRequest(mode: mode, manual: manual, reason: reason)
         guard !h.running.contains(owner) else {
             h.again[owner] = request.merged(with: h.again[owner])
@@ -456,7 +458,7 @@ extension AppModel {
         let h = NuvioHolder.shared, owner = profile.id
         guard nuvioSession != nil,
               h.gate.admit(.full, profile: owner, now: Date(), foreground: true) else { return }
-        // Admitted here; `syncNuvio` lets a full pass without `foreground` through (it only notes the start again).
+        // Admitted here; `syncNuvio` lets a full pass through (it only notes the start again).
         Task { await syncNuvio(.full, reason: reason) }
     }
 
@@ -480,11 +482,64 @@ extension AppModel {
         Task { await syncNuvio(full ? .full : .pushOnly(force: true), reason: "stopp") }
     }
 
-    /// A8: the app marked a title watched (stop from 80 %, tile action). Without a known length nothing can go out:
-    /// counted in the log.
+    /// A8: the app marked a title watched (stop from 80 %, tile action). A film or an episode without a known length
+    /// gets its runtime from the metadata first (`nuvioWatchedLookup`, the caller does not wait); a whole-series
+    /// marker or no runtime: counted in the log.
     func nuvioNoteWatched(_ id: String) {
+        if nuvioSession != nil, let e = progress.entries[id], NuvioWatchedLength.needsLookup(e),
+           nuvioState(for: profile.id).noteLocalAllowed(e) {
+            nuvioWatchedLookup(e)
+            return
+        }
         guard nuvioNote(id, kind: .watched) else { return }
         Task { await syncNuvio(.pushOnly(force: true), reason: "gesehen") }
+    }
+
+    /// The runtime for `marked`, then its outbox entry in the state of the profile that marked it. Nothing is queued
+    /// when the session or the profile choice changed meanwhile, or the mark is gone from that profile's book
+    /// (`NuvioState.noteLookedUpWatched`). Logs counts only.
+    private func nuvioWatchedLookup(_ marked: WatchProgress) {
+        let h = NuvioHolder.shared, owner = profile.id
+        let epoch = h.sessionEpoch, generation = nuvioState(for: owner).generation
+        Task { [weak self] in
+            guard let self else { return }
+            let meta = await self.nuvioRuntimeMeta(for: marked)
+            guard h.sessionEpoch == epoch, self.nuvioSession != nil else { return }
+            let current: WatchProgress?
+            if self.profile.id == owner { current = self.progress.entries[marked.id] }
+            else { current = self.progressStore.load(profile: owner, settling: self.saver)?.entries[marked.id] }
+            var st = self.nuvioState(for: owner)
+            switch st.noteLookedUpWatched(marked, current: current, meta: meta, generation: generation, now: Date()) {
+            case .queued:
+                self.saveNuvioState(st, for: owner)
+                RemoteLog.info("sync", "nuvio: gesehen, Laufzeit aus Metadaten · 1 vorgemerkt")
+                if self.profile.id == owner { await self.syncNuvio(.pushOnly(force: true), reason: "gesehen") }
+            case .noLength:
+                RemoteLog.info("sync", "nuvio: gesehen ohne Laufzeit (auch nicht in Metadaten) · 1 übersprungen")
+            case .dropped:
+                RemoteLog.info("sync", "nuvio: gesehen inzwischen geändert · 1 verworfen")
+            }
+        }
+    }
+
+    /// The title's metadata for its runtime (the series for an episode): one request per title at a time, however
+    /// many of its episodes ask. A `tmdb:N` title needs its IMDb id first. nil: unknown or not reachable.
+    private func nuvioRuntimeMeta(for e: WatchProgress) async -> MetaDetail? {
+        let h = NuvioHolder.shared, type = NuvioWatchedLength.metaType(e)
+        let key = "\(type):\(e.item.id)"
+        if let running = h.runtimeLookups[key] { return await running.value }
+        let item = MetaPreview(id: e.item.id, type: type, name: e.item.name)
+        let task = Task { [weak self] () -> MetaDetail? in
+            guard let self else { return nil }
+            var imdb: String? = item.id.hasPrefix("tt") ? item.id : nil
+            if imdb == nil, case .found(let id) = await self.nuvioIMDbLookup(for: item) { imdb = id }
+            guard let imdb else { return nil }
+            return await self.meta(type: type, imdb: imdb)
+        }
+        h.runtimeLookups[key] = task
+        let m = await task.value
+        h.runtimeLookups[key] = nil
+        return m
     }
 
     /// Queues the local entry `id` of the active profile. Never called for pulled entries.
@@ -496,7 +551,10 @@ extension AppModel {
         let k = kind ?? (e.finished ? .watched : .progress)
         let before = st.outbox.keys
         guard st.noteLocal(e, kind: k, now: Date()) else {
-            if k == .watched, st.noteLocalAllowed(e) { RemoteLog.info("sync", "nuvio: gesehen ohne Laufzeit · 1 übersprungen") }
+            if k == .watched, st.noteLocalAllowed(e) {
+                let what = e.season == nil && ContentKind.isEpisodic(type: e.item.type) ? "ganze Serie" : "ohne Laufzeit"
+                RemoteLog.info("sync", "nuvio: gesehen \(what) · 1 übersprungen")
+            }
             return false
         }
         // A new title or a "watched" goes to disk at once; a newer position of a queued title (every few seconds

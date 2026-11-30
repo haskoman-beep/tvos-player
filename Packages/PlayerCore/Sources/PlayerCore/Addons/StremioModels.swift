@@ -168,6 +168,8 @@ public struct MetaVideo: Codable, Sendable, Equatable, Identifiable {
     public var released: String?
     public var thumbnail: String?
     public var overview: String?
+    /// Runtime of this episode as the addon sends it ("47 min", or a number); most addons send none.
+    public var runtime: String?
 }
 
 public struct MetaDetail: Codable, Sendable, Equatable {
@@ -259,6 +261,7 @@ extension MetaVideo {
         released = c.lenientString(.released)
         thumbnail = c.lenientNonEmpty(.thumbnail)
         overview = c.lenientString(.overview) ?? alt.lenientString(.description)
+        runtime = c.lenientString(.runtime)
     }
 }
 
