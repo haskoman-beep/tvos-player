@@ -223,7 +223,7 @@ extension AppModel {
         _ = NuvioHolder.shared.revision
         let s = nuvioState(for: profile.id)
         let time = s.lastPullAt.map { $0.formatted(date: .abbreviated, time: .shortened) }
-        return NuvioTexts.statusLine(lastSync: time, waiting: s.outbox.entries.count, skipped: s.skipped)
+        return NuvioTexts.statusLine(lastSync: time, waiting: s.outbox.count, skipped: s.skipped)
     }
 
     // MARK: Sign-in, profile choice, sign-out
@@ -417,8 +417,8 @@ extension AppModel {
         if let p = r.profile, !p.name.isEmpty { h.profileNames[owner] = p.name }
         // Series episodes beyond one request: one more push pass, started from the live state (an un-mark in between
         // drops what is not sent yet). Only after a full request that shrank the stored outbox, so it ends.
-        if NuvioPushChain.another(outcome: r.outcome, summary: r.summary, waitingBefore: before.outbox.entries.count,
-                                  waitingAfter: nuvioState(for: owner).outbox.entries.count) {
+        if NuvioPushChain.another(outcome: r.outcome, summary: r.summary, waitingBefore: before.outbox.count,
+                                  waitingAfter: nuvioState(for: owner).outbox.count) {
             h.again[owner] = NuvioPassRequest(mode: .pushOnly(force: true), manual: false, reason: "folgen")
                 .merged(with: h.again[owner])
         }

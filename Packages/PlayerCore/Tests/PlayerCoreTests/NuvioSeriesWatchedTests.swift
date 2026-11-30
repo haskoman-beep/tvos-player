@@ -320,12 +320,72 @@ private func pairs(_ eps: [NuvioSeriesWatched.Episode]) -> [[Int]] { eps.map { [
                                   position: 0, duration: 2_700_000, lastWatched: 1)], now: t0)
     let back = try JSONDecoder().decode(NuvioOutbox.self, from: JSONEncoder().encode(o))
     #expect(back == o && back.entries["tt1_s1e1"]?.bulk == true)
-    // A file written before the flag existed reads as playback.
+    // A file written before series episodes existed reads as playback.
     let json = """
     {"entries":{"tt1":{"push":{"content_id":"tt1","content_type":"movie","video_id":"tt1","position":1,"duration":2,
     "last_watched":3},"kind":"watched","notedAt":0}}}
     """
-    #expect(try JSONDecoder().decode(NuvioOutbox.self, from: Data(json.utf8)).entries["tt1"]?.bulk == false)
+    let old = try JSONDecoder().decode(NuvioOutbox.self, from: Data(json.utf8))
+    #expect(old.entries["tt1"]?.bulk == false && old.count == 1 && old.bulkEntries.isEmpty)
+    // Without series episodes the file has no key of them (as before).
+    var plain = NuvioOutbox()
+    plain.note(playback("tt2", last: 1), now: t0)
+    let text = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+    #expect(!text.contains("bulk"))
+}
+
+/// The outbox as builds before A8 decoded it (copied shape: `entries` only, the entry's four fields, lossy entries)
+/// and its `trim`: at most 200 entries, the oldest `notedAt` go.
+private struct PreA8Outbox: Decodable {
+    struct Entry: Decodable {
+        var push: NuvioProgressPush
+        var kind: NuvioOutbox.Kind
+        var notedAt: Date
+        var attempts: Int
+        enum CodingKeys: String, CodingKey { case push, kind, notedAt, attempts }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            push = try c.decode(NuvioProgressPush.self, forKey: .push)
+            kind = (try? c.decodeIfPresent(NuvioOutbox.Kind.self, forKey: .kind)) ?? .progress
+            notedAt = (try? c.decodeIfPresent(Date.self, forKey: .notedAt)) ?? Date(timeIntervalSinceReferenceDate: 0)
+            attempts = ((try? c.decodeIfPresent(Int.self, forKey: .attempts)) ?? nil) ?? 0
+        }
+    }
+    var entries: [String: Entry]
+    var lastAttemptAt: Date?
+    enum CodingKeys: String, CodingKey { case entries, lastAttemptAt }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        entries = ((try? c.decodeIfPresent([String: Lossy<Entry>].self, forKey: .entries)) ?? [:]).compactMapValues(\.value)
+        lastAttemptAt = (try? c.decodeIfPresent(Date.self, forKey: .lastAttemptAt)) ?? nil
+    }
+    mutating func trim() {
+        guard entries.count > 200 else { return }
+        let gone = entries.sorted { a, b in
+            a.value.notedAt != b.value.notedAt ? a.value.notedAt < b.value.notedAt : a.key < b.key
+        }.prefix(entries.count - 200).map(\.key)
+        for k in gone { entries[k] = nil }
+    }
+}
+
+@Test func nuvioOutboxOlderBuildKeepsEveryPlaybackEntry() throws {
+    // Review of A8, item 3: back on an older build, the series episodes are invisible to it; its trim evicts none of
+    // the playback entries for them.
+    var s = chosen()
+    for i in 0..<150 { s.outbox.note(playback("tt\(2000 + i)", last: 2000 + i), now: t0.addingTimeInterval(Double(i))) }
+    _ = s.noteLookedUpSeries(marker(), current: marker(), meta: longMeta(450), generation: s.generation,
+                             now: t0.addingTimeInterval(-86400))                  // older notes than every playback one
+    #expect(s.outbox.count == 600 && s.outbox.bulkEntries.count == 450)
+    let data = try JSONEncoder().encode(s)
+    struct OldState: Decodable { var outbox: PreA8Outbox }
+    var old = try JSONDecoder().decode(OldState.self, from: data).outbox
+    old.trim()
+    #expect(old.entries.count == 150)
+    #expect(Set(old.entries.keys) == Set(s.outbox.playbackEntries.keys))
+    #expect(old.entries.values.allSatisfy { $0.push.contentID != "tt0903747" })
+    // And this build reads both parts back.
+    let back = try JSONDecoder().decode(NuvioState.self, from: data)
+    #expect(back.outbox == s.outbox && back.outbox.entries.values.filter(\.bulk).count == 450)
 }
 
 // MARK: Un-mark

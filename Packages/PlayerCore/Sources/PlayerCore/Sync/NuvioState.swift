@@ -418,13 +418,13 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
 extension NuvioState {
     public var description: String {
         "NuvioState(profileIndex: \(profileIndex.map(String.init) ?? "nil"), bootstrapDone: \(bootstrapDone), "
-            + "outbox: \(outbox.entries.count), staged: \(staged.count), skipped: \(skipped), "
+            + "outbox: \(outbox.count), staged: \(staged.count), skipped: \(skipped), "
             + "tombstones: \(tombstones.count), pendingIDs: \(pendingIDs.count))"
     }
     public var debugDescription: String { description }
     public var customMirror: Mirror {
         Mirror(self, children: ["profileIndex": profileIndex as Any, "bootstrapDone": bootstrapDone,
-                                "outbox": outbox.entries.count, "staged": staged.count, "skipped": skipped,
+                                "outbox": outbox.count, "staged": staged.count, "skipped": skipped,
                                 "tombstones": tombstones.count], displayStyle: .struct)
     }
 }
