@@ -47,9 +47,7 @@ struct StreamListView: View {
     @State private var listOpened = ContinuousClock.now
     @State private var firstRowLogged = false
 
-    private static func traitKey(_ s: StreamItem) -> String {
-        "\(s.id)|\(s.behaviorHints?.cached.map(String.init) ?? "-")|\(s.behaviorHints?.videoSize ?? -1)|\(s.behaviorHints?.filename ?? "")"
-    }
+    private static func traitKey(_ s: StreamItem) -> String { StreamListPrep.traitKey(s) }
     private func traits(_ s: StreamItem) -> StreamTraits { traitsByID[Self.traitKey(s)] ?? StreamTraits.parse(s) }
     private var filterOptions: [SourceFilterOption] {
         streams.count < 2 ? [] : SourceFilter.options(streams.map { traits($0.stream) }, selected: filter)
@@ -101,7 +99,7 @@ struct StreamListView: View {
                             PlaybackStability.shared.timing.markTap()
                             playing = entry.stream
                         } label: {
-                            StreamRow(addon: showAddon ? entry.addon : nil, stream: entry.stream).opacity(failed.contains(entry.stream.id) ? 0.4 : 1)
+                            StreamRow(addon: showAddon ? entry.addon : nil, stream: entry.stream, traits: traits(entry.stream)).opacity(failed.contains(entry.stream.id) ? 0.4 : 1)
                                 .recentlyFailedMark(entry.stream, title: (current ?? request).id)
                         }
                         // Welle F-d: Zeilenform aus den Tokens (bg.row, radius.row, weiße Fokusfläche) über die volle Breite.
@@ -178,21 +176,27 @@ struct StreamListView: View {
             if wantsAutostart, !autostart, !autostartDone, !followsOtherEpisode {
                 RemoteLog.info("nav", "Autostart schon verbraucht (Liste neu aufgebaut): \(request.id)")
             }
-            let loaded = model.orderedStreams(autostart
+            let fetched = autostart
                 ? await model.streamsForAutoplay(type: r.type, id: r.id)
-                : await model.streams(type: r.type, id: r.id))
+                : await model.streams(type: r.type, id: r.id)
+            // Phase 0a.2: de-duplication, order and every row's traits off the main actor (28.11.: 672/691 ms hangs
+            // with 972 sources). The traits go in before the rows, so the body never parses a row itself.
+            let prep = await model.preparedStreams(fetched)
+            let loaded = prep.entries
             // A newer run (other episode) or a closed list takes over: nothing stale lands in the list.
             guard !Task.isCancelled, (current ?? request).id == r.id else { return }
             if followsOtherEpisode {
                 // `startNext` already put this episode's rows in; while a source plays they stay (fallback and
                 // the side panel look up the running source in them).
                 if playing == nil || streams.isEmpty {
+                    traitsByID.merge(prep.traits) { _, new in new }
                     streams = loaded
                     RemoteLog.info("streams", "Quellenliste zeigt die laufende Folge: \(r.id) · \(loaded.count) Quellen")
                 }
                 loading = false
                 return
             }
+            traitsByID.merge(prep.traits) { _, new in new }
             streams = loaded
             loading = false
             if request.type == "series", request.episodes.isEmpty, let base = request.id.split(separator: ":").first {

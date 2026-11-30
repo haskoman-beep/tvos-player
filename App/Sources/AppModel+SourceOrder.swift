@@ -41,6 +41,32 @@ extension AppModel {
         return out
     }
 
+    /// Phase 0a.2: like `orderedStreams` (same rows, order and log lines), worked out off the main actor and with
+    /// every row's traits (`StreamListPrep`). Device log 28.11.: 672/691 ms main-thread hangs when 972 sources
+    /// arrived; de-duplication and two trait parses per row ran on the main actor. Used when the list opens.
+    func preparedStreams(_ list: [(addon: String, stream: StreamItem)]) async -> StreamListPrep {
+        let started = ContinuousClock.now
+        let mode = profile.sources.order
+        let ctx = sourceRankContext
+        let (prep, work) = await Task.detached(priority: .userInitiated) { () -> (StreamListPrep, Duration) in
+            let t = ContinuousClock.now
+            let p = StreamListPrep.prepare(list, mode: mode, context: ctx)
+            return (p, t.duration(to: ContinuousClock.now))
+        }.value
+        if prep.duplicates > 0 {
+            RemoteLog.info("streams", "Dubletten entfernt: \(prep.duplicates) von \(list.count)")
+        }
+        if mode == .smart, prep.moved > 0 {
+            RemoteLog.info("streams", "Sortiert: \(prep.moved)/\(prep.entries.count) verschoben · Sprache \(ctx.primaryLanguage ?? "-") · AV1-HW \(ctx.av1Hardware ? "ja" : "nein")")
+        }
+        let total = Metric.ms(started.duration(to: ContinuousClock.now))
+        if !list.isEmpty {
+            RemoteLog.metric(.streamsOrder, ms: total, fields: ["quellen": "\(list.count)", "modus": mode.rawValue])
+        }
+        RemoteLog.info("quellen", "Liste vorbereitet: \(prep.entries.count) Zeilen aus \(list.count) Quellen · \(Metric.ms(work)) ms abseits des Hauptthreads · zurück nach \(total) ms")
+        return prep
+    }
+
     /// Welle G-a: „Sofort abspielen / Beste Wahl“ (Regeln in PlayerCore `BestChoice`): letzte Quelle, sonst die beste
     /// der klugen Ordnung, nie eine im 8-h-Gedächtnis.
     func bestChoice(_ list: [(addon: String, stream: StreamItem)], title: String) -> BestChoice.Pick? {

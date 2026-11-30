@@ -16,6 +16,8 @@ struct StreamRow: View {
     @Environment(AppModel.self) var model
     let addon: String?
     let stream: StreamItem
+    /// Phase 0a.2: the row's parsed traits, kept by the list (no parse per body pass; it ran twice per row here).
+    let traits: StreamTraits
     /// Fokussierte Zeile ist weiß: Texte über `textRoleInRow` dunkel, Plaketten auf der Fokus-Tönung.
     @Environment(\.isFocused) private var focused
     @Environment(\.theme) private var theme
@@ -23,8 +25,9 @@ struct StreamRow: View {
     var body: some View {
         let parts = StreamRowParts(
             text: StreamRowText(stream),
-            badges: StreamListBadges.badges(stream, mode: model.profile.sources.appBadges, settings: model.profile.appearance.badges),
-            cache: StreamListBadges.cacheBadge(stream, settings: model.profile.appearance.badges),
+            badges: StreamListBadges.badges(stream, traits: traits, mode: model.profile.sources.appBadges,
+                                            settings: model.profile.appearance.badges),
+            cache: StreamListBadges.cacheBadge(traits: traits, settings: model.profile.appearance.badges),
             addon: addon,
             surface: focused ? .focusedRow : .plain)
         Group {

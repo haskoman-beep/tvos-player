@@ -157,7 +157,13 @@ public enum StreamListBadges {
     /// „App-Plaketten“ (nur die Plaketten-Einstellung „Cache-Status“ schaltet sie ab). Unbekannt → keine Plakette.
     public static func cacheBadge(_ s: StreamItem, settings: BadgeSettings) -> QualityBadge? {
         guard settings.shows(.cacheStatus) else { return nil }
-        switch StreamTraits.parse(s).cached {
+        return cacheBadge(traits: StreamTraits.parse(s), settings: settings)
+    }
+
+    /// Phase 0a.2: the same with the row's traits already parsed (the source list keeps them per row).
+    public static func cacheBadge(traits: StreamTraits, settings: BadgeSettings) -> QualityBadge? {
+        guard settings.shows(.cacheStatus) else { return nil }
+        switch traits.cached {
         case true?: return QualityBadge(type: .cacheStatus, text: QualityBadges.cachedText, tone: .ready)
         case false?: return QualityBadge(type: .cacheStatus, text: QualityBadges.uncachedText, tone: .pending)
         case nil: return nil
@@ -167,7 +173,13 @@ public enum StreamListBadges {
     /// Kompakte Plaketten rechts: nur noch die Größe (der Cache-Zustand steht links, `cacheBadge`).
     public static func badges(_ s: StreamItem, mode: StreamListBadgeMode, settings: BadgeSettings) -> [QualityBadge] {
         guard mode == .compact else { return [] }
-        let t = StreamTraits.parse(s)
+        return badges(s, traits: StreamTraits.parse(s), mode: mode, settings: settings)
+    }
+
+    /// Phase 0a.2: the same with the row's traits already parsed (`traits` must be `StreamTraits.parse(s)`).
+    public static func badges(_ s: StreamItem, traits t: StreamTraits, mode: StreamListBadgeMode,
+                              settings: BadgeSettings) -> [QualityBadge] {
+        guard mode == .compact else { return [] }
         let text = [s.name, s.description ?? s.title].compactMap { $0 }.joined(separator: "\n")
         var out: [QualityBadge] = []
         if let b = t.sizeBytes, b > 0, settings.shows(.size), !showsSize(text) {
