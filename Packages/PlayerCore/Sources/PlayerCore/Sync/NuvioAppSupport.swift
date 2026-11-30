@@ -395,6 +395,7 @@ public enum NuvioLog {
         let m = mode == .full ? "voll" : "senden"
         var parts = ["nuvio \(reason) (\(m)): \(kind(outcome))", "\(s.pushed) gesendet", "\(s.merged) übernommen",
                      "\(s.deleted) gelöscht", "\(s.skipped) übersprungen", "\(s.staged) ohne Titel"]
+        if mode == .full { parts += rowParts(s.rows) }
         if s.bootstrapped { parts.append("Erstabgleich") }
         if s.moreToPull { parts.append("weitere Seiten") }
         if s.pushDropped > 0 { parts.append("\(s.pushDropped) verworfen") }
@@ -402,5 +403,17 @@ public enum NuvioLog {
         if s.snapshotCapped { parts.append("Schnappschuss voll") }
         parts.append("\(max(0, ms)) ms")
         return parts.joined(separator: " · ")
+    }
+
+    /// The pulled rows of a full pass: a bootstrap pass shows every count (zeros too); a delta pass the total and the
+    /// counts that are not zero, so a pass without rows adds just "empfangen 0".
+    static func rowParts(_ r: NuvioRowCounts) -> [String] {
+        let counts = [(r.tombstoned, "lokal entfernt"), (r.unchanged, "unverändert"), (r.superseded, "überholt"),
+                      (r.deletes, "Löschereignisse")]
+        guard r.bootstrap else {
+            return ["empfangen \(r.received)"] + counts.filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        }
+        return ["empfangen \(r.received) (Stand \(r.snapshot) · Verlauf \(r.history) · Delta \(r.delta))"]
+            + counts.map { "\($0.0) \($0.1)" }
     }
 }

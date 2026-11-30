@@ -129,8 +129,44 @@ public struct NuvioSyncSummary: Equatable, Sendable {
     public var snapshotCapped = false
     /// `tmdb:` titles still waiting for their IMDb id after the pass (`state.pendingIDs.count`).
     public var pendingIDs = 0
+    /// What became of every pulled row of this pass (counts only).
+    public var rows = NuvioRowCounts()
 
     public init() {}
+}
+
+/// Every pulled row of one pass, counted once by where it came from and once by what became of it, so the log can
+/// tell "the account has one row" from rows that went nowhere. Exact: `received == accounted` for every pass.
+/// Rows of `tmdb:N` titles merged or staged under the provisional id count as taken, unchanged or waiting like any
+/// other row (`NuvioSyncSummary.pendingIDs` counts their titles).
+public struct NuvioRowCounts: Equatable, Sendable {
+    /// The pass pulled bootstrap pages (snapshot or history).
+    public var bootstrap = false
+    /// Rows received, readable or not: bootstrap snapshot, bootstrap history pages, delta events of both streams.
+    public var snapshot = 0
+    public var history = 0
+    public var delta = 0
+
+    /// Merged, and the book changed.
+    public var taken = 0
+    /// Merged, and the book stayed as it was: the local entry is newer or equal, an episode is older than a
+    /// whole-series "watched" marker, a watched title was not reopened, or nothing differed.
+    public var unchanged = 0
+    /// No title known yet: handed to the staged rows (resolved later in this pass or in a later one).
+    public var waiting = 0
+    /// Dropped by a local removal (tombstone, addendum A4).
+    public var tombstoned = 0
+    /// Unreadable, an id scheme the app cannot address, a whole-series row, an upsert without its row.
+    public var unusable = 0
+    /// Delete events (one per key and page; applied or not, see `NuvioSyncSummary.deleted`).
+    public var deletes = 0
+    /// Delta events a later event of the same key in the same page replaced.
+    public var superseded = 0
+
+    public init() {}
+
+    public var received: Int { snapshot + history + delta }
+    public var accounted: Int { taken + unchanged + waiting + tombstoned + unusable + deletes + superseded }
 }
 
 /// One sent outbox entry (`NuvioOutbox.batch()` element as a value).
@@ -299,7 +335,8 @@ public enum NuvioSync {
 
     // MARK: Applying one change
 
-    struct Applied { var merged = 0, deleted = 0, dropped = 0, pushDropped = 0 }
+    /// `filtered`: entries of a `.merge` step the tombstones dropped.
+    struct Applied { var merged = 0, deleted = 0, dropped = 0, pushDropped = 0, filtered = 0 }
 
     static func apply(_ c: NuvioSyncChange, book: inout ProgressBook, state: inout NuvioState) -> Applied {
         var r = Applied()
@@ -329,6 +366,7 @@ public enum NuvioSync {
             r.merged = rekey(from: from, to: to, series: series, book: &book, state: &state)
         case .merge(let entries):
             let kept = state.filterPulled(entries)
+            r.filtered = entries.count - kept.count
             r.merged = book.merge(nuvio: kept)
         case .stage(let rows):
             r.dropped = state.stage(contentsOf: rows)
@@ -584,16 +622,22 @@ private struct Pass {
         }
         var history: [NuvioWatchedItem] = []
         var unreadable = snapshot?.skipped ?? 0
+        var historyReceived = 0
         var complete = false
         var last = first
         for page in first..<(first + NuvioSync.maxWatchedPages) {
             let w = try await api.watched(profile: index, page: page, pageSize: NuvioSync.watchedPageSize, try await current())
             history += w.rows
             unreadable += w.skipped
+            historyReceived += w.rows.count + w.skipped
             last = page
             if w.received < NuvioSync.watchedPageSize { complete = true; break }
         }
         if let snapshot, snapshot.received >= NuvioClient.snapshotLimit { summary.snapshotCapped = true }
+        // Counted once all pages are in, like the rows themselves (a failing page leaves the pass without both).
+        summary.rows.bootstrap = true
+        summary.rows.snapshot += snapshot.map { $0.rows.count + $0.skipped } ?? 0
+        summary.rows.history += historyReceived
         let dropped = take(progress: snapshot?.rows ?? [], watched: history, unreadable: unreadable)
         if dropped > 0 {
             if state.bootstrapResume != nil { record(.bootstrapResume(nil)) }
@@ -618,7 +662,10 @@ private struct Pass {
         for n in 1...NuvioSync.maxDeltaPages {
             let page = try await api.progressDelta(profile: index, since: since, limit: NuvioSync.deltaLimit, try await current())
             let settled = NuvioSync.settle(page.rows, id: \.eventID, key: \.progressKey, operation: \.operation)
-            take(progress: settled.upserts.compactMap(\.row), watched: [], unreadable: page.skipped)
+            let upserts = settled.upserts.compactMap(\.row)
+            countDelta(page, settled.upserts.count + settled.deletes.count)
+            take(progress: upserts, watched: [], unreadable: page.skipped + settled.upserts.count - upserts.count)
+            summary.rows.deletes += settled.deletes.count
             let deletes = settled.deletes.map(\.progressKey)
             if !deletes.isEmpty { record(.delete(progressKeys: deletes, watchedKeys: [], before: before)) }
             let next = max(since, page.lastEventID ?? page.rows.map(\.eventID).max() ?? since)
@@ -632,12 +679,15 @@ private struct Pass {
         for n in 1...NuvioSync.maxDeltaPages {
             let page = try await api.watchedDelta(profile: index, since: since, limit: NuvioSync.deltaLimit, try await current())
             let settled = NuvioSync.settle(page.rows, id: \.eventID, key: \.item.progressKey, operation: \.operation)
+            countDelta(page, settled.upserts.count + settled.deletes.count)
             take(progress: [], watched: settled.upserts.map(\.item), unreadable: page.skipped)
             // A whole-series item (no episode) is never applied (plan section 7.8), also not as a delete.
             let deletes = settled.deletes.filter {
                 !(ContentKind.isEpisodic(type: $0.item.contentType)
                   && NuvioMapping.episode(type: $0.item.contentType, season: $0.item.season, episode: $0.item.episode) == nil)
             }.map(\.item.progressKey)
+            summary.rows.deletes += deletes.count
+            summary.rows.unusable += settled.deletes.count - deletes.count
             if !deletes.isEmpty { record(.delete(progressKeys: [], watchedKeys: deletes, before: before)) }
             let next = max(since, page.lastEventID ?? page.rows.map(\.eventID).max() ?? since)
             let moved = next > since
@@ -647,15 +697,24 @@ private struct Pass {
         }
     }
 
+    /// A delta page's events as received; those `settle` left out (`kept`: upserts and deletes it returned) were
+    /// replaced by a later event of their key in the page.
+    mutating func countDelta<E: Sendable & Equatable>(_ page: NuvioPage<E>, _ kept: Int) {
+        summary.rows.delta += page.rows.count + page.skipped
+        summary.rows.superseded += page.rows.count - kept
+    }
+
     // MARK: Taking rows
 
     /// Maps pulled rows to local entries and records them: ids (links by kind, else `tt…` as is and `tmdb:N` as the
     /// provisional id, noted as pending), then merge for rows with a known title, staging for the rest. Rows a
     /// tombstone would drop are neither merged nor staged. Every row's `last_watched` drops older queued pushes of
-    /// its key. No lookup runs here. Returns how many staged rows had to be dropped (overflow).
+    /// its key. No lookup runs here. Each row (and each of `unreadable`) is counted once in `summary.rows`. Returns
+    /// how many staged rows had to be dropped (overflow).
     @discardableResult
     mutating func take(progress rows: [NuvioProgressRow], watched: [NuvioWatchedItem], unreadable: Int) -> Int {
         var skipped = unreadable
+        var blocked = 0
         let names = nameIndex()
         let now = deps.now()
         var seen: [String: Int] = [:]
@@ -682,7 +741,7 @@ private struct Pass {
             let series = NuvioSync.isSeries(type: row.contentType, season: row.season, episode: row.episode)
             guard let item = local(row.contentID, series: series, at: row.lastWatched),
                   var e = NuvioMapping.entry(row, itemID: item, name: nil, now: now) else { skipped += 1; continue }
-            guard !tombstoned(e) else { continue }
+            guard !tombstoned(e) else { blocked += 1; continue }
             let staged = NuvioStaged(itemID: item, row: row, stagedAt: now)
             if let known = names[TitleKey(e)] {
                 e.item.name = known
@@ -697,7 +756,7 @@ private struct Pass {
             let series = NuvioSync.isSeries(type: w.contentType, season: w.season, episode: w.episode)
             guard let item = local(w.contentID, series: series, at: w.watchedAt),
                   var e = NuvioMapping.entry(w, itemID: item, now: now) else { skipped += 1; continue }
-            guard !tombstoned(e) else { continue }
+            guard !tombstoned(e) else { blocked += 1; continue }
             let staged = NuvioStaged(itemID: item, watched: w, stagedAt: now)
             if let known = names[TitleKey(e)] { e.item.name = known }
             if e.item.name.isEmpty {
@@ -712,11 +771,19 @@ private struct Pass {
             .sorted { ($0.number, $0.series ? 1 : 0) < ($1.number, $1.series ? 1 : 0) }
         if !notes.isEmpty { record(.pending(notes)) }
         if !unstage.isEmpty { record(.unstage(unstage)) }
-        if !merge.isEmpty { record(.merge(merge)) }
+        if !merge.isEmpty {
+            let r = record(.merge(merge))
+            blocked += r.filtered
+            summary.rows.taken += r.merged
+            summary.rows.unchanged += merge.count - r.filtered - r.merged
+        }
         var dropped = 0
         if !stage.isEmpty { dropped = record(.stage(stage)).dropped }
         if !seen.isEmpty, !state.outbox.isEmpty { record(.outboxSeen(seen)) }
         if skipped > 0 { record(.skipped(skipped)); summary.skipped += skipped }
+        summary.rows.tombstoned += blocked
+        summary.rows.waiting += stage.count
+        summary.rows.unusable += skipped
         return dropped
     }
 

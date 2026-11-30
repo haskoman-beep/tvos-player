@@ -70,6 +70,9 @@ private final class FakeNuvio: NuvioSyncAPI, @unchecked Sendable {
     private let lock = NSLock()
     var profileList: [NuvioProfile] = [profile2]
     var snapshot: [NuvioProgressRow] = []
+    /// Unreadable rows the snapshot and the delta pages report besides their rows.
+    var snapshotUnreadable = 0
+    var deltaUnreadable = 0
     var history: [NuvioWatchedItem] = []
     var progressEvents: [NuvioProgressEvent] = []
     var watchedEvents: [NuvioWatchedEvent] = []
@@ -96,7 +99,9 @@ private final class FakeNuvio: NuvioSyncAPI, @unchecked Sendable {
 
     func profiles(_ s: NuvioSession) async throws -> [NuvioProfile] { try log(.profiles, s); afterProfiles?(); return profileList }
     func progress(profile: Int, _ s: NuvioSession) async throws -> NuvioPage<NuvioProgressRow> {
-        try log(.progress, s); return NuvioPage(rows: Array(snapshot.prefix(200)))
+        try log(.progress, s)
+        let rows = Array(snapshot.prefix(200))
+        return NuvioPage(rows: rows, received: rows.count + snapshotUnreadable)
     }
     func progressCursor(profile: Int, _ s: NuvioSession) async throws -> Int {
         try log(.progressCursor, s); return progressCursorValue ?? progressEvents.map(\.eventID).max() ?? 0
@@ -127,7 +132,7 @@ private final class FakeNuvio: NuvioSyncAPI, @unchecked Sendable {
         var rows = Array(all.prefix(limit))
         let last = rows.map { $0[keyPath: id] }.max()
         if reversed { rows.reverse() }
-        return NuvioPage(rows: rows, lastEventID: last)
+        return NuvioPage(rows: rows, received: rows.count + (rows.isEmpty ? 0 : deltaUnreadable), lastEventID: last)
     }
 }
 
@@ -894,4 +899,77 @@ private actor Counter {
     #expect(r.outcome == .cancelled && pushOnly.calls == [.profiles] && pushOnly.pushed.isEmpty)
     // Not even counted as sent: the entry waits.
     #expect(r.state.outbox.entries.count == 1 && r.summary.pushed == 0)
+}
+
+// MARK: Row counts (review 4, item 1)
+
+/// Every received row lands in exactly one category.
+private func expectEveryRowCounted(_ c: NuvioRowCounts) {
+    #expect(c.received == c.snapshot + c.history + c.delta)
+    #expect(c.received == c.taken + c.unchanged + c.waiting + c.tombstoned + c.unusable + c.deletes + c.superseded)
+    #expect(c.received == c.accounted)
+}
+
+@Test func nuvioSyncCountsEveryRowOfABootstrapPass() async {
+    var book = ProgressBook()
+    // Played here after the account's row: merged without a change.
+    book.record(id: "tt0111161", item: named("tt0111161"), position: 900, duration: 6000, now: t0.addingTimeInterval(500))
+    // Watched here; a newer short session on the account does not reopen it.
+    book.merge(nuvio: [NuvioProgressEntry(id: "tt0110912", item: named("tt0110912"), position: 0, duration: 0, updated: t0,
+                                          watched: true)])
+    var s = chosen(bootstrapped: false)
+    s.tombstone(itemID: "tt0137523", kind: .markedUnwatched, at: t0.addingTimeInterval(1000))
+    let api = FakeNuvio()
+    api.snapshot = [film("tt0111161", at: 100), film("tt0110912", position: 60_000, at: 200), film("tt0137523"),
+                    film("tt0068646"), film("x:abc")]
+    api.snapshotUnreadable = 1
+    api.history = [seen("tt0109830")]
+    api.progressCursorValue = 4
+    api.watchedCursorValue = 0
+    api.progressEvents = [upsert(5, film("tt0120737", at: 140)), upsert(6, film("tt0120737", at: 150)),
+                          upsert(7, film("tt0133093")), delete(8, "tt0133093")]
+    api.deltaUnreadable = 1
+    let r = await run(api, book: book, state: s)
+    #expect(r.outcome == .ok && r.summary.bootstrapped)
+    let c = r.summary.rows
+    #expect(c.bootstrap && c.snapshot == 6 && c.history == 1 && c.delta == 5)
+    #expect(c.taken == 1 && c.unchanged == 2 && c.waiting == 3 && c.tombstoned == 1 && c.unusable == 3)
+    #expect(c.deletes == 1 && c.superseded == 1)
+    expectEveryRowCounted(c)
+    let line = NuvioLog.passLine(reason: "start", mode: .full, outcome: r.outcome, summary: r.summary, ms: 40)
+    #expect(line.contains(" · empfangen 12 (Stand 6 · Verlauf 1 · Delta 5) · 1 lokal entfernt · 2 unverändert"
+                          + " · 1 überholt · 1 Löschereignisse · "))
+}
+
+@Test func nuvioSyncCountsEveryRowOfADeltaPass() async {
+    var s = chosen()
+    s.tombstone(itemID: "tt0137523", kind: .markedUnwatched, at: t0.addingTimeInterval(1000))
+    let api = FakeNuvio()
+    let wholeSeries = NuvioWatchedItem(contentID: "tt0903747", contentType: "series", title: nil, season: nil, episode: nil,
+                                       watchedAt: ms(100))
+    api.watchedEvents = [NuvioWatchedEvent(eventID: 1, operation: .upsert, item: seen("tt0109830")),
+                         NuvioWatchedEvent(eventID: 2, operation: .upsert, item: seen("tt0137523")),
+                         NuvioWatchedEvent(eventID: 3, operation: .upsert, item: wholeSeries),
+                         NuvioWatchedEvent(eventID: 4, operation: .delete, item: wholeSeries),
+                         NuvioWatchedEvent(eventID: 5, operation: .delete, item: seen("tt0068646")),
+                         NuvioWatchedEvent(eventID: 6, operation: .upsert, item: seen("tt0068646", at: 50)),
+                         NuvioWatchedEvent(eventID: 7, operation: .delete, item: seen("tt0068646"))]
+    api.progressEvents = [upsert(1, film("tt0111161")), upsert(2, film("tt0111161", at: 90))]
+    let r = await run(api, state: s)
+    let c = r.summary.rows
+    #expect(!c.bootstrap && c.snapshot == 0 && c.history == 0 && c.delta == 9)
+    // tt0109830 taken; tt0137523 blocked; the whole-series upsert replaced by its delete, which is unusable;
+    // tt0068646: two events replaced by its last delete; tt0111161: both upserts wait for a title.
+    #expect(c.taken == 1 && c.tombstoned == 1 && c.unusable == 1 && c.superseded == 3 && c.deletes == 1 && c.waiting == 2)
+    expectEveryRowCounted(c)
+    let line = NuvioLog.passLine(reason: "vordergrund", mode: .full, outcome: r.outcome, summary: r.summary, ms: 9)
+    #expect(line.contains(" · empfangen 9 · 1 lokal entfernt · 3 überholt · 1 Löschereignisse · "))
+}
+
+@Test func nuvioSyncQuietDeltaPassCountsNothing() async {
+    let r = await run(FakeNuvio(), state: chosen())
+    #expect(r.summary.rows == NuvioRowCounts())
+    let line = NuvioLog.passLine(reason: "vordergrund", mode: .full, outcome: r.outcome, summary: r.summary, ms: 3)
+    #expect(line == "nuvio vordergrund (voll): ok · 0 gesendet · 0 übernommen · 0 gelöscht · 0 übersprungen"
+            + " · 0 ohne Titel · empfangen 0 · 3 ms")
 }
