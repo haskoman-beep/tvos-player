@@ -12,13 +12,28 @@ import Foundation
 ///
 /// Already watched episodes are sent again: the push is an upsert where the newest `last_watched` wins, and the book
 /// cannot tell which finished episodes the account already has (a local one may never have gone out).
+///
+/// Owner decision 30 Nov 2026 ("Ausstrahlungsdatum"): each episode goes out with its air instant as `last_watched`,
+/// not the time of the mark. The account's progress snapshot holds only the newest 200 rows; a long series stamped
+/// with the mark time would push every older in-progress title out of it for other devices and fresh sign-ins. An
+/// episode without a plausible date of its own takes the one of the nearest earlier dated episode, else of the nearest
+/// later one; the time is never later than the mark. Accepted: a newer row the account already holds for an episode
+/// (a progress row) stays the newer one there. Everything local (the book's marker, the latest-wins decisions in the
+/// outbox, tombstones) keeps deciding with the mark time; the air instant is only what is sent.
 public enum NuvioSeriesWatched {
-    /// One aired episode and its runtime in minutes (nil: none plausible in the meta).
+    /// One aired episode, its runtime in minutes (nil: none plausible in the meta) and the instant it aired (its own
+    /// plausible `released`, else a neighbour's; nil: no plausible date in the list at all). Not yet clamped to the
+    /// time of the mark (`noteLookedUpSeries` does that).
     public struct Episode: Equatable, Sendable {
         public var season: Int
         public var episode: Int
         public var minutes: Int?
+        public var aired: Date?
     }
+
+    /// Air instants before this (1 Jan 1950 UTC) are taken as broken data, not as the time to send: the episode
+    /// still counts as aired, its time comes from a neighbour.
+    public static let earliestAired = Date(timeIntervalSince1970: -631_152_000)
 
     /// What to do with a marked entry.
     public enum Start: Equatable, Sendable {
@@ -45,7 +60,9 @@ public enum NuvioSeriesWatched {
         return state.noteLocalAllowed(e) ? .lookup : .notAddressable
     }
 
-    /// The aired episodes of the meta by the rule above, in (season, episode) order.
+    /// The aired episodes of the meta by the rule above, in (season, episode) order, each with its air instant: its
+    /// own readable date when it is not before `earliestAired`, else the one of the nearest earlier such episode in
+    /// the list, else of the nearest later one.
     public static func episodes(meta: MetaDetail?, now: Date) -> [Episode] {
         guard let meta, let videos = meta.videos else { return [] }
         let series = NuvioWatchedLength.minutes(meta.runtime)
@@ -55,7 +72,9 @@ public enum NuvioSeriesWatched {
         for v in videos {
             guard let s = v.season, let e = v.episode, s >= 1, e >= 1, seen.insert([s, e]).inserted else { continue }
             let date = v.released.flatMap { parse($0.trimmingCharacters(in: .whitespaces)) }
-            all.append((Episode(season: s, episode: e, minutes: NuvioWatchedLength.minutes(v.runtime) ?? series),
+            let own = date.flatMap { $0 >= earliestAired && $0 <= now ? $0 : nil }
+            all.append((Episode(season: s, episode: e, minutes: NuvioWatchedLength.minutes(v.runtime) ?? series,
+                                aired: own),
                         date.map { $0 <= now }))
         }
         all.sort { ($0.episode.season, $0.episode.episode) < ($1.episode.season, $1.episode.episode) }
@@ -68,7 +87,18 @@ public enum NuvioSeriesWatched {
             case nil: if airedLater { out.append(x.episode) }
             }
         }
-        return out.reversed()
+        out.reverse()
+        // Neighbours: the nearest earlier own date first (carried forward), then the nearest later one for a head of
+        // the list without one (carried backward).
+        var earlier: Date?
+        for i in out.indices {
+            if let d = out[i].aired { earlier = d } else { out[i].aired = earlier }
+        }
+        var later: Date?
+        for i in out.indices.reversed() {
+            if let d = out[i].aired { later = d } else { out[i].aired = later }
+        }
+        return out
     }
 
     /// Log line of a series lookup: counts only.
@@ -77,9 +107,14 @@ public enum NuvioSeriesWatched {
         case .queued:
             var parts = ["nuvio: gesehen ganze Serie", "\(r.queued) Folgen vorgemerkt"]
             if r.noLength > 0 { parts.append("\(r.noLength) ohne Laufzeit") }
+            if r.noDate > 0 { parts.append("\(r.noDate) ohne Ausstrahlungsdatum") }
             if r.evicted > 0 { parts.append("\(r.evicted) ältere Serienfolgen verdrängt") }
             return parts.joined(separator: " · ")
-        case .noLength: return "nuvio: gesehen ganze Serie ohne Laufzeit · \(r.noLength) Folgen · 1 übersprungen"
+        case .noLength:
+            let noDate = r.noDate > 0 ? " · \(r.noDate) ohne Ausstrahlungsdatum" : ""
+            return "nuvio: gesehen ganze Serie ohne Laufzeit · \(r.noLength) Folgen\(noDate) · 1 übersprungen"
+        case .noDate:
+            return "nuvio: gesehen ganze Serie ohne Ausstrahlungsdatum · \(r.noDate) Folgen · 1 übersprungen"
         case .noEpisodes: return "nuvio: gesehen ganze Serie ohne Folgenliste · 1 übersprungen"
         case .unreachable: return "nuvio: gesehen ganze Serie, Folgenliste nicht erreichbar · 1 später erneut"
         case .tooMany:
@@ -185,10 +220,13 @@ public enum NuvioSeriesWatched {
 /// What became of a looked-up whole series (counts for the log).
 public struct NuvioSeriesWatchedResult: Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
-        /// Episodes are in the outbox (`queued`); `noLength` aired ones had no plausible runtime.
+        /// Episodes are in the outbox (`queued`); `noLength` aired ones had no plausible runtime, `noDate` no
+        /// plausible air instant (own or a neighbour's).
         case queued
-        /// Aired episodes, none with a plausible runtime: nothing queued.
+        /// Aired episodes, none sendable, at least one for want of a runtime (`noLength`, `noDate`): nothing queued.
         case noLength
+        /// Aired episodes, all with a runtime, none with a plausible air instant (`noDate`): nothing queued.
+        case noDate
         /// No aired episode in the meta: nothing queued.
         case noEpisodes
         /// No meta (offline, timeout, no IMDb id yet): nothing queued, retried in a later full pass
@@ -203,13 +241,16 @@ public struct NuvioSeriesWatchedResult: Equatable, Sendable {
     public var outcome: Outcome
     public var queued: Int
     public var noLength: Int
+    /// Aired episodes with a runtime but no plausible air instant (`NuvioSeriesWatched.earliestAired`).
+    public var noDate: Int
     /// Older series episodes the outbox gave up for these (`NuvioOutbox.maxBulk`).
     public var evicted: Int
     public var episodes: Int
 
-    public init(outcome: Outcome, queued: Int = 0, noLength: Int = 0, evicted: Int = 0, episodes: Int = 0) {
-        self.outcome = outcome; self.queued = queued; self.noLength = noLength; self.evicted = evicted
-        self.episodes = episodes
+    public init(outcome: Outcome, queued: Int = 0, noLength: Int = 0, noDate: Int = 0, evicted: Int = 0,
+                episodes: Int = 0) {
+        self.outcome = outcome; self.queued = queued; self.noLength = noLength; self.noDate = noDate
+        self.evicted = evicted; self.episodes = episodes
     }
 }
 
@@ -217,6 +258,9 @@ extension NuvioState {
     /// After the series lookup for `marked` (taken from the book when the user marked it): queues every aired
     /// episode as `.watched` with its length, under the account's id of the series, when the profile choice is the
     /// one of the mark (`generation`), the book still holds the same marker (`current`) and no removal came after it.
+    /// Each goes out with its air instant as `last_watched`, at most the time of the mark (an episode that aired
+    /// between the mark and a later lookup); the outbox keeps the time of the mark beside it for every local
+    /// latest-wins decision. The marker in the book is not touched.
     ///
     /// Review of A8, item 4: no meta (`unreachable`), or no marker at the id any more while nothing removed it (a
     /// re-key to the IMDb id while the lookup ran), keeps the mark in `pendingSeries` for a later full pass; every
@@ -247,19 +291,23 @@ extension NuvioState {
         guard episodes.count <= NuvioOutbox.maxBulk else { return .init(outcome: .tooMany, episodes: episodes.count) }
         let contentID = remoteID(local: marked.item.id, series: true)
         var pushes: [NuvioProgressPush] = []
-        var noLength = 0
+        var noLength = 0, noDate = 0
         for ep in episodes {
             guard let m = ep.minutes else { noLength += 1; continue }
+            guard let aired = ep.aired.map({ min($0, marked.updated) }),
+                  aired >= NuvioSeriesWatched.earliestAired else { noDate += 1; continue }
             let seconds = Double(m * 60)
             let e = WatchProgress(id: NuvioMapping.localProgressID(itemID: marked.item.id, season: ep.season,
                                                                    episode: ep.episode),
                                   item: marked.item, season: ep.season, episode: ep.episode, position: seconds,
-                                  duration: seconds, updated: marked.updated, finished: true)
+                                  duration: seconds, updated: aired, finished: true)
             if let p = NuvioMapping.push(e, contentID: contentID) { pushes.append(p) } else { noLength += 1 }
         }
-        guard !pushes.isEmpty else { return .init(outcome: .noLength, noLength: noLength) }
-        let r = outbox.noteBulk(pushes, now: now)
-        return .init(outcome: .queued, queued: r.queued, noLength: noLength, evicted: r.evicted)
+        guard !pushes.isEmpty else {
+            return .init(outcome: noLength == 0 ? .noDate : .noLength, noLength: noLength, noDate: noDate)
+        }
+        let r = outbox.noteBulk(pushes, markedAt: marked.updated, now: now)
+        return .init(outcome: .queued, queued: r.queued, noLength: noLength, noDate: noDate, evicted: r.evicted)
     }
 }
 
