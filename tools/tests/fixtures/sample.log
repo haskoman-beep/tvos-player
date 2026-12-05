@@ -1,0 +1,29 @@
+2026-12-05T10:00:00.000Z [AAAA0001] INFO  start: App 0.3.9 · 1 Profil(e) · Addons ["Demo Addon"] · Reihen 4 · Quelle lokal
+2026-12-05T10:00:01.300Z [AAAA0001] INFO  metric: start.usable 1300 · weg hero
+2026-12-05T10:00:05.000Z [AAAA0001] INFO  bilder: Erste Poster 12 · aus Speicher 4 · geladen 8 (längstes 400 ms, Ø 200 ms) · eingeblendet 8 · größtes 342×513 px · zusammen 5,6 MB
+2026-12-05T10:00:06.000Z [AAAA0001] INFO  bilder: Hintergrund 2 · aus Speicher 0 · geladen 2 (längstes 300 ms, Ø 250 ms) · eingeblendet 2 · größtes 1920×1080 px · zusammen 15,8 MB
+2026-12-05T10:00:20.000Z [AAAA0001] INFO  bilder: Cache Treffer 30 / Fehlgriffe 10 (neu 8 · andere Größe 1 · verdrängt 1 · läuft schon 0) · Ladungen 9 (lokal 4 · Netz 5) · dekodiert 10, längstes 40 ms (bis fertig 60 ms) · Ø 12 ms · Ø 0,2 Mpx · freigegeben 2 (1,5 MB)
+2026-12-05T10:00:25.000Z [AAAA0001] INFO  ruckler: Startseite 5,0 s: 300 Bilder (60 Hz) · 2 verpasst · ≈3 Bilder fehlen · längstes 50 ms · verpasst bei: Poster 2
+2026-12-05T10:00:26.000Z [AAAA0001] INFO  hero: Fokus-Hintergrund tt0000001 nach 350 ms Ruhe
+2026-12-05T10:00:27.000Z [AAAA0001] INFO  bilder: Kachelwechsel 6 · mit Lücke 1 · längste Lücke 80 ms · längstes Warten 120 ms
+2026-12-05T10:00:28.000Z [AAAA0001] INFO  poster: Overlays 10/12 in 90 ms (Cache 8, Netz 2)
+2026-12-05T10:00:29.000Z [AAAA0001] INFO  ruckler: Hauptthread hing 812 ms · zuletzt: Testansicht
+2026-12-05T11:00:00.000Z [BBBB0002] INFO  start: App 0.4.0 (342 · audit-w0 · abc1234) · 2 Profil(e) · Addons ["Demo Addon"] · Reihen 6 · Quelle lokal
+2026-12-05T11:00:00.010Z [BBBB0002] INFO  metric: start.process 180
+2026-12-05T11:00:02.400Z [BBBB0002] INFO  metric: start.profilePicked 2400
+2026-12-05T11:00:02.410Z [BBBB0002] INFO  metric: start.usable 2410 · weg profilwahl
+2026-12-05T11:00:03.040Z [BBBB0002] INFO  metric: home.usable 640 · weg hero · ab profilwahl
+2026-12-05T11:00:10.000Z [BBBB0002] INFO  metric: detail.ready 900 · art film
+2026-12-05T11:00:10.500Z [BBBB0002] INFO  detail: Ladezeiten Testfilm · ID 0 ms · TMDB 300 ms · Meta 800 ms · Poster – · Technik 1200 ms (Cache) · Bewertung 900 ms · Bedienbar 1250 ms
+2026-12-05T11:00:20.000Z [BBBB0002] INFO  metric: detail.ready 1500 · art serie
+2026-12-05T11:00:30.000Z [BBBB0002] INFO  metric: detail.ready 700 · art film
+2026-12-05T11:00:32.000Z [BBBB0002] INFO  bilder: Cache Treffer 20 / Fehlgriffe 0
+2026-12-05T11:00:32.000Z [BBBB0002] INFO  bilder: Netz image.tmdb.org 10 · Median 200 ms · p95 600 ms · wiederverwendet 90 % · h2 10 · 1,0 MB · lokal 2
+2026-12-05T11:00:32.000Z [BBBB0002] INFO  bilder: Netz example.invalid 2 · Median 400 ms · p95 900 ms · wiederverwendet 50 % · h1 2 · 0,2 MB
+2026-12-05T11:00:40.000Z [BBBB0002] INFO  speicher: RAM 300 MB · frei 1800 MB · Spitze 300 MB
+2026-12-05T11:01:02.000Z [BBBB0002] INFO  bilder: Cache Treffer 25 / Fehlgriffe 0
+2026-12-05T11:01:02.000Z [BBBB0002] INFO  bilder: Netz image.tmdb.org 30 · Median 100 ms · p95 700 ms · wiederverwendet 100 % · h2 28 · h3 2 · 3,0 MB · lokal 1
+2026-12-05T11:01:02.000Z [BBBB0002] INFO  bilder: Netz example.invalid 0 · lokal 3
+2026-12-05T11:01:10.000Z [BBBB0002] WARN  app: Speicherwarnung
+2026-12-05T11:01:10.001Z [BBBB0002] INFO  speicher: RAM 350 MB · frei 120 MB · Spitze 360 MB (Speicherwarnung)
+2026-12-05T11:02:00.000Z [BBBB0002] INFO  speicher: RAM ? · frei unbekannt · Spitze 360 MB (Hintergrund)

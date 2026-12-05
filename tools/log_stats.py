@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""Sums up the measuring lines of Player device logs (files written by tools/logcollector.py).
+
+Usage: python3 tools/log_stats.py <log file>...
+Prints one block per file and, with more than one file, a block `gesamt` over all of them.
+Exit 2 without arguments or when a file is missing.
+
+Sections (each only when the log has such lines):
+  builds    distinct build labels of `start: App <version> (<label>)`; a start line without one counts as `unbekannt`
+  metric    every `metric: <name> <ms>` line: n, median, p95, max
+  pictures  `bilder: Erste Poster / Hintergrund / Logos` windows
+  cache     `bilder: Cache Treffer …` lines
+  frames    `ruckler: Startseite …` windows (other places go to `metric ruckler.<place>`, longest frame)
+  backdrop rest, tile swaps, overlays, detail load times (`detail: Ladezeiten …`)
+  host      `bilder: Netz <host> …` lines summed per host
+  memory    `speicher: RAM …` lines
+  hangs     main-thread hangs (`ruckler: … hing …`)
+
+Standard library only; the files are read with errors="replace", so broken bytes never stop it."""
+import collections
+import os
+import re
+import sys
+
+UNKNOWN_BUILD = "unbekannt"
+DETAIL_PARTS = ("ID", "TMDB", "Meta", "Poster", "Technik", "Bewertung", "Bedienbar")
+PICTURE_KINDS = ("Erste Poster", "Hintergrund", "Logos")
+
+RE_METRIC = re.compile(r" metric: (\S+) (\d+)")
+RE_START = re.compile(r" start: App (\S+)(?: \(([^)]*)\))?")
+RE_PICTURES = {
+    name: re.compile(r"bilder: " + name + r" (\d+) · aus Speicher (\d+) · geladen (\d+)"
+                     r"(?: \(längstes (\d+) ms, Ø (\d+) ms\))?")
+    for name in PICTURE_KINDS
+}
+RE_BIGGEST = re.compile(r"größtes (\d+×\d+)")
+RE_CACHE = re.compile(
+    r"bilder: Cache Treffer (\d+) / Fehlgriffe (\d+)"
+    r"(?: \(neu (\d+) · andere Größe (\d+) · verdrängt (\d+) · läuft schon (\d+)\))?"
+    r"(?: · Ladungen (\d+) \(lokal (\d+) · Netz (\d+)\))?"
+    r"(?: · dekodiert (\d+), längstes (\d+) ms \(bis fertig (\d+) ms\) · Ø (\d+) ms)?")
+CACHE_KEYS = ("hit", "miss", "neu", "size", "evict", "join", "loads", "local", "net", "dec")
+RE_FREED = re.compile(r"freigegeben (\d+) \(([\d,]+) MB")
+RE_FRAMES = re.compile(r"ruckler: (\S+) ([\d,]+) s: (\d+) Bilder \((\d+) Hz\) · (\d+) verpasst · ≈(\d+) Bilder fehlen"
+                       r" · längstes (\d+) ms")
+RE_NEAR = re.compile(r"verpasst bei: ([^·]+)")
+RE_REST = re.compile(r"Fokus-Hintergrund \S+ nach (\d+) ms Ruhe")
+RE_HANG = re.compile(r"ruckler: (.*(?:Hänger|hing|blockiert).*)")
+RE_SWAP = re.compile(r"Kachelwechsel (\d+) · mit Lücke (\d+) · längste Lücke (\d+) ms · längstes Warten (\d+) ms")
+RE_OVERLAY = re.compile(r"poster: Overlays (\d+)/(\d+) in (\d+) ms")
+RE_DETAIL = re.compile(r" detail: Ladezeiten ")
+RE_DETAIL_PART = re.compile(r" · (" + "|".join(DETAIL_PARTS) + r") (?:(\d+) ms|–)")
+RE_HOST = re.compile(r"bilder: Netz (\S+) (\d+)((?: · .*)?)$")
+RE_HOST_MEDIAN = re.compile(r" · Median (\d+) ms")
+RE_HOST_P95 = re.compile(r" · p95 (\d+) ms")
+RE_HOST_REUSED = re.compile(r" · wiederverwendet (\d+) %")
+RE_HOST_PROTO = re.compile(r" · (h1|h2|h3|\?) (\d+)")
+RE_HOST_MB = re.compile(r" · (\d+),(\d) MB")
+RE_HOST_LOCAL = re.compile(r" · lokal (\d+)")
+RE_MEMORY = re.compile(r" speicher: RAM (?:(\d+) MB|\?)")
+RE_MEMORY_FREE = re.compile(r" · frei (\d+) MB")
+RE_MEMORY_PEAK = re.compile(r" · Spitze (\d+) MB")
+
+
+def pct(values, p):
+    """Percentile with linear interpolation between ranks (as the audit script); whole results as int."""
+    v = sorted(values)
+    if not v:
+        return None
+    k = (len(v) - 1) * p
+    f = int(k)
+    c = min(f + 1, len(v) - 1)
+    r = round(v[f] + (v[c] - v[f]) * (k - f), 1)
+    return int(r) if float(r).is_integer() else r
+
+
+def summary(values):
+    return {"n": len(values), "median": pct(values, .5), "p95": pct(values, .95),
+            "max": max(values) if values else None}
+
+
+def desc(values):
+    s = summary(values)
+    return f"n={s['n']} med={s['median']} p95={s['p95']} max={s['max']}"
+
+
+def read_lines(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read().splitlines()
+
+
+def _picture_bucket():
+    return {"n": 0, "mem": 0, "load": 0, "wsum": 0, "longest": [], "big": collections.Counter()}
+
+
+def parse(lines):
+    """All sections of one log (or of several logs' lines put together)."""
+    s = {
+        "lines": len(lines),
+        "builds": collections.Counter(),
+        "metrics": collections.defaultdict(list),
+        "pictures": {name: _picture_bucket() for name in PICTURE_KINDS},
+        "cache": collections.Counter(),
+        "dec_long": [], "dec_avg": [],
+        "frames": {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0},
+        "near": collections.Counter(),
+        "rest": [], "hangs": [],
+        "swaps": {"n": 0, "gap": 0, "wait": []},
+        "overlays": [],
+        "detail": {"lines": 0, "parts": {}, "missing": collections.Counter()},
+    }
+    hosts = {}
+    mem = {"lines": 0, "ram": [], "peak": [], "free": [], "warnings": 0}
+
+    for line in lines:
+        m = RE_START.search(line)
+        if m:
+            s["builds"][m.group(2) if m.group(2) else UNKNOWN_BUILD] += 1
+        m = RE_METRIC.search(line)
+        if m:
+            s["metrics"][m.group(1)].append(int(m.group(2)))
+        for name, rx in RE_PICTURES.items():
+            m = rx.search(line)
+            if m:
+                d = s["pictures"][name]
+                d["n"] += int(m.group(1)); d["mem"] += int(m.group(2)); d["load"] += int(m.group(3))
+                if m.group(4):
+                    d["longest"].append(int(m.group(4))); d["wsum"] += int(m.group(5)) * int(m.group(3))
+                if name == "Hintergrund":
+                    b = RE_BIGGEST.search(line)
+                    if b:
+                        d["big"][b.group(1)] += 1
+        m = RE_CACHE.search(line)
+        if m:
+            cache = s["cache"]
+            for i, k in enumerate(CACHE_KEYS, start=1):
+                if m.group(i):
+                    cache[k] += int(m.group(i))
+            if m.group(11):
+                # As the audit script: the longest time until a decode was done (thread wait included).
+                s["dec_long"].append(int(m.group(12))); s["dec_avg"].append(int(m.group(13)))
+            f = RE_FREED.search(line)
+            if f:
+                cache["freed"] += int(f.group(1)); cache["freedMB"] += float(f.group(2).replace(",", "."))
+            cache["lines"] += 1
+        m = RE_FRAMES.search(line)
+        if m and m.group(1) == "Startseite":
+            fr = s["frames"]
+            fr["win"] += 1; fr["frames"] += int(m.group(3)); fr["missed"] += int(m.group(5))
+            fr["lost"] += int(m.group(6)); fr["longest"].append(int(m.group(7)))
+            if int(m.group(5)) == 0:
+                fr["clean"] += 1
+            n = RE_NEAR.search(line)
+            if n:
+                for part in n.group(1).split(","):
+                    p = part.strip().rsplit(" ", 1)
+                    if len(p) == 2 and p[1].isdigit():
+                        s["near"][p[0]] += int(p[1])
+        elif m:
+            s["metrics"]["ruckler." + m.group(1)].append(int(m.group(7)))
+        m = RE_REST.search(line)
+        if m:
+            s["rest"].append(int(m.group(1)))
+        m = RE_HANG.search(line)
+        if m and "Hänger-Wächter" not in line:
+            s["hangs"].append(line[11:23] + " " + m.group(1)[:220])
+        m = RE_SWAP.search(line)
+        if m:
+            sw = s["swaps"]
+            sw["n"] += int(m.group(1)); sw["gap"] += int(m.group(2)); sw["wait"].append(int(m.group(4)))
+        m = RE_OVERLAY.search(line)
+        if m:
+            s["overlays"].append(int(m.group(3)))
+        if RE_DETAIL.search(line):
+            d = s["detail"]
+            d["lines"] += 1
+            for pm in RE_DETAIL_PART.finditer(line):
+                if pm.group(2) is None:
+                    d["missing"][pm.group(1)] += 1
+                else:
+                    d["parts"].setdefault(pm.group(1), []).append(int(pm.group(2)))
+        m = RE_HOST.search(line)
+        if m:
+            h = hosts.setdefault(m.group(1), {"lines": 0, "n": 0, "msum": 0, "mweight": 0, "p95": None,
+                                              "rsum": 0, "rweight": 0, "local": 0, "tenths": 0,
+                                              "proto": collections.Counter()})
+            n, rest = int(m.group(2)), m.group(3)
+            h["lines"] += 1
+            h["n"] += n
+            med = RE_HOST_MEDIAN.search(rest)
+            if med and n:
+                h["msum"] += int(med.group(1)) * n; h["mweight"] += n
+            p95 = RE_HOST_P95.search(rest)
+            if p95:
+                h["p95"] = max(h["p95"] or 0, int(p95.group(1)))
+            reused = RE_HOST_REUSED.search(rest)
+            if reused and n:
+                h["rsum"] += int(reused.group(1)) * n; h["rweight"] += n
+            for pm in RE_HOST_PROTO.finditer(rest):
+                h["proto"][pm.group(1)] += int(pm.group(2))
+            mb = RE_HOST_MB.search(rest)
+            if mb:
+                h["tenths"] += int(mb.group(1)) * 10 + int(mb.group(2))
+            loc = RE_HOST_LOCAL.search(rest)
+            if loc:
+                h["local"] += int(loc.group(1))
+        m = RE_MEMORY.search(line)
+        if m:
+            mem["lines"] += 1
+            mem["ram"].append(int(m.group(1)) if m.group(1) else None)
+            pk = RE_MEMORY_PEAK.search(line)
+            if pk:
+                mem["peak"].append(int(pk.group(1)))
+            fr = RE_MEMORY_FREE.search(line)
+            if fr:
+                mem["free"].append(int(fr.group(1)))
+            if "(Speicherwarnung)" in line:
+                mem["warnings"] += 1
+
+    s["metrics"] = dict(s["metrics"])
+    s["hosts"] = {
+        name: {
+            "lines": h["lines"], "n": h["n"],
+            "median": round(h["msum"] / h["mweight"], 1) if h["mweight"] else None,
+            "p95": h["p95"],
+            "reused": round(h["rsum"] / h["rweight"], 1) if h["rweight"] else None,
+            "local": h["local"], "mb": h["tenths"] / 10, "proto": dict(h["proto"]),
+        }
+        for name, h in hosts.items()
+    }
+    known = [r for r in mem["ram"] if r is not None]
+    s["memory"] = None if not mem["lines"] else {
+        "lines": mem["lines"], "first": mem["ram"][0], "last": mem["ram"][-1],
+        "max_ram": max(known) if known else None,
+        "max_peak": max(mem["peak"]) if mem["peak"] else None,
+        "min_free": min(mem["free"]) if mem["free"] else None,
+        "warnings": mem["warnings"],
+    }
+    return s
+
+
+def _mb(value):
+    return "?" if value is None else f"{value} MB"
+
+
+def report(s):
+    out = []
+    if s["builds"]:
+        builds = sorted(s["builds"].items(), key=lambda kv: (kv[0] == UNKNOWN_BUILD, kv[0]))
+        out.append("  builds: " + " · ".join(f"{label} ×{n}" for label, n in builds))
+    for name in sorted(s["metrics"]):
+        out.append(f"  metric {name}: {desc(s['metrics'][name])}")
+    for name in PICTURE_KINDS:
+        d = s["pictures"][name]
+        if d["n"]:
+            line = (f"  pictures {name}: n={d['n']} mem={d['mem']} loaded={d['load']}"
+                    f" wAvgWait={round(d['wsum'] / max(1, d['load']))}ms windowLongest[{desc(d['longest'])}]")
+            if d["big"]:
+                line += f" largest {dict(d['big'])}"
+            out.append(line)
+    c = s["cache"]
+    if c["lines"]:
+        h, mi = c["hit"], c["miss"]
+        out.append(f"  cache: lines={c['lines']} hit={h} miss={mi} hitrate={round(100 * h / max(1, h + mi))}%"
+                   f" neu={c['neu']} size={c['size']} evict={c['evict']} join={c['join']} loads={c['loads']}"
+                   f" local={c['local']} net={c['net']} freed={c['freed']} ({round(c['freedMB'])} MB)"
+                   f" decLongestUntilDone[{desc(s['dec_long'])}] decAvgPerWindow[{desc(s['dec_avg'])}]")
+    fr = s["frames"]
+    if fr["win"]:
+        out.append(f"  frames Startseite: windows={fr['win']} clean={fr['clean']} frames={fr['frames']}"
+                   f" missed={fr['missed']} lost={fr['lost']}"
+                   f" lostRate={round(100 * fr['lost'] / max(1, fr['frames'] + fr['lost']), 2)}%"
+                   f" longest[{desc(fr['longest'])}] near={dict(s['near'])}")
+    if s["rest"]:
+        out.append(f"  backdrop rest: {desc(s['rest'])}")
+    sw = s["swaps"]
+    if sw["n"]:
+        out.append(f"  tile swaps: n={sw['n']} gap={sw['gap']} waitLongest[{desc(sw['wait'])}]")
+    if s["overlays"]:
+        out.append(f"  overlays warm blocks: {desc(s['overlays'])}")
+    d = s["detail"]
+    if d["lines"]:
+        out.append(f"  detail Ladezeiten: lines={d['lines']}")
+        for part in DETAIL_PARTS:
+            if part in d["parts"] or d["missing"][part]:
+                out.append(f"  detail {part}: {desc(d['parts'].get(part, []))} missing={d['missing'][part]}")
+    for name, h in sorted(s["hosts"].items(), key=lambda kv: (-kv[1]["n"], kv[0])):
+        proto = " · ".join(f"{k} {v}" for k, v in sorted(h["proto"].items()))
+        out.append(f"  host {name}: n={h['n']} lines={h['lines']} median≈{h['median']} ms p95max={h['p95']} ms"
+                   f" reused={h['reused']} % local={h['local']} · {h['mb']} MB" + (f" · {proto}" if proto else ""))
+    m = s["memory"]
+    if m:
+        out.append(f"  memory: lines={m['lines']} first RAM {_mb(m['first'])} · last RAM {_mb(m['last'])}"
+                   f" · highest RAM {_mb(m['max_ram'])} · highest Spitze {_mb(m['max_peak'])}"
+                   f" · lowest frei {_mb(m['min_free'])} · Speicherwarnung {m['warnings']}")
+    for h in s["hangs"][:8]:
+        out.append(f"  HANG {h}")
+    out.append(f"  hangs: {len(s['hangs'])}")
+    return "\n".join(out)
+
+
+def main(argv):
+    if not argv:
+        print("usage: log_stats.py <log file>...", file=sys.stderr)
+        return 2
+    missing = [p for p in argv if not os.path.isfile(p)]
+    if missing:
+        for p in missing:
+            print(f"log_stats: file not found: {p}", file=sys.stderr)
+        return 2
+    every = []
+    for path in argv:
+        lines = read_lines(path)
+        every += lines
+        print(f"\n===== {os.path.basename(path)} · lines={len(lines)}")
+        print(report(parse(lines)))
+    if len(argv) > 1:
+        print(f"\n===== gesamt · lines={len(every)}")
+        print(report(parse(every)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

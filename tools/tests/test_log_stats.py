@@ -1,0 +1,152 @@
+"""Tests for tools/log_stats.py. Run: python3 -I -m unittest discover -s tools/tests -v"""
+import contextlib
+import io
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import log_stats  # noqa: E402
+
+FIXTURES = os.path.join(HERE, "fixtures")
+SAMPLE = os.path.join(FIXTURES, "sample.log")
+BROKEN = os.path.join(FIXTURES, "broken_bytes.log")
+
+# Lines in the formats from before wave 0: no build label, no host, memory or new detail parts.
+OLD_LINES = [
+    "2026-11-21T09:00:00.000Z [DDDD0004] INFO  start: App 0.3.0 · 1 Profil(e) · Addons [] · Reihen 3 · Quelle lokal",
+    "2026-11-21T09:00:01.000Z [DDDD0004] INFO  metric: start.usable 900 · weg hero",
+    "2026-11-21T09:00:20.000Z [DDDD0004] INFO  bilder: Cache Treffer 5 / Fehlgriffe 1 (neu 1 · andere Größe 0 · verdrängt 0 · läuft schon 0)",
+    "2026-11-21T09:00:25.000Z [DDDD0004] INFO  ruckler: Startseite 5,0 s: 300 Bilder (60 Hz) · 0 verpasst · ≈0 Bilder fehlen · längstes 17 ms",
+    "2026-11-21T09:00:30.000Z [DDDD0004] INFO  detail: Ladezeiten Altfilm · ID 0 ms · TMDB 200 ms · Meta 500 ms · Poster 600 ms",
+]
+
+
+def sample_stats():
+    with open(SAMPLE, encoding="utf-8") as f:
+        return log_stats.parse(f.read().splitlines())
+
+
+class SampleTests(unittest.TestCase):
+    def setUp(self):
+        self.s = sample_stats()
+
+    def test_line_count(self):
+        self.assertEqual(self.s["lines"], 29)
+
+    def test_builds(self):
+        self.assertEqual(dict(self.s["builds"]), {"unbekannt": 1, "342 · audit-w0 · abc1234": 1})
+
+    def test_metrics(self):
+        m = self.s["metrics"]
+        self.assertEqual(m["start.process"], [180])
+        self.assertEqual(m["start.profilePicked"], [2400])
+        self.assertEqual(m["start.usable"], [1300, 2410])
+        self.assertEqual(m["home.usable"], [640])
+        self.assertEqual(m["detail.ready"], [900, 1500, 700])
+
+    def test_metric_summary(self):
+        self.assertEqual(log_stats.summary([900, 1500, 700]), {"n": 3, "median": 900, "p95": 1440, "max": 1500})
+        self.assertEqual(log_stats.summary([]), {"n": 0, "median": None, "p95": None, "max": None})
+
+    def test_hosts(self):
+        h = self.s["hosts"]
+        self.assertEqual(sorted(h), ["example.invalid", "image.tmdb.org"])
+        self.assertEqual(h["image.tmdb.org"], {
+            "lines": 2, "n": 40, "median": 125.0, "p95": 700, "reused": 97.5, "local": 3, "mb": 4.0,
+            "proto": {"h2": 38, "h3": 2}})
+        self.assertEqual(h["example.invalid"], {
+            "lines": 2, "n": 2, "median": 400.0, "p95": 900, "reused": 50.0, "local": 3, "mb": 0.2,
+            "proto": {"h1": 2}})
+
+    def test_host_lines_are_not_cache_lines(self):
+        self.assertEqual(self.s["cache"]["lines"], 3)
+        self.assertEqual(self.s["cache"]["hit"], 75)
+        self.assertEqual(self.s["cache"]["net"], 5)
+
+    def test_memory(self):
+        self.assertEqual(self.s["memory"], {
+            "lines": 3, "first": 300, "last": None, "max_ram": 350, "max_peak": 360, "min_free": 120, "warnings": 1})
+
+    def test_detail(self):
+        d = self.s["detail"]
+        self.assertEqual(d["lines"], 1)
+        self.assertEqual(d["parts"], {"ID": [0], "TMDB": [300], "Meta": [800], "Technik": [1200],
+                                      "Bewertung": [900], "Bedienbar": [1250]})
+        self.assertEqual(dict(d["missing"]), {"Poster": 1})
+
+    def test_ported_sections(self):
+        s = self.s
+        self.assertEqual(s["pictures"]["Erste Poster"]["n"], 12)
+        self.assertEqual(s["pictures"]["Erste Poster"]["longest"], [400])
+        self.assertEqual(s["pictures"]["Hintergrund"]["big"], {"1920×1080": 1})
+        self.assertEqual(s["cache"]["freed"], 2)
+        self.assertEqual(s["dec_long"], [60])
+        self.assertEqual(s["frames"]["win"], 1)
+        self.assertEqual(s["frames"]["missed"], 2)
+        self.assertEqual(dict(s["near"]), {"Poster": 2})
+        self.assertEqual(s["rest"], [350])
+        self.assertEqual(s["swaps"], {"n": 6, "gap": 1, "wait": [120]})
+        self.assertEqual(s["overlays"], [90])
+        self.assertEqual(len(s["hangs"]), 1)
+
+    def test_report_has_new_sections(self):
+        r = log_stats.report(self.s)
+        self.assertIn("builds: 342 · audit-w0 · abc1234 ×1 · unbekannt ×1", r)
+        self.assertIn("metric detail.ready: n=3 med=900 p95=1440 max=1500", r)
+        self.assertIn("host image.tmdb.org: n=40", r)
+        self.assertIn("memory: lines=3", r)
+        self.assertIn("detail Bedienbar:", r)
+
+
+class RobustnessTests(unittest.TestCase):
+    def test_old_log_has_no_new_sections(self):
+        s = log_stats.parse(OLD_LINES)
+        self.assertEqual(dict(s["builds"]), {"unbekannt": 1})
+        self.assertEqual(s["hosts"], {})
+        self.assertIsNone(s["memory"])
+        r = log_stats.report(s)
+        self.assertNotIn("host ", r)
+        self.assertNotIn("memory", r)
+        self.assertIn("metric start.usable", r)
+        self.assertIn("builds: unbekannt ×1", r)
+
+    def test_empty_input(self):
+        r = log_stats.report(log_stats.parse([]))
+        self.assertIn("hangs: 0", r)
+
+    def test_invalid_utf8_does_not_raise(self):
+        lines = log_stats.read_lines(BROKEN)
+        s = log_stats.parse(lines)
+        self.assertEqual(sum(s["builds"].values()), 1)
+        self.assertEqual(s["metrics"]["start.usable"], [9])
+        log_stats.report(s)
+
+    def test_main_without_arguments(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(log_stats.main([]), 2)
+
+    def test_main_missing_file(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(log_stats.main([os.path.join(FIXTURES, "does-not-exist.log")]), 2)
+
+    def test_main_two_files_prints_total(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(log_stats.main([SAMPLE, BROKEN]), 0)
+        text = out.getvalue()
+        self.assertIn("===== sample.log", text)
+        self.assertIn("===== broken_bytes.log", text)
+        self.assertIn("===== gesamt", text)
+
+    def test_main_one_file_has_no_total(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(log_stats.main([SAMPLE]), 0)
+        self.assertNotIn("gesamt", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
