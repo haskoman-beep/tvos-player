@@ -523,14 +523,29 @@ private final class CacheCostTracker: NSObject, NSCacheDelegate, @unchecked Send
 /// Build 4 follow-up 2 (P3): per finished picture download whether it came from the URLCache (`.localCache`: its memory
 /// or its disk part, the metrics do not tell them apart; logged as "lokal") or the network.
 /// Called by URLSession on its own queue; `CacheStats` locks.
+/// Wave 0 T3 (IMG-06): the same last transaction also feeds the per-host tally (host name only, never path or query):
+/// network time fetch start → response end, body bytes, connection reuse and protocol.
 private final class ImageLoadMetrics: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let stats: CacheStats
 
     init(stats: CacheStats) { self.stats = stats }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        guard let kind = metrics.transactionMetrics.last?.resourceFetchType else { return }
-        if kind == .localCache { stats.loaded(local: true) } else if kind == .networkLoad { stats.loaded(local: false) }
+        guard let tx = metrics.transactionMetrics.last else { return }
+        let kind = tx.resourceFetchType
+        let host = tx.request.url?.host ?? ""
+        if kind == .localCache {
+            stats.loaded(local: true)
+            stats.hostLocal(host)
+        } else if kind == .networkLoad {
+            stats.loaded(local: false)
+            // A sample without both dates is skipped (the download itself still counts above).
+            if let start = tx.fetchStartDate, let end = tx.responseEndDate {
+                let ms = Int((end.timeIntervalSince(start) * 1000).rounded())
+                stats.host(host, ms: ms, bytes: Int(tx.countOfResponseBodyBytesReceived),
+                           reused: tx.isReusedConnection, proto: tx.networkProtocolName)
+            }
+        }
     }
 }
 
@@ -812,9 +827,11 @@ final class LockedKeys: @unchecked Sendable {
 /// Welle F-g: Treffer/Fehlgriffe des Bild-Speichercaches, höchstens alle 30 s eine Logzeile (nur wenn etwas passiert ist).
 /// Build 4 follow-up 2 (P3): the line also gives the miss classes, downloads local (URLCache) / network, decode time and
 /// releases (`ImageCacheTally`); written on a hit or miss as before.
+/// Wave 0 T3 (IMG-06): with the cache line come one `bilder` line per picture host (`ImageHostTally`), same window.
 final class CacheStats: @unchecked Sendable {
     private let lock = NSLock()
     private var tally = ImageCacheTally()
+    private var hosts = ImageHostTally()
     private var last = Date()
     func hit() { record { $0.hit() } }
     func miss(_ kind: ImageCacheTally.Miss) { record { $0.miss(kind) } }
@@ -824,6 +841,14 @@ final class CacheStats: @unchecked Sendable {
         update { $0.decoded(ms: ms, untilDoneMs: untilDoneMs, pixels: pixels) }
     }
     func evicted(bytes: Int) { update { $0.evicted(bytes: bytes) } }
+    /// Wave 0 T3: one network download of `host` (see `ImageHostTally.network`).
+    func host(_ host: String, ms: Int, bytes: Int, reused: Bool, proto: String?) {
+        lock.lock(); hosts.network(host: host, ms: ms, bytes: bytes, reused: reused, proto: proto); lock.unlock()
+    }
+    /// Wave 0 T3: one URLCache answer for `host`.
+    func hostLocal(_ host: String) {
+        lock.lock(); hosts.local(host: host); lock.unlock()
+    }
 
     private func update(_ change: (inout ImageCacheTally) -> Void) {
         lock.lock(); change(&tally); lock.unlock()
@@ -834,12 +859,19 @@ final class CacheStats: @unchecked Sendable {
         change(&tally)
         let now = Date()
         var line: String?
+        var hostLines: [String] = []
         if now.timeIntervalSince(last) >= 30 {
             line = tally.text()
-            tally = ImageCacheTally(); last = now
+            hostLines = hosts.lines()
+            tally = ImageCacheTally(); hosts = ImageHostTally(); last = now
         }
         lock.unlock()
-        if let line { Task { @MainActor in RemoteLog.info("bilder", line) } }
+        if let line {
+            Task { @MainActor [hostLines] in
+                RemoteLog.info("bilder", line)
+                for hostLine in hostLines { RemoteLog.info("bilder", hostLine) }
+            }
+        }
     }
 }
 
