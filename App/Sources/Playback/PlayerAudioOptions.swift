@@ -40,6 +40,7 @@ extension AetherBackend {
     /// nicht über den Standardmodus umschaltet (Engine `stop(resetDisplayCriteria: false)`). Startet binnen
     /// `DisplayModeSettings.keepTimeout` keine Wiedergabe, wird der Modus doch zurückgesetzt.
     func stopKeepingDisplayMode() {
+        MainThreadWatchdog.note("Engine stop (Modus halten)")
         stopped = true
         engine.stop(resetDisplayCriteria: false, finalTeardown: true)
         if let s = cacheSession { cacheSession = nil; Task { await DiskCacheProxy.shared.close(s) } }

@@ -20,7 +20,10 @@ extension AetherBackend {
     var chapterMarks: [ChapterMark] {
         engine.mediaChapters.map { ChapterMark(name: $0.name, start: $0.startSeconds, duration: $0.durationSeconds) }
     }
-    func seek(_ seconds: Double, exact: Bool) async { await engine.seek(to: max(0, seconds), exact: exact) }
+    func seek(_ seconds: Double, exact: Bool) async {
+        MainThreadWatchdog.note("Engine seek")
+        await engine.seek(to: max(0, seconds), exact: exact)
+    }
 }
 
 /// Ladeanzeige im Player: während des Starts Kreisel plus aktueller Schritt („Spuren werden gelesen 38 %“),

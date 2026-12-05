@@ -603,6 +603,7 @@ final class AppModel {
     /// Task 2.6: the only place the app saves progress. Prunes first and keeps the pruned book in memory, so the
     /// same entries are never pruned or logged again on the next save.
     func saveProgressBook() throws {
+        MainThreadWatchdog.note("Fortschrittsbuch speichern")
         let small = progressStore.prune(progress)
         if small.entries.count != progress.entries.count { progress = small }
         // Phase 0b: the book goes to the save queue as a snapshot (every 10 s while playing); a failure comes back
@@ -617,6 +618,7 @@ final class AppModel {
     /// pass) and saves the book. `bookSaved` false: the book file is held (unreadable at load), so the caller must not
     /// store the state either (its cursors would point past rows that are not on disk).
     func replayNuvio(_ changes: NuvioSyncChanges, state: inout NuvioState) -> (applied: NuvioSyncApplied, bookSaved: Bool) {
+        MainThreadWatchdog.note("Nuvio Wiedergabe-Abgleich")
         var book = progress
         let a = changes.apply(to: &book, state: &state)
         guard a.applied else { return (a, false) }

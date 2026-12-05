@@ -337,8 +337,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
         .focused($surfaceFocused)
         .onChange(of: skip.holdsFocus) { _, held in if !held && !upNextHoldsFocus { surfaceFocused = true } }
         .onChange(of: upNextHoldsFocus) { _, held in if !held && !skip.holdsFocus { surfaceFocused = true } }
-        .onPlayPauseCommand { guard !leaving else { return }; onUserInput(); skip.noteKey(); if scrub.isActive { lastToggle = Date(); confirmScrub(); return }; togglePlay() }   // G-a R1: Doppel als MP-Toggle fällt in den 350-ms-Filter
+        .onPlayPauseCommand { MainThreadWatchdog.note("Taste Play/Pause"); guard !leaving else { return }; onUserInput(); skip.noteKey(); if scrub.isActive { lastToggle = Date(); confirmScrub(); return }; togglePlay() }   // G-a R1: Doppel als MP-Toggle fällt in den 350-ms-Filter
         .onTapGesture {   // Klick auf das Touchpad (Mitte) pausiert ebenfalls
+            MainThreadWatchdog.note("Taste Select")
             guard !leaving else { return }   // geordneter Ausstieg läuft (schwarz): keine Eingaben mehr
             if scrub.isActive { onUserInput(); confirmScrub(); return }   // Select bestätigt das Spulen
             // Select auf dem Überspringen-Knopf überspringt nur, kein zusätzliches Pausieren; ebenso die Up-next-Knöpfe.
@@ -354,6 +355,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             onUserInput(); togglePlay()
         }
         .onMoveCommand { dir in
+            MainThreadWatchdog.note("Taste Pfeil")
             guard !leaving else { return }
             onUserInput()
             if skip.noteKey() { return }   // wave P-a: stops a skip countdown; the card after a movie takes the arrows
@@ -378,6 +380,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             poke()
         }
         .onExitCommand {
+            MainThreadWatchdog.note("Taste Menu")
             guard !leaving else { return }
             if scrub.cancel() { onUserInput(); return }   // Menü bricht zuerst das Spulen ab
             if skip.dismissPrompt() { onUserInput(); return }   // Menü schließt zuerst den Überspringen-Knopf
@@ -429,7 +432,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                          swipe: { if !showTracks { openTracks($0) } },
                          verticalQuiet: { showTracks })
             idleTick(failed: failureNotice != nil || loadError != nil)
-            NowPlayingBridge.route(engine, handlers: .init(context: { RemoteTransportContext(isPlaying: engine.isPlaying, isBusy: engine.isLoading, position: pendingSeek ?? engine.currentTime, inputBlocked: leaving || scrub.isActive || showTracks || failureNotice != nil, upNextShowing: upNext != nil, sinceLastPress: Date().timeIntervalSince(lastToggle)) }, toggle: { onUserInput(); togglePlay() }, seekBy: { onUserInput(); queueSeek($0); poke() }))
+            NowPlayingBridge.route(engine, handlers: .init(context: { RemoteTransportContext(isPlaying: engine.isPlaying, isBusy: engine.isLoading, position: pendingSeek ?? engine.currentTime, inputBlocked: leaving || scrub.isActive || showTracks || failureNotice != nil, upNextShowing: upNext != nil, sinceLastPress: Date().timeIntervalSince(lastToggle)) }, toggle: { MainThreadWatchdog.note("Taste Play/Pause (System)"); onUserInput(); togglePlay() }, seekBy: { MainThreadWatchdog.note("Taste Sprung (System)"); onUserInput(); queueSeek($0); poke() }))
             guard loadTask == nil else { return }
             loadTask = Task { await loadAndStart() }
         }
@@ -1053,6 +1056,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
     }
 
     func saveProgress() {
+        MainThreadWatchdog.note("Fortschritt speichern")
         // Fix round 1: a pending sync jump holds progress (the start position would overwrite the synced one).
         guard engine.duration > 0, engine.currentTime > 0, !sideHoldsProgress, !startSeq.holdsProgress else { return }
         report(engine.currentTime, engine.duration)

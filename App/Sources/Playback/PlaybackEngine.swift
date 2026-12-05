@@ -217,11 +217,12 @@ final class AetherBackend: PlaybackEngine {
             await DiskCacheProxy.shared.close(s); throw CancellationError()
         }
         if let s = routed.session { cacheSession = s }
-        do { _ = try await engine.load(url: routed.url, startPosition: start, options: o) }
+        do { MainThreadWatchdog.note("Engine load"); _ = try await engine.load(url: routed.url, startPosition: start, options: o) }
         catch where routed.session != nil && !Task.isCancelled {
             RemoteLog.error("cache", "Laden über den Plattencache fehlgeschlagen (\(error)) → direkte Adresse")
             if let s = routed.session { await DiskCacheProxy.shared.giveUp(url, token: s) }
             cacheSession = nil
+            MainThreadWatchdog.note("Engine load")
             _ = try await engine.load(url: url, startPosition: start, options: o)
         }
         await settleProfile5(url: url, options: o)   // X0/I1: DV P5 keeps old playback (XRayProfile5.swift)
@@ -231,15 +232,16 @@ final class AetherBackend: PlaybackEngine {
         if let s = cacheSession, !(await DiskCacheProxy.shared.ensureServing(s)) {
             throw DiskCacheError.badAnswer("lokaler Proxy nicht mehr auf der alten Adresse")
         }
+        MainThreadWatchdog.note("Engine reloadAtCurrentPosition")
         try await engine.reloadAtCurrentPosition()
     }
-    func play() { engine.play() }
-    func pause() { engine.pause() }
+    func play() { MainThreadWatchdog.note("Engine play"); engine.play() }
+    func pause() { MainThreadWatchdog.note("Engine pause"); engine.pause() }
     /// Engine liest den echten AVPlayer-Zustand (der veröffentlichte `state` kann hinterherhinken).
-    func togglePlayPause() { engine.togglePlayPause() }
+    func togglePlayPause() { MainThreadWatchdog.note("Engine togglePlayPause"); engine.togglePlayPause() }
     var stateText: String { "\(engine.state)" }
-    func seek(_ seconds: Double) async { await engine.seek(to: max(0, seconds)) }
-    func selectAudio(_ id: Int) { engine.selectAudioTrack(index: id) }
+    func seek(_ seconds: Double) async { MainThreadWatchdog.note("Engine seek"); await engine.seek(to: max(0, seconds)) }
+    func selectAudio(_ id: Int) { MainThreadWatchdog.note("Engine selectAudioTrack"); engine.selectAudioTrack(index: id) }
     private(set) var subtitleChosenByUser = false
     func selectSubtitle(_ id: Int?) {
         subtitleChosenByUser = true
@@ -264,9 +266,11 @@ final class AetherBackend: PlaybackEngine {
         return pick
     }
     private func applySubtitle(_ id: Int?) {
-        if let id { engine.selectSubtitleTrack(index: id) } else { engine.clearSubtitle() }
+        if let id { MainThreadWatchdog.note("Engine selectSubtitleTrack"); engine.selectSubtitleTrack(index: id) }
+        else { MainThreadWatchdog.note("Engine clearSubtitle"); engine.clearSubtitle() }
     }
     func stop() {
+        MainThreadWatchdog.note("Engine stop")
         stopped = true
         engine.stop()
         Self.releaseKeptDisplayMode()   // gehaltener Modus einer vorigen Folge (PlayerAudioOptions.swift)
@@ -277,6 +281,7 @@ final class AetherBackend: PlaybackEngine {
     /// `httpHeaders` nil: Kopfzeilen der Quelle gehen nur an denselben Ursprung.
     @discardableResult
     func addExternalSubtitle(url: URL, name: String, language: String?, formatHint: String?) -> Int? {
-        engine.addExternalSubtitleTrack(ExternalSubtitleTrack(url: url, name: name, language: language, formatHint: formatHint)).id
+        MainThreadWatchdog.note("Engine addExternalSubtitleTrack")
+        return engine.addExternalSubtitleTrack(ExternalSubtitleTrack(url: url, name: name, language: language, formatHint: formatHint)).id
     }
 }

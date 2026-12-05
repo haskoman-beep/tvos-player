@@ -174,6 +174,7 @@ extension AppModel {
     /// False when the file was not written (the in-memory state is kept all the same).
     @discardableResult
     func saveNuvioState(_ s: NuvioState, for id: UUID) -> Bool {
+        MainThreadWatchdog.note("Nuvio Stand speichern")
         NuvioHolder.shared.states[id] = s
         NuvioHolder.shared.revision += 1
         do { try nuvioStateStore.save(s, profile: id); return true } catch {

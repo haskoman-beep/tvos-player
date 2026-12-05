@@ -32,6 +32,15 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
 - Remote log measuring points as `metric: <name> <ms>` lines (`start.usable`, `start.profiles`, `start.catalog`,
   `detail.badges`, `streams.firstRow`, `streams.order`, `player.loadBegins`, `player.firstFrame`,
   `player.audioReload`, `sync.merged`), so builds can be compared.
+- Remote log, baseline for comparing builds: the start line names the build (run number, branch, commit); new
+  measuring points `start.process`, `start.profilePicked`, `home.usable` and `detail.ready`; the detail load line
+  also lists „Bewertung“ (ratings) and „Bedienbar“ (usable); every 30 seconds one line per image server (downloads,
+  median and 90th percentile time, size, connection reuse, protocol); a memory line every minute.
+- Diagnosis of freezes: if the app stops responding and has to be closed, the next start logs how long it hung
+  and what it did last („Hauptthread hing beim letzten Lauf …“). Governed by the existing switch
+  „Ruckler protokollieren“ (log hitches).
+- `tools/log_stats.py` evaluates the measuring lines of a device log; `tools/atv_install.mjs` installs a kept
+  build; see `docs/rollback.md`.
 
 ### Changed
 - Phone page: the QR address works once and only for the first phone; another device needs a new QR code, and the

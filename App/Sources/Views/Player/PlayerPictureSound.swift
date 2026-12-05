@@ -18,6 +18,7 @@ extension AetherBackend {
         let v = SubtitleOffset.normalized(seconds)
         guard v != engine.softwareSubtitleDelaySeconds else { return }
         objectWillChange.send()   // Wert ist in der Engine nicht veröffentlicht: Panel neu zeichnen
+        MainThreadWatchdog.note("Engine setSoftwareSubtitleDelay")
         engine.setSoftwareSubtitleDelay(v)
     }
 }
