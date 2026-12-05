@@ -30,6 +30,15 @@ public enum Metric: String, CaseIterable, Sendable, Hashable {
     case homeRowBody = "home.rowBody"
     /// plan_nuvio_konto T11: one Nuvio pass (full or push) from start to result; fields: mode, outcome kind, counts.
     case syncNuvio = "sync.nuvio"
+    /// Wave 0: kernel process start until `AppModel.init` (not logged when the process is older than 60 s).
+    case startProcess = "start.process"
+    /// Wave 0: launch origin until the profile was chosen in the picker.
+    case startProfilePicked = "start.profilePicked"
+    /// Wave 0: profile choice (field `ab profilwahl`) or launch origin (field `ab start`) until the home page is
+    /// usable; field `weg` as in `start.usable`.
+    case homeUsable = "home.usable"
+    /// Wave 0: detail page appeared until loading ended and „Abspielen“ can be pressed; field `art`: film / serie.
+    case detailReady = "detail.ready"
 
     /// Log category of all measuring points.
     public static let category = "metric"

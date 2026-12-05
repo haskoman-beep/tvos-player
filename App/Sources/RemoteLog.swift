@@ -37,6 +37,10 @@ final class RemoteLog {
         Timer.scheduledTimer(withTimeInterval: LogRing.saveInterval, repeats: true) { _ in
             Task { @MainActor in RemoteLog.shared.saveRing() }
         }
+        // Wave 0: memory line every minute (footprint, free memory, highest footprint so far).
+        Timer.scheduledTimer(withTimeInterval: MemoryLine.interval, repeats: true) { _ in
+            Task { @MainActor in RemoteLog.shared.logMemory() }
+        }
         // Also on the way into the background (same observer pattern as FocusVideoPlayer): tvOS may end a suspended
         // app without notice, the last up to 30 s of lines would be lost otherwise.
         _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
@@ -44,6 +48,7 @@ final class RemoteLog {
             // queue .main: already on the main thread, so save right here instead of in a later Task.
             MainActor.assumeIsolated {
                 RemoteLog.info("app", "Hintergrund")   // review W3b: leaving the app, not a crash
+                RemoteLog.shared.logMemory(reason: "Hintergrund")   // wave 0
                 RemoteLog.shared.flush()
                 RemoteLog.shared.saveRing(now: true)
             }
@@ -57,7 +62,13 @@ final class RemoteLog {
         ]
         for (name, text) in lifecycle {
             _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { RemoteLog.info("app", text) }
+                MainActor.assumeIsolated {
+                    RemoteLog.info("app", text)
+                    // Wave 0: the memory state at the warning, after the existing line.
+                    if name == UIApplication.didReceiveMemoryWarningNotification {
+                        RemoteLog.shared.logMemory(reason: "Speicherwarnung")
+                    }
+                }
             }
         }
         _ = NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil,
@@ -70,6 +81,20 @@ final class RemoteLog {
     }
 
     static func info(_ cat: String, _ msg: String) { shared.add("info", cat, msg) }
+
+    // MARK: Memory (wave 0)
+
+    /// Highest footprint of this process seen by `logMemory` so far.
+    private var memoryPeak: UInt64?
+
+    /// One line `speicher: RAM … · frei … · Spitze …` (format in PlayerCore `MemoryLine`).
+    private func logMemory(reason: String? = nil) {
+        let footprint = ImagePipeline.footprint()
+        if let footprint { memoryPeak = max(memoryPeak ?? 0, footprint) }
+        let available = UInt64(os_proc_available_memory())
+        RemoteLog.info(MemoryLine.category, MemoryLine.text(footprintBytes: footprint, availableBytes: available,
+                                                            peakBytes: memoryPeak, reason: reason))
+    }
     static func error(_ cat: String, _ msg: String) { shared.add("error", cat, msg) }
 
     // MARK: Messpunkte (Task 1.8)
@@ -93,6 +118,22 @@ final class RemoteLog {
     /// `at` = Zeitpunkt, ab dem der Bildschirm bedienbar war; `weg` sagt, welcher Bildschirm es war.
     static func startUsable(_ way: String, at: ContinuousClock.Instant = ContinuousClock.now) {
         metric(.startUsable, ms: Metric.ms(launch.duration(to: at)), fields: ["weg": way], once: true)
+        // Wave 0: the home page itself, measured from the profile choice when the picker was shown.
+        guard way != "profilwahl", way != "wiederherstellung" else { return }
+        let from = pickedAt ?? launch
+        metric(.homeUsable, ms: Metric.ms(from.duration(to: at)),
+               fields: ["weg": way, "ab": pickedAt == nil ? "start" : "profilwahl"], once: true)
+    }
+
+    /// Wave 0: moment the profile was chosen in the picker at launch (origin of `home.usable` then).
+    private static var pickedAt: ContinuousClock.Instant?
+
+    /// Wave 0: `start.profilePicked`, once per start, from the picker's callback.
+    static func profilePicked() {
+        guard pickedAt == nil else { return }
+        let now = ContinuousClock.now
+        pickedAt = now
+        metric(.startProfilePicked, ms: Metric.ms(launch.duration(to: now)), once: true)
     }
 
     // MARK: Einstellungen

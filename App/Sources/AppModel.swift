@@ -109,6 +109,11 @@ final class AppModel {
 
     init() {
         RemoteLog.launch = ContinuousClock.now   // Task 1.8: origin of the start.* measuring points
+        // Wave 0: kernel process start until here; a start time older than 60 s (prewarmed process) is not logged.
+        if let started = ProcessStart.date() {
+            let age = Date().timeIntervalSince(started)
+            if age >= 0, age <= 60 { RemoteLog.metric(.startProcess, ms: Int((age * 1000).rounded()), once: true) }
+        }
         let storage = DefaultsStorage()
         // Before anything saves the profiles: the one-time move reads the old fields from profiles.json.
         let flag = DeviceSettingsStore.migratedFlagKey
@@ -147,8 +152,8 @@ final class AppModel {
         FusionKitStore.shared.attach(self, storage: storage)   // Welle A e: Kit-Reihen der Startseite (AppModel+FusionKit)
         PlaybackStability.shared.attach(storage)   // Welle C-a: Netz, Ton-Route, fehlgeschlagene Quellen
         PlayerMemory.shared.attach(storage)   // Welle D-a: Spur-Wahl je Serie, TorBox-Fortschritt
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        RemoteLog.info("start", "App \(v) · \(stored.profiles.count) Profil(e) · Addons \(profile.addons.map(\.manifest.name)) · Reihen \(profile.home.rows.count) · Quelle \(profile.progressSource.rawValue)")
+        let build = AppBuildInfo(info: Bundle.main.infoDictionary)
+        RemoteLog.info("start", "App \(build.version) (\(build.buildLabel)) · \(stored.profiles.count) Profil(e) · Addons \(profile.addons.map(\.manifest.name)) · Reihen \(profile.home.rows.count) · Quelle \(profile.progressSource.rawValue)")
         observeCatalogWake()
         restoreCatalogSnapshot()
         AddonMetaCache.loadPosterMap()   // Build 8 (poster): tile poster addresses from disk

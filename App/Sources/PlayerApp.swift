@@ -86,7 +86,10 @@ struct RootView: View {
                 ProfileRecoveryView(reason: reason, candidates: candidates)
                     .onAppear { RemoteLog.startUsable("wiederherstellung") }   // Task 1.8
             } else if model.hasMultipleProfiles && !pickedProfile {
-                ProfilePickerView { pickedProfile = true }
+                ProfilePickerView {
+                    RemoteLog.profilePicked()   // Wave 0: start.profilePicked, origin of home.usable
+                    pickedProfile = true
+                }
                     .onAppear { RemoteLog.startUsable("profilwahl") }   // Task 1.8
             } else {
                 // Task 5.6: navigation, clock and settings layout read the theme (`theme.chrome`, from the look).

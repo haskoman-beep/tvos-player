@@ -70,6 +70,10 @@ public struct DetailLoadTimeline: Sendable, Equatable {
         case poster = "Poster"
         /// Tech badges known (movies only).
         case tech = "Technik"
+        /// Wave 0: ratings answered (optional, like the poster).
+        case ratings = "Bewertung"
+        /// Wave 0: loading ended, „Abspielen“ can be pressed.
+        case usable = "Bedienbar"
     }
 
     /// After this the line is logged with whatever arrived (a part that never comes shows „–“).
@@ -94,8 +98,9 @@ public struct DetailLoadTimeline: Sendable, Equatable {
         if part == .tech { techSource = source }
     }
 
-    /// Parts that must arrive before the line is logged (the poster is optional: a short block shows none).
-    public var required: [Part] { expectsTech ? [.id, .tmdb, .meta, .tech] : [.id, .tmdb, .meta] }
+    /// Parts that must arrive before the line is logged (the poster and the ratings are optional: a short block
+    /// shows no poster, an entry without IMDb ID asks for no ratings).
+    public var required: [Part] { expectsTech ? [.id, .tmdb, .meta, .tech, .usable] : [.id, .tmdb, .meta, .usable] }
 
     public var isComplete: Bool { required.allSatisfy { times[$0] != nil } }
 

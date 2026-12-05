@@ -10,6 +10,8 @@ import Testing
     #expect(Metric.line(.startCatalog, ms: 140, fields: ["reihen": "6", "lesen": "35"])
             == "start.catalog 140 · reihen 6 · lesen 35")
     #expect(Metric.line(.playerFirstFrame, ms: -5) == "player.firstFrame 0")
+    #expect(Metric.line(.homeUsable, ms: 640, fields: ["weg": "hero", "ab": "profilwahl"])
+            == "home.usable 640 · weg hero · ab profilwahl")
     #expect(Metric.ms(.milliseconds(1500)) == 1500)
     #expect(Metric.ms(.microseconds(2600)) == 3)
     #expect(Metric.ms(.seconds(-1)) == 0)
@@ -22,7 +24,8 @@ import Testing
     let names = Metric.allCases.map(\.rawValue)
     #expect(names == ["start.usable", "start.profiles", "start.catalog", "detail.badges", "streams.firstRow",
                       "streams.order", "player.loadBegins", "player.firstFrame", "player.audioReload", "sync.merged",
-                      "home.rowBody", "sync.nuvio"])
+                      "home.rowBody", "sync.nuvio", "start.process", "start.profilePicked", "home.usable",
+                      "detail.ready"])
     #expect(Set(names).count == names.count)
     for m in Metric.allCases {
         #expect(m.rawValue.range(of: #"^[a-z]+\.[A-Za-z]+$"#, options: .regularExpression) != nil)

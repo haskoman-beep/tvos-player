@@ -184,6 +184,7 @@ struct DetailView: View {
                     applyLocalized(await model.localized(imdb: imdb, series: isSeries))
                 }
                 ratings = await r
+                markLoad(.ratings)   // Wave 0: ratings answered (or known to be missing)
                 if certification != nil || ratings?.certification != nil
                     || !model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings).isEmpty {
                     logFirstBadges("Bewertungen")
@@ -194,6 +195,11 @@ struct DetailView: View {
             season = playbackFocusTarget().season ?? imdb.flatMap { model.progress.latest(forItem: $0)?.season } ?? seasons.first ?? 1
             loading = false
             loaded = true
+            // Wave 0: loading ended, „Abspielen“ can be pressed (a cancelled task returned above and logs neither).
+            markLoad(.usable)
+            if appeared != nil, let up = StartTiming.ms(appearedUptime, ProcessInfo.processInfo.systemUptime) {
+                RemoteLog.metric(.detailReady, ms: up, fields: ["art": isSeries ? "serie" : "film"])
+            }
             logLook()
             logKinoHead(layoutSpec)
             // Während des Ladens war die Beschreibung das einzige fokussierbare Element: Fokus auf die Hauptaktion holen.
