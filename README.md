@@ -48,6 +48,7 @@ Apple ID. It is then transferred to the Apple TV.
 With a free Apple ID the signature expires after 7 days and has to be renewed.
 
 Requirements: tvOS 18 or later; tested on a device running tvOS 26.
+Keeping builds and going back to an earlier one: [docs/rollback.md](docs/rollback.md); device acceptance records: [docs/acceptance/](docs/acceptance/2026-12-05-build-5698855.md).
 
 The settings include an „App aktualisieren“ (update app) item. It compares the installed build number with the
 release. If an atvloadly instance is reachable on the local network, it triggers a
