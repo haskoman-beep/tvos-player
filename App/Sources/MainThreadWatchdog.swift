@@ -11,6 +11,9 @@ import PlayerCore
 enum MainThreadWatchdog {
     static let settingKey = "diag.hitchLog"
     private static var observer: CFRunLoopObserver?
+    /// Last observer of a run loop pass (order `CFIndex.max`): marks the sleep for `HangMonitor` only after the
+    /// Core Animation commit and SwiftUI updates (later observers of the same pass), so a hang there is seen.
+    private static var sleepObserver: CFRunLoopObserver?
     private static var detector = HitchDetector()
     /// Letzte kurze Ereignisnotiz (z. B. „Fokus tt123“), erscheint in der Hänger-Zeile.
     private static var lastNote: String?
@@ -24,6 +27,8 @@ enum MainThreadWatchdog {
     nonisolated private static let hangFileURL: URL? =
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("hang.json")
     private static var hangTimer: DispatchSourceTimer?
+    /// Serial queue of the check timer; the file is only ever written or removed on it.
+    nonisolated private static let hangQueue = DispatchQueue(label: "hang-watch", qos: .utility)
     private static var lastRunReported = false
 
     static var isEnabled: Bool {
@@ -39,7 +44,8 @@ enum MainThreadWatchdog {
     static func note(_ s: String) {
         guard observer != nil else { return }
         lastNote = s
-        hangState.withLock { $0.note(s) }
+        let now = CACurrentMediaTime()
+        hangState.withLock { $0.note(s, at: now) }
     }
 
     /// Once per launch, before the check timer starts: a hang file left by the previous run (main thread was
@@ -66,6 +72,13 @@ enum MainThreadWatchdog {
         }
         observer = obs
         CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
+        let sleepObs = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue,
+                                                          true, CFIndex.max) { _, _ in
+            let t = CACurrentMediaTime()
+            MainThreadWatchdog.hangState.withLock { $0.willSleep(at: t) }
+        }
+        sleepObserver = sleepObs
+        CFRunLoopAddObserver(CFRunLoopGetMain(), sleepObs, .commonModes)
         hangState.withLock { $0 = HangMonitor() }
         let timer = makeHangTimer()
         hangTimer = timer
@@ -77,6 +90,8 @@ enum MainThreadWatchdog {
         guard let obs = observer else { return }
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), obs, .commonModes)
         observer = nil
+        if let sleepObs = sleepObserver { CFRunLoopRemoveObserver(CFRunLoopGetMain(), sleepObs, .commonModes) }
+        sleepObserver = nil
         lastNote = nil
         hangTimer?.cancel()
         hangTimer = nil
@@ -86,17 +101,17 @@ enum MainThreadWatchdog {
             m = HangMonitor()
             return e
         }
-        if ended, let url = hangFileURL { try? FileManager.default.removeItem(at: url) }
+        // On the timer's serial queue: runs after a write still in flight from the cancelled timer, never before.
+        if ended, let url = hangFileURL { hangQueue.async { try? FileManager.default.removeItem(at: url) } }
         RemoteLog.info("ruckler", "Hänger-Wächter aus")
     }
 
     private static func observe(_ activity: CFRunLoopActivity) {
         let now = CACurrentMediaTime()
-        let sleeping = activity == .beforeWaiting
         let waking = activity == .afterWaiting
+        // `.beforeWaiting` is a plain step here; `sleepObserver` (last in the pass) marks the sleep.
         hangState.withLock { (m: inout HangMonitor) in
             if waking { m.didWake(at: now) } else { m.step(at: now) }
-            if sleeping { m.willSleep(at: now) }
         }
         if let h = detector.step(at: now) {
             let mb = ImagePipeline.footprint().map { Int($0 / UInt64(ImageCacheBudget.mb)) }
@@ -109,7 +124,7 @@ enum MainThreadWatchdog {
 
     /// Built outside the main actor so the handler closure is not main-actor isolated (it runs on the check queue).
     nonisolated private static func makeHangTimer() -> DispatchSourceTimer {
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "hang-watch", qos: .utility))
+        let timer = DispatchSource.makeTimerSource(queue: hangQueue)
         timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
         timer.setEventHandler { MainThreadWatchdog.checkHang() }
         return timer

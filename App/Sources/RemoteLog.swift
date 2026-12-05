@@ -91,7 +91,7 @@ final class RemoteLog {
     private func logMemory(reason: String? = nil) {
         let footprint = ImagePipeline.footprint()
         if let footprint { memoryPeak = max(memoryPeak ?? 0, footprint) }
-        let available = UInt64(os_proc_available_memory())
+        let available = UInt64(clamping: os_proc_available_memory())
         RemoteLog.info(MemoryLine.category, MemoryLine.text(footprintBytes: footprint, availableBytes: available,
                                                             peakBytes: memoryPeak, reason: reason))
     }

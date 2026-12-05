@@ -25,6 +25,8 @@ struct DetailView: View {
     @State private var trailerTask: Task<Void, Never>?
     /// Daten schon geladen: `.task` läuft bei jeder Rückkehr auf die Seite erneut, dann nichts neu laden/zurücksetzen.
     @State private var loaded = false
+    /// Wave 0: the page was left before loading ended, so `detail.ready` would include the time spent elsewhere.
+    @State private var leftBeforeLoaded = false
     /// Startfokus nur einmal setzen, sonst springt er bei der Rückkehr (z. B. von Folge 7 auf Folge 1).
     @State private var didInitialFocus = false
     /// Zeitpunkt des ersten Erscheinens und ob „erste Plaketten“ schon geloggt ist (Gerätemessung Addon-Antwortzeit).
@@ -197,7 +199,8 @@ struct DetailView: View {
             loaded = true
             // Wave 0: loading ended, „Abspielen“ can be pressed (a cancelled task returned above and logs neither).
             markLoad(.usable)
-            if appeared != nil, let up = StartTiming.ms(appearedUptime, ProcessInfo.processInfo.systemUptime) {
+            if appeared != nil, !leftBeforeLoaded,
+               let up = StartTiming.ms(appearedUptime, ProcessInfo.processInfo.systemUptime) {
                 RemoteLog.metric(.detailReady, ms: up, fields: ["art": isSeries ? "serie" : "film"])
             }
             logLook()
@@ -258,6 +261,7 @@ struct DetailView: View {
         .onChange(of: model.profile.player.instantPlay) { if let id = imdb { updateChoice(id) } }
         .onDisappear {
             trailerTask?.cancel()
+            if !loaded { leftBeforeLoaded = true }
             // Wave F-p R1: page left before all parts arrived: log what came so far (missing parts „–“), so a later
             // give-up timer on return does not count time spent elsewhere.
             if timeline == nil, appeared != nil { timeline = DetailLoadTimeline(title: item.name, expectsTech: !isSeries) }

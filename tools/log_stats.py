@@ -15,6 +15,8 @@ Sections (each only when the log has such lines):
   host      `bilder: Netz <host> …` lines summed per host
   memory    `speicher: RAM …` lines
   hangs     main-thread hangs (`ruckler: … hing …`)
+  last-run  hangs that outlived the previous run (`ruckler: Hauptthread hing beim letzten Lauf mindestens N s …`):
+            count, longest, the `zuletzt` texts
 
 Standard library only; the files are read with errors="replace", so broken bytes never stop it."""
 import collections
@@ -27,7 +29,8 @@ DETAIL_PARTS = ("ID", "TMDB", "Meta", "Poster", "Technik", "Bewertung", "Bedienb
 PICTURE_KINDS = ("Erste Poster", "Hintergrund", "Logos")
 
 RE_METRIC = re.compile(r" metric: (\S+) (\d+)")
-RE_START = re.compile(r" start: App (\S+)(?: \(([^)]*)\))?")
+# The label may hold one level of parentheses (local builds: `1 (ohne CI)`); the version may be empty.
+RE_START = re.compile(r" start: App (\S*)(?: \(((?:[^()]|\([^()]*\))*)\))?")
 RE_PICTURES = {
     name: re.compile(r"bilder: " + name + r" (\d+) · aus Speicher (\d+) · geladen (\d+)"
                      r"(?: \(längstes (\d+) ms, Ø (\d+) ms\))?")
@@ -46,6 +49,9 @@ RE_FRAMES = re.compile(r"ruckler: (\S+) ([\d,]+) s: (\d+) Bilder \((\d+) Hz\) ·
 RE_NEAR = re.compile(r"verpasst bei: ([^·]+)")
 RE_REST = re.compile(r"Fokus-Hintergrund \S+ nach (\d+) ms Ruhe")
 RE_HANG = re.compile(r"ruckler: (.*(?:Hänger|hing|blockiert).*)")
+HANG_NOT_A_HANG = ("Hänger-Wächter", "Hänger-Datei")
+RE_LAST_RUN_HANG = re.compile(r"ruckler: Hauptthread hing beim letzten Lauf mindestens (\d+) s(.*)$")
+RE_LAST_RUN_NOTE = re.compile(r" · zuletzt: (.*)$")
 RE_SWAP = re.compile(r"Kachelwechsel (\d+) · mit Lücke (\d+) · längste Lücke (\d+) ms · längstes Warten (\d+) ms")
 RE_OVERLAY = re.compile(r"poster: Overlays (\d+)/(\d+) in (\d+) ms")
 RE_DETAIL = re.compile(r" detail: Ladezeiten ")
@@ -105,6 +111,7 @@ def parse(lines):
         "frames": {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0},
         "near": collections.Counter(),
         "rest": [], "hangs": [],
+        "last_run_hangs": {"n": 0, "longest": None, "notes": collections.Counter()},
         "swaps": {"n": 0, "gap": 0, "wait": []},
         "overlays": [],
         "detail": {"lines": 0, "parts": {}, "missing": collections.Counter()},
@@ -161,8 +168,16 @@ def parse(lines):
         m = RE_REST.search(line)
         if m:
             s["rest"].append(int(m.group(1)))
+        last_run = RE_LAST_RUN_HANG.search(line)
+        if last_run:
+            lr = s["last_run_hangs"]
+            lr["n"] += 1
+            lr["longest"] = max(lr["longest"] or 0, int(last_run.group(1)))
+            note = RE_LAST_RUN_NOTE.search(last_run.group(2))
+            if note:
+                lr["notes"][note.group(1)] += 1
         m = RE_HANG.search(line)
-        if m and "Hänger-Wächter" not in line:
+        if m and not last_run and not any(x in line for x in HANG_NOT_A_HANG):
             s["hangs"].append(line[11:23] + " " + m.group(1)[:220])
         m = RE_SWAP.search(line)
         if m:
@@ -293,6 +308,11 @@ def report(s):
         out.append(f"  memory: lines={m['lines']} first RAM {_mb(m['first'])} · last RAM {_mb(m['last'])}"
                    f" · highest RAM {_mb(m['max_ram'])} · highest Spitze {_mb(m['max_peak'])}"
                    f" · lowest frei {_mb(m['min_free'])} · Speicherwarnung {m['warnings']}")
+    lr = s["last_run_hangs"]
+    if lr["n"]:
+        out.append(f"  last-run hangs: n={lr['n']} longest={lr['longest']} s")
+        for note, n in sorted(lr["notes"].items(), key=lambda kv: (-kv[1], kv[0]))[:8]:
+            out.append(f"  last-run zuletzt {note} ×{n}")
     for h in s["hangs"][:8]:
         out.append(f"  HANG {h}")
     out.append(f"  hangs: {len(s['hangs'])}")

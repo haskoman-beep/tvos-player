@@ -101,6 +101,53 @@ class SampleTests(unittest.TestCase):
         self.assertIn("detail Bedienbar:", r)
 
 
+class StartAndHangLineTests(unittest.TestCase):
+    def test_local_build_label_with_parentheses(self):
+        s = log_stats.parse([
+            "2026-12-05T10:00:00.000Z [EEEE0005] INFO  start: App 0.4.0 (1 (ohne CI)) · 1 Profil(e) · Addons [] · Reihen 3 · Quelle lokal",
+        ])
+        self.assertEqual(dict(s["builds"]), {"1 (ohne CI)": 1})
+
+    def test_empty_version(self):
+        s = log_stats.parse([
+            "2026-12-05T10:00:00.000Z [EEEE0005] INFO  start: App  (1 (ohne CI)) · 1 Profil(e) · Addons [] · Reihen 3 · Quelle lokal",
+            "2026-12-05T10:01:00.000Z [EEEE0005] INFO  start: App  · 1 Profil(e) · Addons [] · Reihen 3 · Quelle lokal",
+        ])
+        self.assertEqual(dict(s["builds"]), {"1 (ohne CI)": 1, "unbekannt": 1})
+
+    def test_unreadable_hang_file_is_not_a_hang(self):
+        s = log_stats.parse([
+            "2026-12-05T10:00:00.000Z [EEEE0005] INFO  ruckler: Hänger-Datei vom letzten Lauf unlesbar, verworfen",
+        ])
+        self.assertEqual(s["hangs"], [])
+        self.assertEqual(s["last_run_hangs"]["n"], 0)
+
+    def test_last_run_hangs_are_their_own_category(self):
+        s = log_stats.parse([
+            "2026-12-05T10:00:00.000Z [EEEE0005] ERROR ruckler: Hauptthread hing beim letzten Lauf mindestens 7 s"
+            " · Beginn 09:59:01 · zuletzt: Engine stop (im hängenden Schritt)",
+            "2026-12-05T11:00:00.000Z [EEEE0005] ERROR ruckler: Hauptthread hing beim letzten Lauf mindestens 31 s"
+            " · Beginn 10:58:01 · zuletzt: Taste Select (0,8 s vor Hängerbeginn)",
+            "2026-12-05T12:00:00.000Z [EEEE0005] ERROR ruckler: Hauptthread hing beim letzten Lauf mindestens 3 s",
+            "2026-12-05T12:00:05.000Z [EEEE0005] ERROR ruckler: Hauptthread hing beim letzten Lauf mindestens 4 s"
+            " · Beginn 11:58:01 · zuletzt: Engine stop (im hängenden Schritt)",
+            "2026-12-05T12:01:00.000Z [EEEE0005] INFO  ruckler: Hauptthread hing 812 ms · zuletzt: Testansicht",
+        ])
+        lr = s["last_run_hangs"]
+        self.assertEqual(lr["n"], 4)
+        self.assertEqual(lr["longest"], 31)
+        self.assertEqual(dict(lr["notes"]), {"Engine stop (im hängenden Schritt)": 2,
+                                             "Taste Select (0,8 s vor Hängerbeginn)": 1})
+        self.assertEqual(len(s["hangs"]), 1)
+        r = log_stats.report(s)
+        self.assertIn("last-run hangs: n=4 longest=31 s", r)
+        self.assertIn("zuletzt Engine stop (im hängenden Schritt) ×2", r)
+        self.assertIn("hangs: 1", r)
+
+    def test_no_last_run_section_without_lines(self):
+        self.assertNotIn("last-run", log_stats.report(log_stats.parse(OLD_LINES)))
+
+
 class RobustnessTests(unittest.TestCase):
     def test_old_log_has_no_new_sections(self):
         s = log_stats.parse(OLD_LINES)

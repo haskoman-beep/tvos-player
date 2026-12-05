@@ -5,7 +5,7 @@ set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TOOL="$ROOT/tools/atv_install.mjs"
-SCRATCH="${HOME}/.cache/claude-tmp/arbeit/w0"
+SCRATCH="${TMPDIR:-${HOME}/.cache}/atv-install-check"
 mkdir -p "$SCRATCH"
 DIR="$(mktemp -d "$SCRATCH/atv-check.XXXXXX")"
 export TMPDIR="$DIR"
