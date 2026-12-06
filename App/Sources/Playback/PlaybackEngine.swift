@@ -140,23 +140,16 @@ final class AetherBackend: PlaybackEngine {
     private static func installEngineLog() {
         guard !logInstalled else { return }
         logInstalled = true
+        // Rule in PlayerCore `EngineLogFilter`: only the important lines; for 20 s after a seek began also every
+        // session and demux line plus accesslog/march-rate. The engine calls this on any thread.
+        let filter = EngineLogFilter()
         EngineLog.structuredHandler = { line, cat, _ in
-            // Nur Wichtiges: Lebenszyklus, Ton-Bridge, Muxer; aus Sitzung/Demux nur Fehler und Neustarts.
-            let l = line.lowercased()
-            let important = ["fail", "error", "revive", "restart", "cannot", "unrecoverable", "budget", "timeout"].contains { l.contains($0) }
-            let noisy = ["accesslog", "audioroute", "memprobe", "cpuprobe", "ledger", "march-rate"].contains { l.contains($0) }
-            // Dolby Vision Profil 7 (Umwandlung nach 8.1, FEL-Meldung, FEL-Kurven/-Quelle) immer durchlassen,
-            // egal aus welcher Kategorie (Vergleich auf der kleingeschriebenen Zeile `l`).
-            let dolbyVision = ["dv p7", "[felcurves]", "fel source"].contains { l.contains($0) }
-            if !dolbyVision {
-                switch cat {
-                case .audioBridge, .muxer: break
-                case .engine: if noisy && !important { return }
-                case .session, .demux: if !important || l.contains("restarted=false") { return }
-                default: return
-                }
+            let verdict = filter.verdict(line: line, category: cat.rawValue, now: ProcessInfo.processInfo.systemUptime)
+            if verdict == .drop { return }
+            Task { @MainActor in
+                RemoteLog.info("engine.\(cat.rawValue)", LogRedact.text(line))
+                if verdict == .passAtLimit { RemoteLog.info("engine", EngineLogFilter.limitNote) }
             }
-            Task { @MainActor in RemoteLog.info("engine.\(cat.rawValue)", LogRedact.text(line)) }
         }
     }
 
