@@ -14,6 +14,11 @@ on:
 # only on main or integ/main, and only after the IPA check in the job "history".
 permissions:
   contents: read
+# Wave 1 (OPS-04): a newer push to the same branch cancels the older run; main and integ always finish
+# (they publish releases).
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/integ' }}
 jobs:
   test:
     name: Core tests (PlayerCore)
@@ -68,12 +73,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # Wave 1 (OPS-08): exactly one Xcode. If the runner image drops it, the build fails instead of silently
+      # switching toolchain and SDK; raising the version is a deliberate commit with a device test.
       - name: Select Xcode
+        env:
+          XCODE_APP: Xcode_26.3.0.app  # build 17C529, the version the old "newest 26.3*" rule picked
         run: |
-          ls /Applications | grep -i xcode
           ls -d /Applications/Xcode*.app
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app /Applications/Xcode_26.3*.app 2>/dev/null | sort -V | tail -1)"
+          [ -d "/Applications/$XCODE_APP" ] || { echo "::error title=Xcode::/Applications/$XCODE_APP not on this runner"; exit 1; }
+          sudo xcode-select -s "/Applications/$XCODE_APP"
           xcodebuild -version
+          echo "::notice title=Toolchain::$(xcodebuild -version | tr '\n' ' ') · node $(node --version)"
           xcodebuild -showsdks | grep -i tvos
       # plan_nuvio_konto T1b: the phone page's JavaScript ChaCha20-Poly1305 (RFC 8439 vectors, OpenSSL differential,
       # padding, page binding) under the runner's Node; the Linux job's swift container has no Node.
@@ -81,7 +91,30 @@ jobs:
         run: node --version && node tools/phone_seal_test.mjs
       # The shipped CryptoKit opener (PhoneSeal.cryptoKitOpen) against the JavaScript fixture; CryptoKit exists only
       # here, the Linux job runs the rest of the suite.
+      # Wave 1 (OPS-03): the CryptoKit opener compiles the whole package in debug (6-14 min). It runs on main, integ,
+      # workflow_dispatch, new branches, and when a push touches the phone seal code; otherwise it is skipped.
+      - name: Phone seal code changed?
+        id: seal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/main ] && [ "$GITHUB_REF" != refs/heads/integ ] \
+             && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            if files=$(gh api "repos/$GH_REPO/compare/$BEFORE...$GITHUB_SHA" --paginate --jq '.files[].filename'); then
+              if ! printf '%s\n' "$files" | grep -q -E '^(Packages/PlayerCore/Sources/PlayerCore/Phone/|Packages/PlayerCore/Tests/PlayerCoreTests/PhoneSeal|Packages/PlayerCore/Package\.swift|tools/phone_seal_test\.mjs|\.github/workflows/)'; then
+                run=false
+              fi
+            else
+              echo "::warning title=Seal::compare $BEFORE...$GITHUB_SHA failed, running the seal tests"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Phone seal tests: $run"
       - name: Phone seal opener (CryptoKit)
+        if: steps.seal.outputs.run == 'true'
         run: |
           set -o pipefail
           cd Packages/PlayerCore && swift test --filter javaScriptFixture 2>&1 | tee "$RUNNER_TEMP/seal-tests.log"
@@ -244,13 +277,13 @@ jobs:
             App/concurrency-warnings.txt
             App/all-warnings.txt
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 7
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Player-ipa
           path: Player.ipa
-          retention-days: 14
+          retention-days: 7
   release:
     name: Release app-main
     # Public release "app-main" with Player.ipa (main only): atvloadly downloads it without logging in
@@ -345,6 +378,8 @@ jobs:
         if: github.ref_name == 'integ' || github.ref_name == 'main'
         env:
           EXTRA_DENY: ${{ secrets.IPA_DENYLIST }}
+          # Wave 1 (OPS-06): fail-closed, a missing secret stops the release instead of checking without the list.
+          REQUIRE_DENY: "1"
         run: bash tools/check_ipa.sh Player.ipa
       - name: Check IPA (no keys, addresses, names; without the extra list)
         if: github.ref_name != 'integ' && github.ref_name != 'main'

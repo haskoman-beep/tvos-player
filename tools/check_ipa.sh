@@ -2,6 +2,7 @@
 # Checks an IPA before it is published: no personal data, no LAN addresses, no keys or tokens.
 # Usage: tools/check_ipa.sh Player.ipa   (exit 1 on a finding, exit 2 if the check itself fails)
 # Optional: EXTRA_DENY = extra case-insensitive patterns (extended regex, one per line), for example
+# (REQUIRE_DENY=1 makes the list mandatory)
 # personal names; kept out of the repo and passed in from a repository secret or the local shell.
 # Used by the CI job "history" and by tools/backfill_releases.sh.
 #
@@ -44,6 +45,8 @@ while IFS= read -r pat; do
   f=$(files -i -E -e "$pat"); [ -z "$f" ] || hit "denylist pattern #$n in: $f"
 done <<< "${EXTRA_DENY:-}"
 if [ "$n" -gt 0 ]; then echo "check_ipa: denylist active: yes ($n patterns)"; else echo "check_ipa: denylist active: no"; fi
+# REQUIRE_DENY=1 (CI on integ/main): an empty or missing list stops the check instead of passing silently.
+if [ "${REQUIRE_DENY:-0}" = 1 ] && [ "$n" -eq 0 ]; then echo "check_ipa: REQUIRE_DENY=1 but no denylist patterns - check aborted" >&2; exit 2; fi
 
 # Hex keys: only in the app's own code and resources. The prebuilt FFmpeg frameworks carry public
 # upstream constants (for example the Audible AAX default key in libavformat) and are left out.
