@@ -82,3 +82,51 @@ private func meta(_ imdb: String = "tt0000001") -> MetaDetail {
     #expect(!MergedMetaCache.shouldStore(base: meta(), addonPending: false, textsMissing: true))
     #expect(MergedMetaCache.shouldStore(base: meta(), addonPending: false, textsMissing: false))
 }
+
+// Fix round 1: what happens with a finished merge (store, merge again with a late answer, wait, skip).
+
+private func plan(addonExpected: Bool = true, addonUsed: Bool = false, fresh: MergedMetaCache.AddonEntry = .none,
+                  flightPending: Bool = false, baseComplete: Bool = true, textsMissing: Bool = false) -> MergedMetaCache.Plan {
+    MergedMetaCache.plan(addonExpected: addonExpected, addonUsed: addonUsed, fresh: fresh, flightPending: flightPending,
+                         baseComplete: baseComplete, textsMissing: textsMissing)
+}
+
+@Test func planStoresWithoutMetadataAddon() {
+    #expect(plan(addonExpected: false) == .store)
+}
+
+@Test func planStoresWhenTheAddonAnswerWasMerged() {
+    #expect(plan(addonUsed: true, fresh: .answer(meta())) == .store)
+}
+
+@Test func planMergesAgainWhenTheAddonAnsweredBetweenThreeSecondsAndMergeEnd() {
+    let late = MetaDetail(id: "tt0000001", type: "movie", name: "Addon")
+    #expect(plan(addonUsed: false, fresh: .answer(late)) == .mergeAgain(late))
+}
+
+@Test func planWaitsForAStillPendingAddon() {
+    #expect(plan(flightPending: true) == .waitForLateAnswer)
+}
+
+@Test func planSkipsAFastAddonFailure() {
+    #expect(plan(fresh: .failed) == .skip)
+}
+
+@Test func planSkipsACancelledAddonRequest() {
+    #expect(plan(fresh: .none, flightPending: false) == .skip)
+}
+
+@Test func planSkipsIncompleteBaseOrMissingTexts() {
+    #expect(plan(addonExpected: false, baseComplete: false) == .skip)
+    #expect(plan(addonExpected: false, textsMissing: true) == .skip)
+    #expect(plan(fresh: .answer(meta()), baseComplete: false) == .skip)
+    #expect(plan(flightPending: true, textsMissing: true) == .skip)
+}
+
+@Test func removeAllEmptiesTheCache() {
+    let clock = ScopeClock(profile: profileA)
+    var cache = MergedMetaCache()
+    cache.store(meta(), for: key(), from: clock.current, current: clock.current, now: t0)
+    cache.removeAll()                    // TMDB key added or changed: texts of the page change
+    #expect(cache.value(for: key(), in: clock.current, now: t0) == nil)
+}

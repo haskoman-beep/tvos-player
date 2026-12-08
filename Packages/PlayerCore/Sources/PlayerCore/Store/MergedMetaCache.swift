@@ -42,6 +42,39 @@ public struct MergedMetaCache {
     public static func shouldStore(base: MetaDetail?, addonPending: Bool, textsMissing: Bool) -> Bool {
         base != nil && !addonPending && !textsMissing
     }
+
+    public mutating func removeAll() { entries.removeAll() }
+
+    /// The metadata addon's entry in its own cache when the merge ended.
+    public enum AddonEntry: Sendable, Equatable {
+        /// No fresh entry (not asked yet, cancelled, or still running).
+        case none
+        /// The addon failed recently ("no answer" is remembered for a short while).
+        case failed
+        case answer(MetaDetail)
+    }
+
+    /// What to do with a finished merge.
+    public enum Plan: Sendable, Equatable {
+        case store
+        /// The addon answered after the caller stopped waiting but before the merge ended: merge with this answer and
+        /// store that (the open page keeps what it got).
+        case mergeAgain(MetaDetail)
+        /// The addon request still runs: store nothing now; a real late answer is merged and stored (W3-2).
+        case waitForLateAnswer
+        case skip
+    }
+
+    /// Fix round 1: a page is complete only with the base, the TMDB texts and, when a metadata addon is configured,
+    /// that addon's real answer. A failed or cancelled addon request is not complete either (its failure is
+    /// remembered for 10 min only, the page would be kept for 6 h). `addonUsed` = a non-nil answer went into the merge.
+    public static func plan(addonExpected: Bool, addonUsed: Bool, fresh: AddonEntry, flightPending: Bool,
+                            baseComplete: Bool, textsMissing: Bool) -> Plan {
+        guard baseComplete, !textsMissing else { return .skip }
+        if !addonExpected || addonUsed { return .store }
+        if case .answer(let a) = fresh { return .mergeAgain(a) }
+        return flightPending ? .waitForLateAnswer : .skip
+    }
 }
 
 extension MergedMetaCache: Sendable {}

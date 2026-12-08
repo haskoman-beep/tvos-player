@@ -471,6 +471,8 @@ final class AppModel {
         let after = stored.profiles[i]
         if before.addons != after.addons { addonSetChanged() }
         if before.language != after.language { languageChanged() }
+        // DET-04: a new or changed TMDB key changes the texts of a merged page (no scope bump: nothing else depends on it).
+        if before.apiKeys["tmdb"] != after.apiKeys["tmdb"] { mergedMetaCache.removeAll() }
     }
 
     /// Task 3.1 (A-A-8): addon installed, removed, moved or replaced: sources, running searches, empty pauses and
