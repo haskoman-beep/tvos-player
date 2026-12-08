@@ -357,3 +357,13 @@ private struct StageRandom {
     }
     #expect(String(describing: s).contains("profileIndex: 2"))
 }
+
+@Test func nuvioStateUnreadableStateIsKeptAsBak() throws {
+    let blobs = MemoryBlobs()
+    let junk = Data("not json".utf8)
+    try blobs.write(NuvioStateStore.name(profile), junk)
+    var failed = 0
+    let s = NuvioStateStore(storage: blobs).load(profile) { failed += 1 }
+    #expect(s == NuvioState() && failed == 1)
+    #expect(blobs.read(NuvioStateStore.name(profile) + ".unreadable.bak") == junk)
+}

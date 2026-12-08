@@ -547,3 +547,34 @@ private func kinds(_ e: [ScrobbleEvent<String>]) -> [ScrobbleAction] { e.map(\.a
     #expect(SyncWriteResult.failure(CancellationError()) == .offline)
     #expect(SyncWriteResult.failure(HTTPClientError.tooLarge(limit: 1)) == .retry)
 }
+
+// MARK: Wave 2 (Task 5): unreadable queue kept as .bak, one broken change never costs the rest
+@Test func syncQueueOneBrokenChangeKeepsTheRest() throws {
+    let storage = FileBlobStorage(directory: tempDir())
+    let p = UUID()
+    var q = SyncQueue()
+    q.record(.watchlistAdd, item: dune, imdb: dune.id, series: false, services: ["simkl"], now: t0)
+    let data = try JSONEncoder().encode(q)
+    var obj = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var changes = try #require(obj["changes"] as? [String: Any])
+    var broken = try #require(changes.values.first as? [String: Any])
+    broken["kind"] = "somethingFromTheFuture"
+    changes["broken"] = broken
+    obj["changes"] = changes
+    try storage.write("syncqueue-\(p.uuidString).json", JSONSerialization.data(withJSONObject: obj))
+    var failed = 0
+    let loaded = SyncQueueStore(storage: storage).load(profile: p) { failed += 1 }
+    #expect(loaded.changes.count == 1 && loaded.changes.values.first?.kind == .watchlistAdd)
+    #expect(failed == 0)
+}
+
+@Test func syncQueueUnreadableQueueIsKeptAsBak() throws {
+    let storage = FileBlobStorage(directory: tempDir())
+    let p = UUID()
+    let junk = Data("kaputt".utf8)
+    try storage.write("syncqueue-\(p.uuidString).json", junk)
+    var failed = 0
+    let q = SyncQueueStore(storage: storage).load(profile: p) { failed += 1 }
+    #expect(q.changes.isEmpty && failed == 1)
+    #expect(storage.read("syncqueue-\(p.uuidString).json.unreadable.bak") == junk)
+}

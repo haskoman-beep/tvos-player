@@ -102,7 +102,8 @@ public struct SyncQueue: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = (try? c.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? 1
-        changes = try c.decode([String: SyncChange].self, forKey: .changes)
+        // One broken change never costs the queue; a missing key is an empty list, a wrong type still throws.
+        changes = (try c.decodeIfPresent([String: Lossy<SyncChange>].self, forKey: .changes) ?? [:]).compactMapValues(\.value)
         // One unknown or broken action never costs the whole queue.
         actions = ((try? c.decodeIfPresent([Lossy<Entry>].self, forKey: .actions)) ?? []).compactMap(\.value)
         deadLetters = ((try? c.decodeIfPresent([Lossy<Entry>].self, forKey: .deadLetters)) ?? []).compactMap(\.value)
@@ -376,13 +377,20 @@ public struct SyncQueueStore: Sendable {
     public init(storage: BlobStorage) { self.storage = storage }
     func name(_ profile: UUID) -> String { "syncqueue-\(profile.uuidString).json" }
 
-    /// `failed` is called when a file exists but cannot be read (the queue then starts empty).
+    /// `failed` is called when a file exists but cannot be read (the queue then starts empty, the bytes stay as `<name>.unreadable.bak`).
     public func load(profile: UUID, failed: (() -> Void)? = nil) -> SyncQueue {
         guard let d = storage.read(name(profile)) else { return SyncQueue() }
         // Default date coding keeps sub-seconds, so `confirm(createdAt:)` still matches after a reload.
         // Files of the first build used ISO-8601 dates and tile-ID keys: read those too and re-key.
         let iso = JSONDecoder(); iso.dateDecodingStrategy = .iso8601
-        guard var q = (try? JSONDecoder().decode(SyncQueue.self, from: d)) ?? (try? iso.decode(SyncQueue.self, from: d)) else {
+        // Entries are decoded leniently, so a file with ISO dates decodes "successfully" with every entry dropped by
+        // the default strategy: take whichever reading kept more.
+        let a = try? JSONDecoder().decode(SyncQueue.self, from: d)
+        let b = try? iso.decode(SyncQueue.self, from: d)
+        func size(_ q: SyncQueue) -> Int { q.changes.count + q.actions.count + q.deadLetters.count }
+        guard var q = [a, b].compactMap({ $0 }).max(by: { size($0) < size($1) }) else {
+            // Keep the bytes before the empty queue replaces them (`.bak` names are file-only).
+            try? storage.write(name(profile) + ".unreadable.bak", d)
             failed?()
             return SyncQueue()
         }

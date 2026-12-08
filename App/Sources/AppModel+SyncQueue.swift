@@ -156,8 +156,10 @@ extension AppModel {
                 continue
             }
             // Wave 2, task 4 (BUG-02): token and clients of `profileID`, checked right after the await.
-            guard let t = await token(s, owner: profileID) else { continue }
-            guard profile.id == profileID, let p = stored.profiles.first(where: { $0.id == profileID }) else { return }
+            let tok = await token(s, owner: profileID)
+            guard profile.id == profileID else { return }
+            guard let t = tok else { continue }
+            guard let p = stored.profiles.first(where: { $0.id == profileID }) else { return }
             let trakt = traktClient(for: p), simkl = simklClient(for: p)
             var reached = true
             for c in due {

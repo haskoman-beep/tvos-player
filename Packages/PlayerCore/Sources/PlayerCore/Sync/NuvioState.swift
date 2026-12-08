@@ -512,10 +512,14 @@ public struct NuvioStateStore: Sendable {
 
     public static func name(_ profile: UUID) -> String { "nuvio-\(profile.uuidString).json" }
 
-    /// Missing or unreadable file: empty state (the next pass starts over; nothing secret is lost).
-    public func load(_ profile: UUID) -> NuvioState {
+    /// Missing file: empty state. An unreadable file is kept as `<name>.unreadable.bak` (file only, `.bak`) before the
+    /// empty state goes back, and `failed` is called (the next pass starts over).
+    public func load(_ profile: UUID, failed: (() -> Void)? = nil) -> NuvioState {
         guard let d = storage.read(Self.name(profile)) else { return NuvioState() }
-        return (try? JSONDecoder().decode(NuvioState.self, from: d)) ?? NuvioState()
+        if let s = try? JSONDecoder().decode(NuvioState.self, from: d) { return s }
+        try? storage.write(Self.name(profile) + ".unreadable.bak", d)
+        failed?()
+        return NuvioState()
     }
 
     /// Default date coding keeps sub-seconds, so an outbox entry compares equal after a reload.

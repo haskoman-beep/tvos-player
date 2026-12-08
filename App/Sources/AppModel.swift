@@ -1299,9 +1299,13 @@ final class AppModel {
                         removeProfileData(gone)
                     }
                     // Parts of version 2 overwrite only what the backup contains; a version 1 file leaves them as they are.
+                    var progressFailures = 0
                     for (id, book) in backup.progress where backup.profileIDs.contains(id) {
                         do { try saver.runNow(SaveQueue.progressKey(id)) { _ = try progressStore.save(book, profile: id) } }
-                        catch { RemoteLog.error("speicher", "Sicherung: Fortschritt eines Profils nicht gespeichert: \(error)") }
+                        catch {
+                            progressFailures += 1
+                            RemoteLog.error("speicher", "Sicherung: Fortschritt eines Profils nicht gespeichert: \(error)")
+                        }
                     }
                     // plan_nuvio_konto T8: a replaced book is pulled from scratch (profile choice and outbox stay).
                     resetNuvioCursors(for: backup.progress.keys.filter { backup.profileIDs.contains($0) })
@@ -1315,6 +1319,7 @@ final class AppModel {
                     profileScopeChanged()
                     progress = loadProgress(profile.id)
                     RemoteLog.info("speicher", "Sicherung v\(backup.backupVersion) eingespielt · \(backup.progress.count) Fortschritt, \(backup.fusionKits.count) Kits, \(backup.collectionLinks.count) Links" + (expired > 0 ? " · \(expired) abgelaufene Anmeldung(en) entfernt" : ""))
+                    if progressFailures > 0 { lastError = "Sicherung eingespielt, aber der Fortschritt von \(progressFailures) Profil(en) wurde nicht gespeichert." }
                 } catch { lastError = "Sicherung ungültig: \(error)" }
             case .importFusionURL(let u): await importFusionKit(from: u)
             case .moveRow, .removeRow, .deleteRow, .restoreRow, .addRow: applyHome([c])   // Welle F-e; PhoneServer übernimmt sie sonst schon vorab
