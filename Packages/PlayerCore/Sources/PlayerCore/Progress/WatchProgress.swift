@@ -146,7 +146,34 @@ public struct ProgressBook: Codable, Sendable, Equatable {
     /// 18 Monate"): of them the newest `keepFinished` stay, and one beyond that quota is dropped only when it is
     /// older than `pruneMonths`. Open entries and series markers are never pruned; sources and schema stay.
     /// The stored format does not change.
+    /// Task 3 (N-9): the result is also `slimmed()`, also when nothing was pruned.
     public func pruned(now: Date = Date(), keepFinished: Int = 1500) -> ProgressBook {
+        prunedEntries(now: now, keepFinished: keepFinished).slimmed()
+    }
+
+    /// Task 3 (N-9, DATA-02): finished entries are stored without `description`, `background` and `logo`; the
+    /// `poster` stays only on the newest finished entry per title (`item.id`; equal `updated`: the larger entry id).
+    /// `name`, `releaseInfo`, open entries and `sources` stay. Only optional fields become nil, so the stored format
+    /// does not change and older builds read the book as before.
+    public func slimmed() -> ProgressBook {
+        var newest: [String: WatchProgress] = [:]
+        for e in entries.values where e.finished {
+            if let have = newest[e.item.id], !(have.updated < e.updated || (have.updated == e.updated && have.id < e.id)) { continue }
+            newest[e.item.id] = e
+        }
+        var out = self
+        for (id, e) in entries where e.finished {
+            var item = e.item
+            if item.description == nil && item.background == nil && item.logo == nil
+                && (item.poster == nil || newest[item.id]?.id == id) { continue }
+            item.description = nil; item.background = nil; item.logo = nil
+            if newest[item.id]?.id != id { item.poster = nil }
+            out.entries[id]?.item = item
+        }
+        return out
+    }
+
+    private func prunedEntries(now: Date, keepFinished: Int) -> ProgressBook {
         guard entries.count > keepFinished else { return self }
         let finished = entries.values.filter { $0.finished && !Self.isSeriesMarker($0) }
         guard finished.count > keepFinished else { return self }

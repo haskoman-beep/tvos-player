@@ -147,3 +147,97 @@ private final class PruneNames: @unchecked Sendable {
     func add(_ v: String) { lock.withLock { values.append(v) } }
     var all: [String] { lock.withLock { values } }
 }
+
+// MARK: - Task 3 (N-9, DATA-02): finished entries are stored slim
+
+private func fatItem(_ id: String = "tt777", type: String = "series") -> MetaPreview {
+    MetaPreview(id: id, type: type, name: "Titel", poster: "https://example.invalid/p.jpg",
+                background: "https://example.invalid/b.jpg", logo: "https://example.invalid/l.png",
+                description: String(repeating: "d", count: 480), releaseInfo: "2020")
+}
+
+@Test func slimDropsTextAndArtOfFinished() {
+    var b = ProgressBook()
+    b.entries["tt777:1:1"] = WatchProgress(id: "tt777:1:1", item: fatItem(), season: 1, episode: 1,
+                                           position: 0, duration: 2400, updated: now, finished: true)
+    let e = b.slimmed().entries["tt777:1:1"]!
+    #expect(e.item.description == nil)
+    #expect(e.item.background == nil)
+    #expect(e.item.logo == nil)
+    #expect(e.item.name == "Titel")
+    #expect(e.item.releaseInfo == "2020")
+    #expect(e.item.poster == "https://example.invalid/p.jpg")
+}
+
+@Test func slimKeepsPosterOnNewestPerTitleOnly() {
+    var b = ProgressBook()
+    for i in 1...3 {
+        let id = "tt777:1:\(i)"
+        b.entries[id] = WatchProgress(id: id, item: fatItem(), season: 1, episode: i, position: 0, duration: 2400,
+                                      updated: now.addingTimeInterval(Double(i) * day), finished: true)
+    }
+    let s = b.slimmed()
+    #expect(s.entries["tt777:1:3"]?.item.poster != nil)
+    #expect(s.entries["tt777:1:2"]?.item.poster == nil)
+    #expect(s.entries["tt777:1:1"]?.item.poster == nil)
+}
+
+@Test func slimTieBreakIsLargerEntryID() {
+    var b = ProgressBook()
+    for id in ["tt777:1:1", "tt777:1:2"] {
+        b.entries[id] = WatchProgress(id: id, item: fatItem(), season: 1, episode: 1, position: 0, duration: 2400,
+                                      updated: now, finished: true)
+    }
+    let s = b.slimmed()
+    #expect(s.entries["tt777:1:2"]?.item.poster != nil)
+    #expect(s.entries["tt777:1:1"]?.item.poster == nil)
+}
+
+@Test func slimLeavesUnfinishedAlone() {
+    var b = ProgressBook()
+    b.entries["tt777:1:1"] = WatchProgress(id: "tt777:1:1", item: fatItem(), season: 1, episode: 1,
+                                           position: 600, duration: 2400, updated: now)
+    b.entries["tt777:1:2"] = WatchProgress(id: "tt777:1:2", item: fatItem(), season: 1, episode: 2, position: 0,
+                                           duration: 2400, updated: now.addingTimeInterval(day), finished: true)
+    let s = b.slimmed()
+    #expect(s.entries["tt777:1:1"] == b.entries["tt777:1:1"])
+}
+
+@Test func slimmedBookDecodesWithOldModel() throws {
+    var b = ProgressBook()
+    for i in 1...3 {
+        let id = "tt777:1:\(i)"
+        b.entries[id] = WatchProgress(id: id, item: fatItem(), season: 1, episode: i, position: 0, duration: 2400,
+                                      updated: now.addingTimeInterval(Double(i) * day), finished: true)
+    }
+    let s = b.slimmed()
+    let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+    let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+    let back = try dec.decode(ProgressBook.self, from: try enc.encode(s))
+    #expect(back.entries == s.entries)
+}
+
+@Test func prunedSlimsEvenWhenNothingIsPruned() {
+    var b = ProgressBook()
+    b.entries["tt777:1:1"] = WatchProgress(id: "tt777:1:1", item: fatItem(), season: 1, episode: 1, position: 0,
+                                           duration: 2400, updated: now, finished: true)
+    #expect(b.pruned(now: now).entries["tt777:1:1"]?.item.description == nil)
+}
+
+#if canImport(Darwin)
+@Test func thousandFinishedEpisodesFitDefaults() throws {
+    var b = ProgressBook()
+    for s in 0..<20 {
+        for e in 0..<50 {
+            let id = "tt\(1000 + s):1:\(e)"
+            b.entries[id] = WatchProgress(id: id, item: fatItem("tt\(1000 + s)"), season: 1, episode: e, position: 0,
+                                          duration: 2400, updated: now.addingTimeInterval(Double(e) * day), finished: true)
+        }
+    }
+    let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+    let raw = try enc.encode(b.slimmed())
+    let packed = try (raw as NSData).compressed(using: .lzfse) as Data
+    print("slim book 1000 finished: raw \(raw.count) B, lzfse \(packed.count) B, limit \(TieredBlobStorage.smallLimit) B")
+    #expect(packed.count <= TieredBlobStorage.smallLimit)
+}
+#endif
