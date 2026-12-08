@@ -25,7 +25,8 @@ public protocol KeyValueBlobs: Sendable {
 ///   ≤ `generationsLimit`. Priority: main block, then `.1`, then `.2`, then the dates; what does not fit lies only in
 ///   the files (same file rules as every block).
 /// - Andere Blöcke nur bis `smallLimit` je Block und zusammen höchstens `budget - profileLimit - deviceLimit`.
-/// - Wave 2 task 1: inside that shared budget user data (`isUserData`: progress, sync queue, Nuvio state) outranks
+/// - Wave 2 task 1: inside that shared budget user data (`isUserData`: progress, sync queue, Nuvio state, file
+///   progress, track memory) outranks
 ///   caches. A user data write that does not fit moves cache blocks to the files, largest first, until it fits
 ///   (`evictCaches`; only blocks with a readable file copy, as in `migrate()`'s moved branch); `migrate()` keeps user
 ///   data before every other block. A cache write never displaces anything.
@@ -114,8 +115,10 @@ public struct TieredBlobStorage: BlobStorage {
 
     /// Wave 2 task 1: blocks holding user data that exists nowhere else (watch progress, sync queue, Nuvio state):
     /// `progress-*.json`, `syncqueue-*.json`, `nuvio-*.json`, never their `.bak`. They outrank caches in the budget.
+    /// Final review F3: also `fileprogress-*.json` (TorBox resume positions) and `trackmemory-*.json` (track choices).
     public static func isUserData(_ name: String) -> Bool {
-        name.hasSuffix(".json") && ["progress-", "syncqueue-", "nuvio-"].contains { name.hasPrefix($0) }
+        name.hasSuffix(".json")
+            && ["progress-", "syncqueue-", "nuvio-", "fileprogress-", "trackmemory-"].contains { name.hasPrefix($0) }
     }
 
     /// Höchstgröße (komprimiert) eines Blocks in UserDefaults; 0 = nur Datei.

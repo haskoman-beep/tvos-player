@@ -247,11 +247,12 @@ private final class Evicted: @unchecked Sendable {
 
 @Test func userDataNamesAreRecognised() {
     let p = UUID().uuidString
-    for n in ["progress-\(p).json", "syncqueue-\(p).json", "nuvio-\(p).json"] {
+    for n in ["progress-\(p).json", "syncqueue-\(p).json", "nuvio-\(p).json",
+              "fileprogress-\(p).json", "trackmemory-\(p).json"] {
         #expect(TieredBlobStorage.isUserData(n))
         #expect(!TieredBlobStorage.isUserData(n + ".bak"))
     }
-    for n in ["introdb-cache.json", "failed_links.json", "profiles.json", "fileprogress-\(p).json", "import-nuvio.json"] {
+    for n in ["introdb-cache.json", "failed_links.json", "profiles.json", "import-nuvio.json"] {
         #expect(!TieredBlobStorage.isUserData(n))
     }
 }
@@ -534,4 +535,29 @@ private final class Evicted: @unchecked Sendable {
     #expect(failed == [media])
     #expect(s.read("linkpack-p-1.json") == bytes(500))
     #expect(s.adoptMissing([]) == [])
+}
+
+/// Final review F3: TorBox resume positions and track choices are user data too; a cache never pushes them out.
+@Test func testCacheNeverEvictsFileProgressOrTrackMemory() throws {
+    let budget = TieredBlobStorage.othersBudget
+    let blockSize = budget / 2 + 10 * 1024, cacheSize = budget / 2
+    for kind in ["fileprogress-", "trackmemory-"] {
+        let evicted = Evicted()
+        let kv = MemoryKeyValueBlobs()
+        let dir = FileBlobStorage(directory: tempDir())
+        let s = TieredBlobStorage(defaults: kv, directories: [dir], onCacheEvicted: { evicted.add($0) })
+        let name = kind + UUID().uuidString + ".json"
+        let block = noise(blockSize), cache = noise(cacheSize)
+        try s.write(name, block)
+        try s.write("failed_links.json", cache)
+        #expect(kv.data(forKey: "blob." + name) == block, "\(kind) evicted")
+        #expect(kv.data(forKey: "blob.failed_links.json") == nil)
+        #expect(evicted.names.isEmpty)
+        // And it pushes a cache out instead of going to the file itself.
+        let kv2 = MemoryKeyValueBlobs()
+        let s2 = TieredBlobStorage(defaults: kv2, directories: [FileBlobStorage(directory: tempDir())])
+        try s2.write("failed_links.json", cache)
+        try s2.write(name, block)
+        #expect(kv2.data(forKey: "blob." + name) == block && kv2.data(forKey: "blob.failed_links.json") == nil)
+    }
 }
