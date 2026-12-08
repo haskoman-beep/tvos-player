@@ -29,7 +29,8 @@ public protocol KeyValueBlobs: Sendable {
 ///   caches. A user data write that does not fit moves cache blocks to the files, largest first, until it fits
 ///   (`evictCaches`; only blocks with a readable file copy, as in `migrate()`'s moved branch); `migrate()` keeps user
 ///   data before every other block. A cache write never displaces anything.
-/// - Nach dem Schreiben in UserDefaults wird gegengelesen; weicht der Wert ab, wird der Eintrag gelöscht.
+/// - Nach dem Schreiben in UserDefaults wird gegengelesen (nur der Prozess-Cache, nicht die Platte); weicht der Wert ab,
+///   wird der Eintrag gelöscht.
 /// - Phase 0a.1: which copy is current no longer depends on the clock. Every write of a blob gets a sequence number
 ///   one above the highest one known for it. Each folder keeps a sidecar file `<name>.seq`, UserDefaults a record
 ///   `seq.<key>`; both hold stamps "sequence number + fingerprint (length, FNV-1a) of the payload". Sidecar/record are
@@ -61,11 +62,11 @@ public struct TieredBlobStorage: BlobStorage {
     /// Normale Blöcke: höchstens 96 KB komprimiert in UserDefaults (sofern das Restbudget reicht).
     public static let smallLimit = 96 * 1024
     /// Fester Vorbehalt für die Profile (Einstellungen, Schlüssel).
-    public static let profileLimit = 512 * 1024
-    /// Summe aller Blöcke in UserDefaults – unter der ~1-MB-Grenze von tvOS.
-    public static let budget = 640 * 1024
+    public static let profileLimit = 320 * 1024
+    /// Summe aller Blöcke in UserDefaults – unter der 512-KB-Warnschwelle von tvOS (`sizeLimitExceededNotification`).
+    public static let budget = 480 * 1024
     /// Was alle anderen Blöcke zusammen belegen dürfen. Task 1.3: minus the device reserve, so that all reserves
-    /// together stay within `budget` (before: 512 + 8 + 128 KB = 648 KB in the worst case).
+    /// together stay within `budget` (wave 2 task 2: 320 + 8 + 152 KB = 480 KB, below the 512 KB warning of tvOS).
     public static var othersBudget: Int { budget - profileLimit - deviceLimit }
     /// Task 1.3: the profile generations and their dates, each under its own UserDefaults key (no `blob.` prefix).
     public static let generationKeys: [String: String] = [
@@ -74,7 +75,7 @@ public struct TieredBlobStorage: BlobStorage {
     /// Priority inside the profile reserve (first = keeps its place).
     static let profileFamily = [profileName, profileName + ".1", profileName + ".2", profileName + ".dates"]
     /// Task 1.3: what the generations (with their dates) may take of the profile reserve together.
-    public static let generationsLimit = 192 * 1024
+    public static let generationsLimit = 160 * 1024
     public static func isGeneration(_ name: String) -> Bool { generationKeys[name] != nil }
     /// Blobs with this name prefix are kept as files only, whatever their size (import data that may be large and
     /// that the app can rebuild or do without). They never count against the UserDefaults budget.
@@ -398,6 +399,8 @@ public struct TieredBlobStorage: BlobStorage {
             let old = snap.defaultsCopy.map { [$0.stamp] } ?? []
             defaults.set(Self.encodeStamps([stamp] + old), forKey: sequenceKey(name))
             defaults.set(z, forKey: k)
+            // This read-back checks the in-process cache only, not the disk: it catches a write that was refused
+            // outright, not one that never reaches cfprefsd's file (rank rules and `currentDefaults` cover that).
             if defaults.data(forKey: k) == z {
                 // Date revision only for older builds (and rule 4): no file took this write, the copy must still rank
                 // above every older file there.
@@ -516,18 +519,9 @@ public struct TieredBlobStorage: BlobStorage {
     /// (`moveToFiles`); a cache without a readable file copy stays. Returns the names moved. The caller holds the lock.
     func evictCaches(for name: String, bytes: Int) -> [String] {
         guard bytes <= Self.limit(name) else { return [] }
-        var others = 0
-        var caches: [(name: String, bytes: Int)] = []
-        for k in defaults.keys(withPrefix: Self.prefix) where k != key(name) {
-            let n = String(k.dropFirst(Self.prefix.count))
-            guard !Self.isReserved(n) else { continue }
-            let size = defaults.data(forKey: k)?.count ?? 0
-            others += size
-            if !Self.isUserData(n) { caches.append((n, size)) }
-        }
+        var (others, caches) = cacheBlocks(excluding: key(name))
         let freeable = caches.reduce(0) { $0 + $1.bytes }
         guard others - freeable + bytes <= Self.othersBudget else { return [] }
-        caches.sort { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.name < $1.name }
         var moved: [String] = []
         for c in caches where others + bytes > Self.othersBudget {
             if moveToFiles(c.name) { others -= c.bytes; moved.append(c.name) }
@@ -535,15 +529,50 @@ public struct TieredBlobStorage: BlobStorage {
         return moved
     }
 
-    /// Wave 2 task 1: the moved branch of `migrate()` for one decodable block: a copy that a newer file has overtaken
-    /// is just dropped; a current copy goes to the files first (unless the best file holds these bytes already) and
+    /// Wave 2 task 2: moves every cache block out of UserDefaults (same rule as above: only blocks with a readable file
+    /// copy, largest first; user data, reserved blocks and profile generations stay). For the tvOS size warning
+    /// (`UserDefaults.sizeLimitExceededNotification`). Returns the names moved.
+    public func evictCaches() -> [String] {
+        Self.storeLock.lock()
+        var moved: [String] = []
+        for c in cacheBlocks(excluding: nil).caches where moveToFiles(c.name) { moved.append(c.name) }
+        Self.storeLock.unlock()
+        for n in moved { onCacheEvicted?(n) }
+        return moved
+    }
+
+    /// Bytes of all non-reserved blocks in UserDefaults (except the key `excluding`) and, of those, the cache blocks
+    /// (not user data), largest first.
+    private func cacheBlocks(excluding: String?) -> (others: Int, caches: [(name: String, bytes: Int)]) {
+        var others = 0
+        var caches: [(name: String, bytes: Int)] = []
+        for k in defaults.keys(withPrefix: Self.prefix) where k != excluding {
+            let n = String(k.dropFirst(Self.prefix.count))
+            guard !Self.isReserved(n) else { continue }
+            let size = defaults.data(forKey: k)?.count ?? 0
+            others += size
+            if !Self.isUserData(n) { caches.append((n, size)) }
+        }
+        caches.sort { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.name < $1.name }
+        return (others, caches)
+    }
+
+    /// Wave 2 task 1: the moved branch of `migrate()` for one block: a copy that a newer file has overtaken or that a
+    /// tombstone covers is just dropped, undecodable bytes are parked as `<name>.defaults-raw`; a current copy goes to the files first (unless the best file holds these bytes already) and
     /// leaves UserDefaults only once a folder reads back exactly these bytes. Keeps the sequence invariants: the record
     /// stays (`dropDefaults`), and `writeFile` stamps the new file copies. False = still in UserDefaults.
     func moveToFiles(_ name: String) -> Bool {
-        guard let z = defaults.data(forKey: storeKey(name)), let d = decompress(z) else { return false }
+        guard let z = defaults.data(forKey: storeKey(name)) else { return false }
+        guard let d = decompress(z) else {
+            // Undecodable: park the raw bytes aside instead of discarding them (as `migrate()` does).
+            let raw = name + ".defaults-raw"
+            guard writeFile(raw, z), directories.contains(where: { $0.read(raw) == z }) else { return false }
+            dropDefaults(name)
+            return true
+        }
         let s = evaluate(name)
-        guard let w = s.winner else { return false }
-        if w.place != .defaults { dropDefaults(name); return true }
+        // No winner: removed state (tombstone); a copy a newer file has overtaken: the stale entry just goes.
+        guard let w = s.winner, w.place == .defaults else { dropDefaults(name); return true }
         if s.bestFile?.data != d { writeFile(name, d) }
         guard directories.contains(where: { $0.read(name) == d }) else { return false }
         dropDefaults(name)

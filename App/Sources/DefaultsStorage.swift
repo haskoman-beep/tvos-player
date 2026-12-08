@@ -32,6 +32,8 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
                                            guard !DefaultsStorage.progressFileOnlyReported else { return }
                                            DefaultsStorage.progressFileOnlyReported = true
                                            RemoteLog.error("speicher", "Fortschritt nur als Datei gespeichert (\(name), nicht in UserDefaults) · Caches kann tvOS leeren")
+                                           // Wave 2 task 2: also visible to the user (AppModel shows it as `lastError`).
+                                           DefaultsStorage.onProgressFileOnlyFirst?()
                                        }
                                    },
                                    onCacheEvicted: { name in
@@ -40,6 +42,13 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
                                            RemoteLog.info("speicher", "Zwischenspeicher \(name) aus UserDefaults verdrängt (Nutzerdaten haben Vorrang)")
                                        }
                                    })
+        // Wave 2 task 2: tvOS warns above 512 KB; the budget keeps below, but if it fires anyway, caches go to files.
+        let observed = tiered
+        _ = NotificationCenter.default.addObserver(
+            forName: UserDefaults.sizeLimitExceededNotification, object: nil, queue: nil) { _ in
+            let n = observed.evictCaches().count
+            Task { @MainActor in RemoteLog.error("speicher", "tvOS meldet UserDefaults über 512 KB · \(n) Zwischenspeicher verdrängt") }
+        }
         // Phase 0a: a UserDefaults copy older than its file means a UserDefaults write was lost (the file wins now).
         let overtaken = tiered.overtakenDefaults()
         if !overtaken.isEmpty { RemoteLog.error("speicher", "UserDefaults-Kopie älter als Datei, Datei gilt: \(overtaken)") }
@@ -53,6 +62,8 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
 
     /// Task 2.6: the "Fortschritt nur als Datei" line was already logged in this run.
     @MainActor static var progressFileOnlyReported = false
+    /// Wave 2 task 2: called once per run with the first "progress only as a file" report (set by `AppModel`).
+    @MainActor static var onProgressFileOnlyFirst: (() -> Void)?
 
     func read(_ name: String) -> Data? { tiered.read(name) }
     func write(_ name: String, _ data: Data) throws { try tiered.write(name, data) }

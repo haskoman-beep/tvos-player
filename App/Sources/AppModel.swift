@@ -160,6 +160,10 @@ final class AppModel {
         syncRemoteLog()
         observeSaveDrain()
         observeNuvio()   // plan_nuvio_konto T9: session from the Keychain, foreground trigger (AppModel+Nuvio)
+        // Wave 2 task 2: the progress book lives only as a cache file (once per run): tell the user, not just the log.
+        DefaultsStorage.onProgressFileOnlyFirst = { [weak self] in
+            self?.lastError = "Weiterschauen liegt nur im Zwischenspeicher und kann bei Platzmangel verloren gehen. Bitte eine Sicherung exportieren."
+        }
     }
 
     /// Phase 0b: tvOS may end a suspended app without notice. On the way into the background (and at the end) the

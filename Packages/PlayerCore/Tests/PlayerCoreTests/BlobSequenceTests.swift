@@ -657,14 +657,14 @@ private let partialBlock = #"""
     let kv = MemoryKeyValueBlobs()
     let s = TS(defaults: kv, directories: dirs)
     let gen = TS.profileName + ".1"
-    let g1 = Data(repeating: 1, count: 190_000), g2 = Data(repeating: 2, count: 190_000)
+    let g1 = Data(repeating: 1, count: TS.generationsLimit - 1024), g2 = Data(repeating: 2, count: TS.generationsLimit - 1024)
     try s.write(gen, g1)
     // The newer generation reached only UserDefaults; the files of the older one are dated a year ahead.
     try TS(defaults: kv, directories: dirs, writeDirectories: [unwritable()]).write(gen, g2)
     for f in dirs { try setDate(f, gen, inAYear) }
     kv.set(revision(yearAgo), forKey: "rev.profilegen.1")
     // The main block grows; the generation has to leave UserDefaults.
-    try s.write(TS.profileName, Data(repeating: 5, count: 400_000))
+    try s.write(TS.profileName, Data(repeating: 5, count: TS.profileLimit - 1024))
     #expect(kv.data(forKey: "profilegen.1") == nil)
     #expect(dirs.allSatisfy { $0.read(gen) == g2 && sidecarSeq($0, gen) == 3 })
     #expect(TS.decodeStamps(kv.data(forKey: "seq.profilegen.1"))?.first == TS.Stamp(seq: 3, print: TS.fingerprint(g2)))

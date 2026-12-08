@@ -57,8 +57,9 @@ private func blockedDir() -> FileBlobStorage {
     let (s, kv, _) = tiered()
     for i in 0..<10 { try s.write("progress-\(i).json", bytes(40_000)) }   // füllt das Restbudget
     #expect(s.defaultsSizes().values.reduce(0, +) <= TieredBlobStorage.othersBudget)
-    try s.write("profiles.json", bytes(400_000, 5))
-    #expect(kv.data(forKey: "blob.profiles.json") == bytes(400_000, 5))
+    let profileSize = TieredBlobStorage.profileLimit - 1024
+    try s.write("profiles.json", bytes(profileSize, 5))
+    #expect(kv.data(forKey: "blob.profiles.json") == bytes(profileSize, 5))
     #expect(s.defaultsSizes().values.reduce(0, +) <= TieredBlobStorage.budget)
 }
 
@@ -163,7 +164,7 @@ private func blockedDir() -> FileBlobStorage {
 }
 
 @Test func migrationRespectsBudgetProfilesFirst() {
-    var vals: [String: Data] = ["blob.profiles.json": bytes(500_000)]
+    var vals: [String: Data] = ["blob.profiles.json": bytes(TieredBlobStorage.profileLimit - 1024)]
     for i in 0..<15 { vals["blob.progress-\(i).json"] = bytes(15_000) }
     let kv = MemoryKeyValueBlobs(vals)
     let (s, _, _) = tiered(kv)
@@ -327,6 +328,100 @@ private final class Evicted: @unchecked Sendable {
     #expect(m.failed.isEmpty)
     #expect(kv.data(forKey: "blob." + name) == book && kv.data(forKey: "blob.introdb-cache.json") == nil)
     #expect(d[0].read("introdb-cache.json") == cache && s.read("introdb-cache.json") == cache)
+}
+
+@Test func testBudgetBelowAppleWarning() {
+    #expect(TieredBlobStorage.budget <= 500 * 1024)
+    #expect(TieredBlobStorage.profileLimit + TieredBlobStorage.deviceLimit + TieredBlobStorage.othersBudget == TieredBlobStorage.budget)
+    #expect(TieredBlobStorage.generationsLimit <= TieredBlobStorage.profileLimit)
+    #expect(TieredBlobStorage.smallLimit <= TieredBlobStorage.othersBudget)
+}
+
+@Test func testEvictCachesKeepsUserAndReserved() throws {
+    let evicted = Evicted()
+    let kv = MemoryKeyValueBlobs()
+    let dir = FileBlobStorage(directory: tempDir())
+    let s = TieredBlobStorage(defaults: kv, directories: [dir], onCacheEvicted: { evicted.add($0) })
+    let book = "progress-\(UUID().uuidString).json"
+    try s.write(TieredBlobStorage.profileName, bytes(2000, 1))
+    try s.write(TieredBlobStorage.deviceName, bytes(300, 2))
+    try s.write(book, bytes(3000, 3))
+    try s.write("introdb-cache.json", noise(6000))
+    try s.write("failed_links.json", noise(2000))
+    #expect(s.evictCaches() == ["introdb-cache.json", "failed_links.json"])   // largest first
+    #expect(Set(evicted.names) == ["introdb-cache.json", "failed_links.json"])
+    for n in [TieredBlobStorage.profileName, TieredBlobStorage.deviceName, book] { #expect(kv.data(forKey: "blob." + n) != nil) }
+    for n in ["introdb-cache.json", "failed_links.json"] {
+        #expect(kv.data(forKey: "blob." + n) == nil)
+        #expect(s.read(n) != nil)                      // still readable from its file
+    }
+    #expect(s.evictCaches().isEmpty)
+}
+
+@Test func evictCachesLeavesCacheWithoutFileCopy() {
+    let cache = noise(4000)
+    let kv = MemoryKeyValueBlobs(["blob.introdb-cache.json": cache])
+    let s = TieredBlobStorage(defaults: kv, directories: [blockedDir()])
+    #expect(s.evictCaches().isEmpty)
+    #expect(kv.data(forKey: "blob.introdb-cache.json") == cache)
+}
+
+@Test func testReservedAndGenerationsAreNeverEvicted() throws {
+    let budget = TieredBlobStorage.othersBudget
+    let kv = MemoryKeyValueBlobs()
+    let s = TieredBlobStorage(defaults: kv, directories: [FileBlobStorage(directory: tempDir())])
+    let profile = TieredBlobStorage.profileLimit / 4
+    try s.write(TieredBlobStorage.profileName, noise(profile))
+    try s.write(TieredBlobStorage.profileName + ".1", noise(profile / 2))
+    try s.write(TieredBlobStorage.profileName + ".dates", noise(100))
+    try s.write(TieredBlobStorage.deviceName, noise(500))
+    let keep = [TieredBlobStorage.prefix + TieredBlobStorage.profileName, TieredBlobStorage.prefix + TieredBlobStorage.deviceName]
+        + TieredBlobStorage.generationKeys.values.filter { kv.data(forKey: $0) != nil }
+    #expect(keep.count >= 3)
+    let before = keep.map { kv.data(forKey: $0) }
+    // Fill the shared budget with caches, then force the write path to evict with a user data block.
+    let cacheSize = budget / 2
+    try s.write("introdb-cache.json", noise(cacheSize))
+    try s.write("failed_links.json", noise(budget - cacheSize))
+    try s.write("progress-\(UUID().uuidString).json", noise(TieredBlobStorage.smallLimit))
+    #expect(keep.map { kv.data(forKey: $0) } == before)
+    _ = s.evictCaches()
+    #expect(keep.map { kv.data(forKey: $0) } == before)
+    #expect(s.defaultsSizes().keys.contains(TieredBlobStorage.profileName))
+}
+
+@Test func testMoveToFilesDropsTombstonedEntry() throws {
+    let budget = TieredBlobStorage.othersBudget
+    let staleSize = 90 * 1024, otherSize = 50 * 1024, book = 60 * 1024
+    #expect(staleSize <= TieredBlobStorage.smallLimit && staleSize + otherSize + book > budget)
+    let kv = MemoryKeyValueBlobs()
+    let dir = FileBlobStorage(directory: tempDir())
+    let s = TieredBlobStorage(defaults: kv, directories: [dir])
+    let stale = noise(staleSize)
+    try s.write("introdb-cache.json", stale)
+    s.remove("introdb-cache.json")
+    kv.set(stale, forKey: "blob.introdb-cache.json")                // a removed blob's entry that came back
+    #expect(s.read("introdb-cache.json") == nil)
+    try s.write("failed_links.json", noise(otherSize))
+    try s.write("progress-\(UUID().uuidString).json", noise(book))
+    #expect(kv.data(forKey: "blob.introdb-cache.json") == nil)      // dropped like migrate()'s moved branch
+    #expect(s.read("introdb-cache.json") == nil)                    // the removal stays
+    #expect(s.defaultsSizes().values.reduce(0, +) <= budget)
+}
+
+@Test func testMoveToFilesParksUndecodableEntry() throws {
+    let budget = TieredBlobStorage.othersBudget
+    let rawSize = 90 * 1024, otherSize = 50 * 1024, book = 60 * 1024
+    #expect(rawSize <= TieredBlobStorage.smallLimit && rawSize + otherSize + book > budget)
+    let raw = Data([0xFF]) + noise(rawSize - 1)
+    let kv = MemoryKeyValueBlobs(["blob.introdb-cache.json": raw])
+    let dir = FileBlobStorage(directory: tempDir())
+    let s = TieredBlobStorage(defaults: kv, directories: [dir], decompress: { $0.first == 0xFF ? nil : $0 })
+    try s.write("failed_links.json", noise(otherSize))
+    try s.write("progress-\(UUID().uuidString).json", noise(book))
+    #expect(kv.data(forKey: "blob.introdb-cache.json") == nil)
+    #expect(dir.read("introdb-cache.json.defaults-raw") == raw)     // parked, not discarded
+    #expect(s.defaultsSizes().values.reduce(0, +) <= budget)
 }
 
 // MARK: TimedCache
