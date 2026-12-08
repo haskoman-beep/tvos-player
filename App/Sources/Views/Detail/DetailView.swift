@@ -34,6 +34,13 @@ struct DetailView: View {
     @State private var completeMarked = false
     /// The page was left before it was complete, so `detail.complete` would include the time spent elsewhere.
     @State private var leftBeforeComplete = false
+    /// W3-4 (fix round 1): the invisible target had the focus, and the user moved it away while it still stood.
+    /// The one-time move to the episode happens only while the focus never left the target.
+    @State private var quietTargetFocused = false
+    @State private var leftQuietTarget = false
+    /// `detail.complete` field `bewertung`: `neu` (definitive MDBList answer), `alt` (stored values after a timeout,
+    /// error or pause), `keine` (no key, or nothing stored).
+    @State private var ratingsKind = "keine"
     @State private var ratings: ExternalRatings?
     /// Beste Technik-Werte über die Quellen (Qualitätszeile nach Einstellungen in `techBadges`, Welle E-a).
     @State private var best: DetailQuality?
@@ -64,7 +71,8 @@ struct DetailView: View {
     @State private var infoHeight: CGFloat = 0
     /// Startfokus auf der Hauptaktion, nicht auf der (darüber liegenden) Beschreibung.
     /// W3-4: `pending` = the invisible target that holds the focus while a series waits for its episodes.
-    enum Focus: Hashable { case play, best, episode(String), overview, pending }
+    /// Fix round 1: `trailer` tagged, so a focus on it is never taken for "nothing focused".
+    enum Focus: Hashable { case play, best, episode(String), overview, pending, trailer }
     @FocusState private var focus: Focus?
     /// Fokusziel mit Staffel (nil = Film bzw. keine Folgen) und Folgen-ID zum Hinscrollen.
     struct FocusTarget {
@@ -178,7 +186,15 @@ struct DetailView: View {
             }
         }
         .task { await load() }
+        // Fix round 1: the entry focus runs beside the loading (its sleeps never hold a request back); it starts when
+        // the page has its main action (movie button, or a series' episodes).
+        .task(id: entryReady) { await entryFocus() }
         .onChange(of: stages) { noteStages() }
+        .onChange(of: focus) { old, new in
+            if new == .pending { quietTargetFocused = true }
+            // A move while the target still stands is the user's; its removal (episodes came) is not.
+            if old == .pending, let new, new != .pending, stages.needsQuietTarget { leftQuietTarget = true }
+        }
         // Wave F-p: a part that never arrives (no TMDB key, no sources): the line comes after 10 s with „–“.
         .task {
             try? await Task.sleep(for: .milliseconds(DetailLoadTimeline.giveUpMilliseconds))
@@ -288,11 +304,11 @@ struct DetailView: View {
     /// loads only what is still missing; each answer goes into the page at once.
     private func load() async {
         if !staged { stageZero() }
-        await entryFocus()
         if stages.id == .pending {
             let id = await model.imdbID(for: item)
-            // A lookup cut off by leaving the page is no "not found"; the next appearance asks again.
-            if id == nil, Task.isCancelled { return }
+            // A lookup cut off by leaving the page is no "not found"; and a page already popped must not open the
+            // source list for a kept press (W3-3). The next appearance asks again (ID cache).
+            if Task.isCancelled { return }
             if stages.id == .pending {
                 if let id {
                     stages.id = .known(id)
@@ -335,8 +351,6 @@ struct DetailView: View {
         guard !stages.baseSettled else { return }
         let b = await model.baseMeta(type: metaType, imdb: id)
         guard !stages.baseSettled else { return }
-        // W3-4: the focus moves to the episode only if it still sat on the invisible target (before it goes away).
-        let held = focusIsFree
         baseHeld = b
         stages.settleBase(meta: b, catalogType: item.type)
         if !fullMerged, let m = MetaImageChoice.merge(base: b, addon: nil, localized: extra, preferAddonImages: addonImagesOn) {
@@ -345,7 +359,6 @@ struct DetailView: View {
         markLoad(.base)
         if stages.isSeries == false { startTech(id) }
         chooseSeasonIfReady()
-        await entryFocus(held: held)
     }
 
     /// Stage 1: TMDB texts in the profile language (age rating, cast, trailer); merged with Cinemeta if it is there.
@@ -382,19 +395,21 @@ struct DetailView: View {
         }
     }
 
-    /// Stage 2: MDBList. Only a definitive answer (or no key) settles the ratings; a timeout, error or pause shows
-    /// the stored values and is asked again on the next appearance.
+    /// Stage 2: MDBList. Any answer settles the ratings; a timeout, error or pause shows the stored values.
     private func loadRatings(_ id: String) async {
         guard !stages.ratingsSettled else { return }
         let a = await model.ratingsAnswer(imdb: id, series: isSeries)
+        // Fix round 1 (ruling): every answer not cut off by leaving the page settles the ratings; RatingsStore keeps
+        // `definitive` for its own cache. The metric field `bewertung` tells fresh from stored values.
+        if Task.isCancelled, a?.definitive != true { return }
         guard !stages.ratingsSettled else { return }
         if let r = a?.ratings { ratings = r }
         markLoad(.ratings)   // Wave 0: ratings answered (or known to be missing)
-        if a == nil || a?.definitive == true {
-            stages.ratingsSettled = true
-        } else {
+        if let a, !a.definitive {
             RemoteLog.info("detail", "Bewertungen ohne gültige Antwort (Zeitgrenze, Fehler oder Pause)")
         }
+        ratingsKind = a.map { $0.definitive ? "neu" : ($0.ratings != nil ? "alt" : "keine") } ?? "keine"
+        stages.ratingsSettled = true
         if certification != nil || ratings?.certification != nil
             || !model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings).isEmpty {
             logFirstBadges("Bewertungen")
@@ -418,23 +433,30 @@ struct DetailView: View {
         season = playbackFocusTarget().season ?? imdb.flatMap { model.progress.latest(forItem: $0)?.season } ?? seasons.first ?? 1
     }
 
-    /// The focus may still be moved by the entry: nothing, the invisible target or the description has it (a
-    /// series also on its first episode, which the default focus may have picked).
+    /// The page has its main action: a movie's button, or a series' episodes (`.task(id:)` of the entry focus).
+    private var entryReady: Bool { stages.showsEpisodes || (stages.isSeries == false && stages.moviePlay != .none) }
+
+    /// The entry may still move the focus. Fix round 1 (W3-4): once the invisible target had the focus, only while
+    /// the user never moved it away (its removal leaves the focus nil or wherever the system put it). Otherwise only
+    /// when nothing has the focus, or the default focus sits on a series' first episode; a movie also from the
+    /// description (old rule).
     private var focusIsFree: Bool {
-        focus == nil || focus == .pending || focus == .overview || (isSeries && focus == .play)
+        if quietTargetFocused { return !leftQuietTarget }
+        return focus == nil || focus == .pending || (isSeries ? focus == .play : focus == .overview)
     }
 
     /// Entry focus, exactly once per page: a movie from stage 0 (its button is there at once), a series when its
-    /// episodes come. Not again on a return. `held`: `focusIsFree` taken before the invisible target went away.
-    private func entryFocus(held: Bool? = nil) async {
-        guard !didInitialFocus else { return }
-        guard stages.showsEpisodes || (stages.isSeries == false && stages.moviePlay != .none) else { return }
+    /// episodes come. Not again on a return.
+    private func entryFocus() async {
+        guard !didInitialFocus, entryReady else { return }
         didInitialFocus = true
-        let free = held ?? focusIsFree
         try? await Task.sleep(for: .milliseconds(50))
         guard !Task.isCancelled else { return }
         entryFocusAt = Date()
-        guard free || focusIsFree else { return }
+        guard focusIsFree else {
+            RemoteLog.info("fokus", "Detail Eintritt: Fokus bleibt (vom Nutzer bewegt)")
+            return
+        }
         if isSeries, seasons.isEmpty {
             // Cinemeta failed: no episode to go to. The invisible target is gone; the description or the empty
             // state's anchor takes the focus.
@@ -468,7 +490,8 @@ struct DetailView: View {
             completeMarked = true
             markLoad(.complete)
             if !leftBeforeComplete, let up = StartTiming.ms(appearedUptime, ProcessInfo.processInfo.systemUptime) {
-                RemoteLog.metric(.detailComplete, ms: up, fields: ["art": art, "cache": metaFromCache ? "ja" : "nein"])
+                RemoteLog.metric(.detailComplete, ms: up, fields: ["art": art, "cache": metaFromCache ? "ja" : "nein",
+                                                                   "bewertung": ratingsKind])
             }
             logLook()
         }
@@ -743,6 +766,7 @@ struct DetailView: View {
             ThemeButtonLabel(trailerLoading ? "Trailer wird geladen …" : "Trailer", symbol: "film")
         }
         .buttonStyle(ThemeButton(.secondary))
+        .focused($focus, equals: .trailer)
     }
 
     /// Trailer im eigenen Player: zuerst trailerio.cc (direkte Datei in Profilsprache), sonst YouTube-Adresse über Innertube;

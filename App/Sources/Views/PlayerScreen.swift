@@ -53,8 +53,11 @@ struct PlayerScreen: View {
     @State private var session: ProfileScope?
 
     /// W3 (review focus 5): a movie pressed on the detail page before its meta came has no runtime in the request;
-    /// the merged meta, cached by then, gives it, so the placeholder check (`isPlaceholderVideo`) stays on.
-    private var expectedRuntime: Double? {
+    /// the merged meta, cached by then, gives it, so the placeholder check (`isPlaceholderVideo`) stays on. Taken
+    /// once when the backend is made (fix round 1: never changes during playback).
+    @State private var expectedRuntime: Double?
+
+    private func lookUpRuntime() -> Double? {
         if let r = request.runtimeMinutes { return r }
         guard !isTrailer, request.type == "movie" else { return nil }
         return parseRuntimeMinutes(model.cachedMeta(type: "movie", imdb: request.id, log: false)?.runtime)
@@ -129,6 +132,7 @@ struct PlayerScreen: View {
             if !isTrailer { extras.attach(model: model, request: request, links: sideLinks?.closing { tracksOpen = false; sideExit = $0 }) }   // Wave P-b
             guard backend == nil else { return }
             session = model.scopes.current   // Task 3.1: before the backend, so the controls see it from the start
+            expectedRuntime = lookUpRuntime()
             do { let b = try AetherBackend(); NowPlayingBridge.stage(b, request: request, skipSeconds: model.profile.player.remoteSkipSeconds); backend = b } catch { initError = "Player-Start fehlgeschlagen: \(error)"; RemoteLog.error("player", initError ?? "") }
         }
         // Task 5.3: every badge in the player (control bar, track panel cover, side panel) draws `logos` as
