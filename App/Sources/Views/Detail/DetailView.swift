@@ -192,8 +192,9 @@ struct DetailView: View {
         .onChange(of: stages) { noteStages() }
         .onChange(of: focus) { old, new in
             if new == .pending { quietTargetFocused = true }
-            // A move while the target still stands is the user's; its removal (episodes came) is not.
-            if old == .pending, let new, new != .pending, stages.needsQuietTarget { leftQuietTarget = true }
+            // A move while the target still stands is the user's, also onto an untagged card (focus nil, e.g. cast
+            // or studios); its removal (episodes came, `needsQuietTarget` already false) is not.
+            if old == .pending, new != .pending, stages.needsQuietTarget { leftQuietTarget = true }
         }
         // Wave F-p: a part that never arrives (no TMDB key, no sources): the line comes after 10 s with „–“.
         .task {
