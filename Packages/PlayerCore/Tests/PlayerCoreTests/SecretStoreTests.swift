@@ -439,3 +439,57 @@ private func contains(_ d: Data, _ text: String) -> Bool { d.range(of: Data(text
     #expect(list[0].apiKeys[LogSignature.secretKey] == "log-v2")  // from v2
     #expect(list[1].apiKeys["mdblist"] == "md-77")                // no v2 entry: stage 1 fills
 }
+
+/// Final review F2: a profile v2 has seen once carries the marker; when every secret of it was removed in this build
+/// (no v2 entry left), recovery still does not bring the frozen stage-1 copies back.
+@Test func recoverySkipsStageOneForMigratedProfileWithoutSecrets() throws {
+    let secrets = MemorySecretStore()
+    let s = v2Stored()
+    SecretMigration.copyIntoStore(profiles: s.profiles, store: secrets)   // stage 1 as build 346 left it
+    var snapshot: SecretSnapshot = [:]
+    #expect(SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets))
+    #expect(secrets.get(SecretNames.v2Migrated, profile: s.profiles[0].id) == "1")
+    // Every secret of profile 0 removed in this build: v2 holds nothing for it, stage 1 still has all.
+    var cleared = s.profiles; cleared[0].apiKeys = [:]; cleared[0].syncTokens = [:]
+    #expect(SecretMigration.mirrorV2(&snapshot, to: cleared, store: secrets))
+    #expect(SecretMigration.v2Snapshot(stored: [cleared[0]], store: secrets)[cleared[0].id] == [:])
+    var list = SecretMigration.stripped(s.profiles)
+    SecretMigration.hydrate(&list, store: secrets)
+    #expect(SecretMigration.fillMissingFromStageOne(&list, store: secrets) == 0)
+    #expect(list[0].apiKeys.isEmpty && list[0].syncTokens.isEmpty)
+    #expect(list[1].apiKeys["mdblist"] == "md-77")   // from v2
+    // A profile v2 never saw (no marker) is filled from stage 1 as before.
+    let fresh = MemorySecretStore()
+    SecretMigration.copyIntoStore(profiles: s.profiles, store: fresh)
+    var plain = SecretMigration.stripped(s.profiles)
+    #expect(SecretMigration.fillMissingFromStageOne(&plain, store: fresh) == 4)
+    #expect(plain[0].apiKeys["tmdb"] == "k-123" && plain[1].apiKeys["mdblist"] == "md-77")
+    // Deleting the profile removes the marker too.
+    try secrets.removeAll(profile: s.profiles[0].id)
+    #expect(secrets.get(SecretNames.v2Migrated, profile: s.profiles[0].id) == nil)
+}
+
+/// Final review F2: the marker is bookkeeping, never a secret: not in snapshots, entries, hydrate, the gate or backups.
+@Test func migrationMarkerIsNeverASecret() throws {
+    let secrets = MemorySecretStore()
+    var s = v2Stored()
+    var snapshot: SecretSnapshot = [:]
+    #expect(SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets))
+    // A profile created later is marked once its secrets are mirrored.
+    var third = Profile.makeDefault(name: "Drittes"); third.apiKeys = ["torbox": "tb-1"]
+    s.profiles.append(third)
+    #expect(SecretMigration.mirrorV2(&snapshot, to: s.profiles, store: secrets))
+    for p in s.profiles { #expect(secrets.get(SecretNames.v2Migrated, profile: p.id) == "1") }
+    let marker = SecretNames.v2Migrated
+    #expect(!snapshot.values.contains { $0[marker] != nil })
+    #expect(!SecretMigration.v2Snapshot(stored: s.profiles, store: secrets).values.contains { $0[marker] != nil })
+    var back = SecretMigration.stripped(s.profiles)
+    #expect(SecretMigration.hydrate(&back, store: secrets) == 5)   // tmdb, log, trakt, mdblist, torbox
+    #expect(back == s.profiles)
+    #expect(SecretMigration.restorable(s.profiles, store: secrets))
+    for p in back { #expect(SecretMigration.entries(of: p)[marker] == nil && p.apiKeys["migrated"] == nil) }
+    let restored = Backup(profiles: s).withoutSecrets().profiles.keepingSecrets(from: s.profiles, store: secrets).profiles
+    let texts = [try Backup(profiles: s).encoded(), try Backup(profiles: s).withoutSecrets().encoded(),
+                 try JSONEncoder().encode(restored), try JSONEncoder().encode(s)]
+    for t in texts { #expect(!String(decoding: t, as: UTF8.self).contains("migrated")) }
+}

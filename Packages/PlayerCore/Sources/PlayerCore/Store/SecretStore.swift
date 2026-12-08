@@ -55,6 +55,9 @@ public enum SecretNames {
     /// Build 346 (stage 1) deletes `key.*`/`token.*` entries its profiles lack, but never reads or deletes these.
     public static func v2Key(_ k: String) -> String { "v2.key." + k }
     public static func v2Token(_ s: String) -> String { "v2.token." + s }
+    /// Final review F2: per-profile marker (value "1") once the profile's secrets were mirrored to v2 the first time.
+    /// Bookkeeping, never a secret: no snapshot, entry list, backup or export holds it; `removeAll` deletes it.
+    public static let v2Migrated = "v2.migrated"
 }
 
 /// What the store holds per profile: entry name → value. Used to find changed and removed entries on save.
@@ -226,6 +229,7 @@ extension SecretMigration {
         for p in profiles {
             ids.insert(p.id)
             let want = v2Entries(of: p)
+            let seen = snapshot[p.id] != nil
             var have = snapshot[p.id] ?? [:]
             for name in Set(want.keys).union(have.keys) where have[name] != want[name] {
                 let value = want[name]
@@ -237,6 +241,8 @@ extension SecretMigration {
                 }
             }
             snapshot[p.id] = have
+            // A profile new to the bookkeeping (created or restored since the start) is marked once v2 holds it.
+            if !seen { markMigrated(p.id, snapshot: have, store: store) }
         }
         for id in snapshot.keys where !ids.contains(id) {
             if (try? store.removeAll(profile: id)) != nil { snapshot[id] = nil }
@@ -255,7 +261,15 @@ extension SecretMigration {
     /// The gate at start, against the store itself.
     public static func v2Complete(_ profiles: [Profile], store: SecretStore) -> Bool { restorable(profiles, store: store) }
 
-    /// Recovery (fix round 1, ruling): fills gaps from the stage-1 names only for a profile without any v2 entry.
+    /// Final review F2: writes the profile's marker once every v2 entry of it is confirmed (`snapshot` without an
+    /// unknown entry); a failed write is tried again at the next start. Reads first, so a start writes nothing new.
+    static func markMigrated(_ id: UUID, snapshot: [String: String], store: SecretStore) {
+        guard !snapshot.values.contains(unknownEntry), store.get(SecretNames.v2Migrated, profile: id) != "1" else { return }
+        try? store.set("1", name: SecretNames.v2Migrated, profile: id)
+    }
+
+    /// Recovery (fix round 1, ruling): fills gaps from the stage-1 names only for a profile v2 never saw: no v2 entry
+    /// and no marker (final review F2: a profile whose secrets were all removed in this build has no v2 entry left).
     /// Stage-1 entries are frozen copies since this build; for a profile v2 knows, a key or login missing there was
     /// removed on purpose and must not come back. Returns the number of values filled.
     @discardableResult
@@ -263,7 +277,8 @@ extension SecretMigration {
         var n = 0
         for i in profiles.indices {
             let id = profiles[i].id
-            guard !v2Names.contains(where: { store.get($0, profile: id) != nil }) else { continue }
+            guard store.get(SecretNames.v2Migrated, profile: id) == nil,
+                  !v2Names.contains(where: { store.get($0, profile: id) != nil }) else { continue }
             var one = [profiles[i]]
             n += fillMissing(&one, store: store)
             profiles[i] = one[0]
@@ -276,6 +291,7 @@ extension SecretMigration {
     public static func alignV2(_ profiles: [Profile], snapshot: inout SecretSnapshot, store: SecretStore) -> Bool {
         snapshot = v2Snapshot(stored: profiles, store: store)
         let mirrored = mirrorV2(&snapshot, to: profiles, store: store)
+        for p in profiles { markMigrated(p.id, snapshot: snapshot[p.id] ?? [:], store: store) }
         return mirrored && v2Complete(profiles, store: store)
     }
 }
