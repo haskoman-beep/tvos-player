@@ -237,3 +237,24 @@ private func keyedProfile(_ name: String) -> Profile {
         #expect(!t.contains("RT1-nuvio-refresh"))
     }
 }
+
+/// Wave 2 task 6 (ruling R3: `makeBackup` lives in the App; this is its PlayerCore part): profiles loaded stripped and
+/// hydrated from v2 still give a sealed backup with the keys, the plain export still holds none.
+@Test func backupOfHydratedProfilesKeepsSecretsOnlyWhenSealed() throws {
+    let secrets = MemorySecretStore()
+    var s = StoredProfiles.makeDefault()
+    s.profiles[0].apiKeys = ["tmdb": "k-123"]
+    s.profiles[0].syncTokens = ["trakt": SyncToken(accessToken: "AT-backup-7", refreshToken: "RT-backup-7")]
+    var snapshot: SecretSnapshot = [:]
+    #expect(SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets))
+    let store = ProfileStore(directory: tempDir())
+    try store.save(s, stripSecrets: true)
+    var loaded = store.load().profiles
+    #expect(!String(decoding: try JSONEncoder().encode(loaded), as: UTF8.self).contains("k-123"))
+    SecretMigration.hydrate(&loaded.profiles, store: secrets)
+    let full = Backup(profiles: loaded)
+    let sealed = String(decoding: try full.encoded(), as: UTF8.self)
+    #expect(sealed.contains("k-123") && sealed.contains("AT-backup-7"))
+    let plain = String(decoding: try full.withoutSecrets().encoded(), as: UTF8.self)
+    #expect(!plain.contains("k-123") && !plain.contains("AT-backup-7"))
+}

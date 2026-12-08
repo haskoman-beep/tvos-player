@@ -205,3 +205,145 @@ private func secretProfile() -> Profile {
     _ = try SecretMigration.mirror(from: SecretMigration.snapshot([changed]), to: [], store: store)
     #expect(sessions.load() == session)
 }
+
+// MARK: Wave 2 task 6: keys and logins only in the Keychain (v2 names)
+
+private let traktAccess = "AT-trakt-0042"
+
+private func v2Stored() -> StoredProfiles {
+    var s = StoredProfiles.makeDefault()
+    s.profiles[0].apiKeys = ["tmdb": "k-123", LogSignature.secretKey: "log-v2"]
+    s.profiles[0].syncTokens = ["trakt": SyncToken(accessToken: traktAccess, refreshToken: "RT-trakt-0042",
+                                                   expiresAt: Date(timeIntervalSince1970: 2_000_000_000))]
+    var second = Profile.makeDefault(name: "Zweites")
+    second.apiKeys = ["mdblist": "md-77"]
+    s.profiles.append(second)
+    return s
+}
+
+private func v2Tiered() -> (ProfileStore, MemoryKeyValueBlobs, [URL]) {
+    let kv = MemoryKeyValueBlobs()
+    let urls = [tempDir(), tempDir()]
+    let t = TieredBlobStorage(defaults: kv, directories: urls.map { FileBlobStorage(directory: $0) })
+    return (ProfileStore(storage: t), kv, urls)
+}
+
+/// Every stored byte: all UserDefaults entries and every file in every folder.
+private func allStoredBytes(_ kv: MemoryKeyValueBlobs, _ urls: [URL]) throws -> [(String, Data)] {
+    var out = kv.keys(withPrefix: "").map { ($0, kv.data(forKey: $0) ?? Data()) }
+    for u in urls {
+        for f in try FileManager.default.contentsOfDirectory(at: u, includingPropertiesForKeys: nil) {
+            out.append((f.lastPathComponent, try Data(contentsOf: f)))
+        }
+    }
+    return out
+}
+
+private func contains(_ d: Data, _ text: String) -> Bool { d.range(of: Data(text.utf8)) != nil }
+
+@Test func testSavedBytesContainNoSecret() throws {
+    let secrets = MemorySecretStore()
+    let s = v2Stored()
+    let (store, kv, urls) = v2Tiered()
+    let t = Date(timeIntervalSince1970: 1_700_000_000)
+    // As build 346 left it: plain profiles, rotated into both generations.
+    try store.save(s, now: t)
+    var older = s; older.profiles[0].name = "Vorher"
+    try store.save(older, now: t.addingTimeInterval(1))
+    try store.save(s, now: t.addingTimeInterval(700))
+    #expect(try allStoredBytes(kv, urls).contains { contains($0.1, "k-123") })
+    // This build: v2 confirmed → the first stripped save (rotation due) rewrites main block and generations.
+    var snapshot: SecretSnapshot = [:]
+    let ok = SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets)
+    #expect(ok)
+    var changed = s; changed.profiles[0].name = "Danach"
+    try store.save(changed, now: t.addingTimeInterval(1400), stripSecrets: ok)
+    let bytes = try allStoredBytes(kv, urls)
+    #expect(bytes.contains { $0.0.hasPrefix("profilegen.") } && bytes.contains { $0.0 == "profiles.json.2" })
+    for (name, d) in bytes {
+        #expect(!contains(d, "k-123"), "tmdb key in \(name)")
+        #expect(!contains(d, traktAccess), "Trakt token in \(name)")
+        #expect(!contains(d, "md-77") && !contains(d, "log-v2"), "secret in \(name)")
+    }
+    // The values are in the store under v2 names; stage-1 names stay untouched.
+    let id = s.profiles[0].id
+    #expect(secrets.get(SecretNames.v2Key("tmdb"), profile: id) == "k-123")
+    #expect(secrets.get(SecretNames.apiKey("tmdb"), profile: id) == nil)
+    #expect(SecretMigration.decode(secrets.get(SecretNames.v2Token("trakt"), profile: id) ?? "")?.accessToken == traktAccess)
+}
+
+@Test func testHydrateRestoresAfterReload() throws {
+    let secrets = MemorySecretStore()
+    let s = v2Stored()
+    let (store, _, _) = v2Tiered()
+    var snapshot: SecretSnapshot = [:]
+    try store.save(s, stripSecrets: SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets))
+    guard case .loaded(let loaded, let report) = ProfileStore(storage: store.storage).loadResult() else {
+        Issue.record("expected .loaded"); return
+    }
+    #expect(report.isEmpty)
+    #expect(loaded.profiles.allSatisfy { $0.syncTokens.isEmpty && SecretMigration.v2Entries(of: $0).isEmpty })
+    var list = loaded.profiles
+    #expect(SecretMigration.hydrate(&list, store: secrets) == 4)
+    #expect(list == s.profiles)
+    #expect(SecretMigration.hydrate(&list, store: secrets) == 0)
+}
+
+/// Downgrade to build 346: its start runs `copyIntoStore` (stage 1) on the stripped profiles. It deletes its own
+/// entries, never the v2 ones; the next forward install gets every value back.
+@Test func testDowngradeCannotDeleteV2() throws {
+    let secrets = MemorySecretStore()
+    let s = v2Stored()
+    SecretMigration.copyIntoStore(profiles: s.profiles, store: secrets)   // stage 1 as build 346 left it
+    var snapshot: SecretSnapshot = [:]
+    #expect(SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets))
+    let v2Before = SecretMigration.v2Snapshot(stored: s.profiles, store: secrets)
+    let stripped = SecretMigration.stripped(s.profiles)
+    #expect(SecretMigration.copyIntoStore(profiles: stripped, store: secrets) == 4)   // build 346 deletes stage 1
+    #expect(secrets.get(SecretNames.apiKey("tmdb"), profile: s.profiles[0].id) == nil)
+    #expect(SecretMigration.v2Snapshot(stored: s.profiles, store: secrets) == v2Before)
+    // Build 346's write rule after a save (stage-1 snapshot) leaves v2 alone as well.
+    _ = try SecretMigration.mirror(from: SecretMigration.snapshot(s.profiles), to: stripped, store: secrets)
+    #expect(SecretMigration.v2Snapshot(stored: s.profiles, store: secrets) == v2Before)
+    // Forward again.
+    var list = stripped
+    SecretMigration.hydrate(&list, store: secrets)
+    #expect(list == s.profiles)
+}
+
+@Test func testStripWaitsForCompleteKeychain() throws {
+    let secrets = MemorySecretStore()
+    secrets.failsWriting = [SecretNames.v2Key("mdblist")]
+    let s = v2Stored()
+    let (store, kv, urls) = v2Tiered()
+    var snapshot: SecretSnapshot = [:]
+    let ok = SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets)
+    #expect(!ok)
+    #expect(!SecretMigration.v2Complete(s.profiles, store: secrets))
+    try store.save(s, stripSecrets: ok)
+    let main = try #require(kv.data(forKey: "blob.profiles.json"))
+    #expect(contains(main, "md-77") && contains(main, "k-123") && contains(main, traktAccess))
+    #expect(try allStoredBytes(kv, urls).filter { $0.0 == "profiles.json" }.allSatisfy { contains($0.1, "md-77") })
+    // The Keychain works again: the next save mirrors the missing entry and may strip.
+    secrets.failsWriting = []
+    #expect(SecretMigration.mirrorV2(&snapshot, to: s.profiles, store: secrets))
+    #expect(SecretMigration.v2Complete(s.profiles, store: secrets))
+}
+
+/// A removal that fails is retried: the entry is marked unknown, so a later deletion still reaches the store.
+@Test func v2MirrorRetriesFailedEntries() throws {
+    let secrets = MemorySecretStore()
+    var p = v2Stored().profiles[0]
+    var snapshot: SecretSnapshot = [:]
+    #expect(SecretMigration.mirrorV2(&snapshot, to: [p], store: secrets))
+    secrets.failsWriting = [SecretNames.v2Key("tmdb")]
+    p.apiKeys["tmdb"] = "k-neu"
+    #expect(!SecretMigration.mirrorV2(&snapshot, to: [p], store: secrets))
+    secrets.failsWriting = []
+    p.apiKeys["tmdb"] = nil
+    #expect(SecretMigration.mirrorV2(&snapshot, to: [p], store: secrets))
+    #expect(secrets.get(SecretNames.v2Key("tmdb"), profile: p.id) == nil)
+    // A deleted profile loses its v2 entries.
+    #expect(SecretMigration.mirrorV2(&snapshot, to: [], store: secrets))
+    #expect(secrets.count(profile: p.id) == 0)
+}

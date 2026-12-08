@@ -165,22 +165,29 @@ public final class ProfileStore: @unchecked Sendable {
         var d = dates(); d["unreadable"] = now; writeDates(d)
     }
 
-    public func save(_ s: StoredProfiles, now: Date = Date()) throws {
+    /// Wave 2 task 6: `stripSecrets` (only when the Keychain confirmed every secret under v2 names) writes the
+    /// profiles without the known API keys and logins (`StoredProfiles.strippingSecrets`), and a rotation due now
+    /// moves stripped copies into the generations, so plain copies from before leave `.1` and `.2` at the first
+    /// rotation (normal saving, at most `rotationInterval` after the last one).
+    public func save(_ s: StoredProfiles, now: Date = Date(), stripSecrets: Bool = false) throws {
+        let s = stripSecrets ? s.strippingSecrets() : s
         let data = try JSONEncoder().encode(s)
-        rotateIfDue(replacing: s, now: now)
+        rotateIfDue(replacing: s, now: now, stripSecrets: stripSecrets)
         try storage.write(Self.name, data)
     }
 
     /// Phase 0a (finding 5): deletes a profile in the safe order. The profiles without it are saved first; only when
     /// that went through, its blocks in `blocks` are removed. A failed save throws and leaves everything as it was.
     /// The last profile cannot be deleted (`StoreError.lastProfile`); an unknown ID changes nothing.
-    public func delete(profile id: UUID, from s: StoredProfiles, blocks: BlobStorage) throws -> (profiles: StoredProfiles, removed: [String]) {
+    /// Wave 2 task 6: `stripSecrets` as in `save`; the returned profiles keep their secrets (memory stays hydrated).
+    public func delete(profile id: UUID, from s: StoredProfiles, blocks: BlobStorage,
+                       stripSecrets: Bool = false) throws -> (profiles: StoredProfiles, removed: [String]) {
         guard s.profiles.contains(where: { $0.id == id }) else { return (s, []) }
         var next = s
         next.profiles.removeAll { $0.id == id }
         guard !next.profiles.isEmpty else { throw StoreError.lastProfile }
         if next.activeProfileID == id { next.activeProfileID = next.profiles.first?.id }
-        try save(next)
+        try save(next, stripSecrets: stripSecrets)
         return (next, ProfileBlocks.remove(profile: id, from: blocks))
     }
 
@@ -234,7 +241,7 @@ public final class ProfileStore: @unchecked Sendable {
     /// within `rotationInterval` after the last rotation or when the clock went back before it, and while an
     /// unreadable set-aside is newer than `.1` and younger than `freezeInterval`.
     /// Failures here never block the save itself.
-    func rotateIfDue(replacing new: StoredProfiles, now: Date) {
+    func rotateIfDue(replacing new: StoredProfiles, now: Date, stripSecrets: Bool = false) {
         guard let cur = storage.read(Self.name) else { return }
         var d = dates()
         let old1 = storage.read(Self.generation1)
@@ -245,10 +252,20 @@ public final class ProfileStore: @unchecked Sendable {
         // Decoded only when a rotation is due (at most once per interval).
         guard let old = try? Self.decode(cur), old != new else { return }
         if let old1, old1 != cur {
-            if (try? storage.write(Self.generation2, old1)) != nil { d["2"] = d["1"] }
+            let g2 = stripSecrets ? Self.strippedCopy(old1) : old1
+            if (try? storage.write(Self.generation2, g2)) != nil { d["2"] = d["1"] }
         }
-        if (try? storage.write(Self.generation1, cur)) != nil { d["1"] = now }
+        let g1 = stripSecrets ? Self.strippedCopy(cur, decoded: old) : cur
+        if (try? storage.write(Self.generation1, g1)) != nil { d["1"] = now }
         writeDates(d)
+    }
+
+    /// Wave 2 task 6: a generation without secrets. Bytes that hold none (or cannot be read) stay as they are.
+    static func strippedCopy(_ data: Data, decoded: StoredProfiles? = nil) -> Data {
+        guard let s = decoded ?? (try? decode(data)) else { return data }
+        let stripped = s.strippingSecrets()
+        guard stripped != s, let out = try? JSONEncoder().encode(stripped) else { return data }
+        return out
     }
 
     /// Unreadable state → `profiles.json.unreadable.bak` (`profiles.json` itself stays untouched anyway). The date

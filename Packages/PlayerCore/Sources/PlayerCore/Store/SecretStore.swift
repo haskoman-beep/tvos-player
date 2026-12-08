@@ -12,8 +12,15 @@ public protocol SecretStore: Sendable {
 public final class MemorySecretStore: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [UUID: [String: String]] = [:]
+    private var failing: Set<String> = []
 
     public init() {}
+
+    /// Tests: writing (or deleting) an entry with one of these names throws, as a refusing Keychain would.
+    public var failsWriting: Set<String> {
+        get { lock.withLock { failing } }
+        set { lock.withLock { failing = newValue } }
+    }
 
     public func get(_ name: String, profile: UUID) -> String? {
         lock.lock(); defer { lock.unlock() }
@@ -22,6 +29,7 @@ public final class MemorySecretStore: SecretStore, @unchecked Sendable {
 
     public func set(_ value: String?, name: String, profile: UUID) throws {
         lock.lock(); defer { lock.unlock() }
+        if failing.contains(name) { throw MemorySecretStoreError.refused(name) }
         if let value, !value.isEmpty { values[profile, default: [:]][name] = value } else { values[profile]?[name] = nil }
     }
 
@@ -37,10 +45,16 @@ public final class MemorySecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
+public enum MemorySecretStoreError: Error, Equatable { case refused(String) }
+
 /// Entry names in the store: `key.<apiKeys name>` and `token.<service>` (the token as JSON).
 public enum SecretNames {
     public static func apiKey(_ k: String) -> String { "key." + k }
     public static func token(_ s: String) -> String { "token." + s }
+    /// Wave 2 task 6 (W2-1 A): own name space for the only copy of the secrets once `profiles.json` is stripped.
+    /// Build 346 (stage 1) deletes `key.*`/`token.*` entries its profiles lack, but never reads or deletes these.
+    public static func v2Key(_ k: String) -> String { "v2.key." + k }
+    public static func v2Token(_ s: String) -> String { "v2.token." + s }
 }
 
 /// What the store holds per profile: entry name → value. Used to find changed and removed entries on save.
@@ -131,5 +145,125 @@ public enum SecretMigration {
         }
         for id in old.keys where new[id] == nil { try store.removeAll(profile: id) }
         return new
+    }
+}
+
+/// Wave 2 task 6 (2.4a, SEC-04, user decision W2-1 A): API keys and sync logins only in the Keychain.
+/// - The bytes written to storage are `stripped` (the known API keys and every login out); the profiles in memory stay
+///   hydrated, so clients, token renewal, the sealed backup and the phone page keep the real values.
+/// - The values live under `v2.*` names (`mirrorV2`), which build 346 never touches: after a downgrade it runs
+///   without keys (and deletes its own stage-1 entries), and the next forward install gets everything back
+///   through `hydrate`. Stage-1 names are left to build 346 (read only, on recovery, through `fillMissing`).
+/// - Gate: a save is stripped only when the store confirmed every v2 entry of every profile (each write is read
+///   back). Otherwise the plain text stays: a failing Keychain never costs a value.
+extension SecretMigration {
+    /// Marks a snapshot entry whose write failed: never equal to a wanted value, so the next mirror writes or
+    /// deletes it again.
+    static let unknownEntry = "\u{0}unknown"
+
+    /// The secrets `stripped` takes out of a profile, as v2 store entries (empty keys left out).
+    public static func v2Entries(of p: Profile) -> [String: String] {
+        var e: [String: String] = [:]
+        for k in knownKeys { if let v = p.apiKeys[k], !v.isEmpty { e[SecretNames.v2Key(k)] = v } }
+        for (s, t) in p.syncTokens { if let j = encode(t) { e[SecretNames.v2Token(s)] = j } }
+        return e
+    }
+
+    /// All v2 entry names worth checking for a profile.
+    static func v2Names(of p: Profile) -> Set<String> {
+        Set(knownKeys.map(SecretNames.v2Key)).union(Set(p.syncTokens.keys).union(knownTokens).map(SecretNames.v2Token))
+    }
+
+    /// The profiles as they go to storage: the known API keys and all logins out, everything else unchanged.
+    public static func stripped(_ profiles: [Profile]) -> [Profile] {
+        profiles.map { p in
+            var p = p
+            for k in knownKeys { p.apiKeys[k] = nil }
+            p.syncTokens = [:]
+            return p
+        }
+    }
+
+    /// After a load: fills the known API keys and logins a profile lacks from `v2.*`. A value the profile holds stays
+    /// (it was written in plain text, e.g. by build 346 after a downgrade, and is the newer one); `mirrorV2` then
+    /// copies it to v2. Returns the number of values filled.
+    @discardableResult
+    public static func hydrate(_ profiles: inout [Profile], store: SecretStore) -> Int {
+        var n = 0
+        for i in profiles.indices {
+            let id = profiles[i].id
+            for k in knownKeys where (profiles[i].apiKeys[k] ?? "").isEmpty {
+                if let v = store.get(SecretNames.v2Key(k), profile: id) { profiles[i].apiKeys[k] = v; n += 1 }
+            }
+            for s in knownTokens where profiles[i].syncTokens[s] == nil {
+                if let t = store.get(SecretNames.v2Token(s), profile: id).flatMap(decode) { profiles[i].syncTokens[s] = t; n += 1 }
+            }
+        }
+        return n
+    }
+
+    /// What the store holds under v2 names for these profiles (start of `mirrorV2` bookkeeping).
+    public static func v2Snapshot(stored profiles: [Profile], store: SecretStore) -> SecretSnapshot {
+        var out: SecretSnapshot = [:]
+        for p in profiles {
+            var e: [String: String] = [:]
+            for name in v2Names(of: p) { if let v = store.get(name, profile: p.id) { e[name] = v } }
+            out[p.id] = e
+        }
+        return out
+    }
+
+    /// Write rule of task 6: the v2 entries follow the profiles. `snapshot` is what the store holds; it is updated
+    /// entry by entry (a failed entry is marked unknown, so the next call writes or deletes it again). Every write is
+    /// read back. Entries of profiles no longer in `profiles` go (`removeAll`; retried while it fails). Returns true
+    /// when the store holds every v2 entry of `profiles`, i.e. a stripped save loses nothing.
+    @discardableResult
+    public static func mirrorV2(_ snapshot: inout SecretSnapshot, to profiles: [Profile], store: SecretStore) -> Bool {
+        var complete = true
+        var ids = Set<UUID>()
+        for p in profiles {
+            ids.insert(p.id)
+            let want = v2Entries(of: p)
+            var have = snapshot[p.id] ?? [:]
+            for name in Set(want.keys).union(have.keys) where have[name] != want[name] {
+                let value = want[name]
+                if (try? store.set(value, name: name, profile: p.id)) != nil, store.get(name, profile: p.id) == value {
+                    have[name] = value
+                } else {
+                    have[name] = unknownEntry
+                    complete = false
+                }
+            }
+            snapshot[p.id] = have
+        }
+        for id in snapshot.keys where !ids.contains(id) {
+            if (try? store.removeAll(profile: id)) != nil { snapshot[id] = nil }
+        }
+        return complete
+    }
+
+    /// The gate (checked at every start): reading the stripped profiles back through `hydrate` gives every secret
+    /// they hold now.
+    public static func v2Complete(_ profiles: [Profile], store: SecretStore) -> Bool {
+        var back = stripped(profiles)
+        hydrate(&back, store: store)
+        return zip(profiles, back).allSatisfy { v2Entries(of: $0) == v2Entries(of: $1) }
+    }
+
+    /// Start (and after the profiles were replaced): reads what v2 holds, writes the differences and checks the gate.
+    /// Returns whether saves may be stripped.
+    public static func alignV2(_ profiles: [Profile], snapshot: inout SecretSnapshot, store: SecretStore) -> Bool {
+        snapshot = v2Snapshot(stored: profiles, store: store)
+        let mirrored = mirrorV2(&snapshot, to: profiles, store: store)
+        return mirrored && v2Complete(profiles, store: store)
+    }
+}
+
+extension StoredProfiles {
+    /// Task 6: what `ProfileStore.save(stripSecrets: true)` writes.
+    public func strippingSecrets() -> StoredProfiles {
+        var s = self
+        s.profiles = SecretMigration.stripped(profiles)
+        return s
     }
 }

@@ -35,11 +35,15 @@ final class AppModel {
     func watchlistChanged() { watchlistRevision &+= 1 }
     var notice: String?
     let store: ProfileStore
-    /// Task 2.2 (SEC-14): keys and sync logins also in the Keychain (stage 1: profiles keep them, format unchanged).
-    /// Write rule: both (`save()`). At a normal start the profile wins; the Keychain fills gaps only on recovery.
+    /// Task 2.2 (SEC-14), wave 2 task 6 (SEC-04): keys and sync logins in the Keychain under v2 names; the profiles
+    /// in memory hold them (hydrated at load), `profiles.json` only while the Keychain cannot confirm them all.
+    /// Stage-1 names are left to build 346 (read only on recovery).
     let secrets: SecretStore = KeychainSecretStore()
-    /// What the Keychain holds per profile after the last save; `save()` writes only the differences.
+    /// What the Keychain holds per profile under v2 names (wave 2 task 6); `save()` writes only the differences.
     @ObservationIgnored private var secretSnapshot: SecretSnapshot = [:]
+    /// Wave 2 task 6 gate: the Keychain confirmed every secret of every profile under v2 names (at start and with
+    /// every save), so `profiles.json` may be written without them. False: the plain text stays.
+    @ObservationIgnored private var secretsInKeychain = false
     /// Build 5 device test 1: bytes per profile part at the last load or save (`noteProfileSizes`).
     @ObservationIgnored private var profileSizes: [UUID: [String: Int]] = [:]
     /// Review N7: the running size check (encoding off the main thread; saves during an encode collapse into one).
@@ -505,18 +509,19 @@ final class AppModel {
         // In the background the app may be suspended right after this call: written and mirrored at once, as
         // before Phase 0b (a late scrobble answer, a renewed token).
         let snapshot = stored, store = self.store
+        // Wave 2 task 6: the Keychain (v2 names) first; the file goes without secrets only when it holds all of them.
+        let strip = mirrorSecrets(snapshot.profiles)
         if savesInBackground {
             do {
-                try saver.runNow(SaveQueue.profilesKey) { try store.save(snapshot) }
+                try saver.runNow(SaveQueue.profilesKey) { try store.save(snapshot, stripSecrets: strip) }
                 noteDirectProfileWrite()
-                mirrorSecrets()
             } catch { lastError = "Speichern fehlgeschlagen: \(error)" }
             return
         }
         // Phase 0b: a snapshot goes to the save queue; encoding, rotation and writing leave the main thread.
         profileSaveSerial &+= 1
         let serial = profileSaveSerial
-        saver.submit(SaveQueue.profilesKey, { try store.save(snapshot) }, done: { [weak self] result in
+        saver.submit(SaveQueue.profilesKey, { try store.save(snapshot, stripSecrets: strip) }, done: { [weak self] result in
             Task { @MainActor in self?.profilesSaved(snapshot, serial: serial, result) }
         })
     }
@@ -541,12 +546,10 @@ final class AppModel {
             if serial == profileSaveSerial { lastError = "Speichern fehlgeschlagen: \(error)" }
             return
         }
-        // Stale: a restore or delete wrote the profiles directly after it, or a newer save was mirrored already.
-        // Every other written save mirrors its own snapshot (the next one may fail).
+        // Stale: a restore or delete wrote the profiles directly after it, or a newer save completed already.
+        // Wave 2 task 6: the Keychain was written before the save was queued (`save()`), not here.
         guard serial > profileDirectSerial, serial > profileMirroredSerial else { return }
         profileMirroredSerial = serial
-        // Only after the file was written, and only what it holds: the Keychain never holds what the profile lacks.
-        mirrorSecrets(saved.profiles)
         if serial == profileSaveSerial { noteProfileSizes(load: false) }
     }
 
@@ -587,30 +590,42 @@ final class AppModel {
 
     // MARK: Task 2.2: Keychain
 
-    /// After a load or a replacement of the profiles. Fix round 1: normally the loaded profile is authoritative (it
-    /// may hold values changed under Build 1): its secrets go into the Keychain, nothing goes back into profiles.json.
+    /// After a load or a replacement of the profiles. Wave 2 task 6: the secrets come from the Keychain's v2 names
+    /// (`hydrate`; a value the file holds in plain text wins, e.g. one entered under build 346 after a downgrade).
     /// `recovery` (older version restored, profile file lost or reset, profiles read leniently with a report that
-    /// names `apiKeys` or `syncTokens`, Task 3.9): first fill the secrets the profiles lack from
-    /// the Keychain. Nothing while the profiles are unreadable.
+    /// names `apiKeys` or `syncTokens`, Task 3.9): gaps left after that are filled from the stage-1 names (read
+    /// only: those belong to build 346 now). Then v2 is aligned with the profiles and the gate checked; a file that
+    /// still holds secrets is saved stripped at once. Nothing while the profiles are unreadable.
     private func adoptSecrets(recovery: Bool) {
         guard storeState == .ready else { return }
-        var filled = 0
-        if recovery {
-            var list = stored.profiles
-            filled = SecretMigration.fillMissing(&list, store: secrets)
-            if filled > 0 { stored.profiles = list }
+        let plainInFile = stored.profiles.contains { !SecretMigration.v2Entries(of: $0).isEmpty }
+        var list = stored.profiles
+        let hydrated = SecretMigration.hydrate(&list, store: secrets)
+        let filled = recovery ? SecretMigration.fillMissing(&list, store: secrets) : 0
+        if hydrated + filled > 0 { stored.profiles = list }
+        secretsInKeychain = SecretMigration.alignV2(stored.profiles, snapshot: &secretSnapshot, store: secrets)
+        RemoteLog.info("speicher", "Schlüsselbund: \(hydrated) Wert(e) aus v2 geladen" + (recovery ? ", \(filled) fehlende Wert(e) ergänzt" : ""))
+        if secretsInKeychain {
+            let n = secretSnapshot.values.reduce(0) { $0 + $1.count }
+            RemoteLog.info("speicher", "Schlüsselbund v2: \(n) Einträge, profiles.json ohne Schlüssel")
+        } else {
+            RemoteLog.error("speicher", "Schlüsselbund v2 unvollständig: profiles.json behält die Schlüssel im Klartext")
         }
-        let copied = SecretMigration.copyIntoStore(profiles: stored.profiles, store: secrets)
-        // A failed single write is retried at the next start (copyIntoStore compares with the Keychain itself).
-        secretSnapshot = SecretMigration.snapshot(stored.profiles)
-        RemoteLog.info("speicher", "Schlüsselbund: \(copied) Eintrag/Einträge abgeglichen" + (recovery ? ", \(filled) fehlende Wert(e) ergänzt" : ""))
-        if filled > 0 { save() }
+        if filled > 0 || (secretsInKeychain && plainInFile) { save() }
     }
 
-    /// Write rule: changed secrets of every profile into the Keychain, removed ones and deleted profiles out.
-    private func mirrorSecrets(_ profiles: [Profile]? = nil) {
-        do { secretSnapshot = try SecretMigration.mirror(from: secretSnapshot, to: profiles ?? stored.profiles, store: secrets) }
-        catch { RemoteLog.error("speicher", "Schlüsselbund nicht aktualisiert: \(error) · Profil hält die Werte weiter") }
+    /// Write rule (wave 2 task 6): changed secrets of every profile into the Keychain under v2 names, removed ones
+    /// and deleted profiles out. Returns whether the Keychain holds every secret (the gate for a stripped save); a
+    /// change of the gate is logged once.
+    @discardableResult
+    private func mirrorSecrets(_ profiles: [Profile]? = nil) -> Bool {
+        let ok = SecretMigration.mirrorV2(&secretSnapshot, to: profiles ?? stored.profiles, store: secrets)
+        if ok != secretsInKeychain {
+            if ok { RemoteLog.info("speicher", "Schlüsselbund v2 wieder vollständig: profiles.json ohne Schlüssel") }
+            else { RemoteLog.error("speicher", "Schlüsselbund nicht aktualisiert · profiles.json behält die Schlüssel im Klartext") }
+        }
+        secretsInKeychain = ok
+        return ok
     }
 
     // MARK: Task 1.3: unreadable profiles
@@ -791,9 +806,12 @@ final class AppModel {
         // the profiles directly, in the queue's order, and replaces a queued profile save that is older.
         // If it fails, the queue brings the dropped save back; the serial moves only after the write went through.
         saver.settle(SaveQueue.progressKey(id))
+        // Wave 2 task 6: every profile (the deleted one too, its entries go only after the write) is in the Keychain
+        // before the remaining ones are written without secrets.
+        let strip = mirrorSecrets()
         do {
             remaining = try saver.runNow(SaveQueue.profilesKey) {
-                try store.delete(profile: id, from: stored, blocks: progressStore.storage).profiles.profiles
+                try store.delete(profile: id, from: stored, blocks: progressStore.storage, stripSecrets: strip).profiles.profiles
             }
             noteDirectProfileWrite()
         }
@@ -1294,7 +1312,9 @@ final class AppModel {
                     stored = imported
                     if keptKeys > 0 { RemoteLog.info("speicher", "Sicherung ohne Schlüssel: \(keptKeys) Profil(e) behalten ihre Schlüssel oder Addon-Adressen") }
                     if keptProfiles > 0 { RemoteLog.info("speicher", "Sicherung: \(keptProfiles) Profil(e) dieses Geräts fehlen in der Sicherung und bleiben") }
-                    mirrorSecrets()   // Task 2.2 write rule also after a restore (Keychain follows the saved profiles)
+                    // Task 2.2 write rule also after a restore (Keychain follows the saved profiles). Wave 2 task 6: the
+                    // restore was written with its secrets; once v2 holds them, a queued save writes it stripped.
+                    if mirrorSecrets() { save() }
                     for gone in ProfileBlocks.removedByRestore(before: before, after: imported.profiles.map(\.id)) {
                         removeProfileData(gone)
                     }
