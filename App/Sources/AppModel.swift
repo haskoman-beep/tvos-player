@@ -1035,8 +1035,9 @@ final class AppModel {
     /// Welle E-a: Cinemeta + Metadaten-Addon (Bilder, Bewertung) + TMDB-Texte, zusammengeführt in AppModel+MetaAddon.
     /// DET-04: a title already merged in this scope comes from `mergedMetaCache` without network (hero, source list
     /// and track panel share it); otherwise the merge runs and a complete result is remembered.
-    func meta(type: String, imdb: String) async -> MetaDetail? {
-        if let c = cachedMeta(type: type, imdb: imdb) { return c }
+    /// `log`: the cache hit line (`Meta aus Cache`); only the detail page asks for it (final review F3).
+    func meta(type: String, imdb: String, log: Bool = false) async -> MetaDetail? {
+        if let c = cachedMeta(type: type, imdb: imdb, log: log) { return c }
         return await mergedMetaRemembering(type: type, imdb: imdb)
     }
 

@@ -67,8 +67,9 @@ extension AppModel {
     }
 
     /// DET-04: the merged meta of an earlier visit in this scope, language and image setting; nil = merge anew.
-    /// `log` false: no log line (a lookup from a view body, e.g. the player's runtime).
-    func cachedMeta(type: String, imdb: String, log: Bool = true) -> MetaDetail? {
+    /// `log`: the hit line `Meta aus Cache`; only the detail page passes true (final review F3: hero, Nuvio pass,
+    /// source list, track panel and view bodies stay quiet).
+    func cachedMeta(type: String, imdb: String, log: Bool = false) -> MetaDetail? {
         let key = mergedMetaKey(type: type, imdb: imdb, addonImages: profile.appearance.titles.addonImages)
         guard let m = mergedMetaCache.value(for: key, in: scopes.current) else { return nil }
         if log { RemoteLog.info("detail", "Meta aus Cache · \(imdb)") }

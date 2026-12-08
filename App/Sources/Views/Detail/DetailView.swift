@@ -295,7 +295,7 @@ struct DetailView: View {
         if let id = imdb {
             markLoad(.id)
             if let series = stages.isSeries {
-                if let m = model.cachedMeta(type: series ? "series" : "movie", imdb: id) {
+                if let m = model.cachedMeta(type: series ? "series" : "movie", imdb: id, log: true) {
                     // The cache holds only merges with Cinemeta's and the addon's real answer (DET-04).
                     metaFromCache = true
                     fullMerged = true
@@ -404,7 +404,7 @@ struct DetailView: View {
     private func loadMerged(_ id: String) async {
         guard !fullMerged else { return }
         let type = metaType
-        let m = await model.meta(type: type, imdb: id)
+        let m = await model.meta(type: type, imdb: id, log: true)
         // Cut off by leaving the page, the merge may lack parts; the next appearance merges again (or from cache).
         guard !Task.isCancelled, !fullMerged else { return }
         fullMerged = true
