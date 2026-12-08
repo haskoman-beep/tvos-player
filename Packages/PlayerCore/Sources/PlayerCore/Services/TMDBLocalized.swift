@@ -3,6 +3,9 @@ import Foundation
 /// Deutsche (bzw. Profilsprache) Texte und Bilder aus TMDB, um Cinemeta-Daten zu ersetzen.
 public struct LocalizedMeta: Sendable, Equatable {
     public var tmdbID: Int
+    /// W3 task 6 (NET-02): the IMDb ID from the same request (movie `imdb_id`, series `external_ids.imdb_id`),
+    /// so a `tmdb:` tile needs no second request for it; nil when TMDB has none.
+    public var imdbID: String? = nil
     public var name: String?
     public var overview: String?
     public var poster: String?
@@ -83,9 +86,10 @@ extension TMDBClient {
         return ((obj?[series ? "tv_results" : "movie_results"] as? [[String: Any]])?.first?["id"] as? Int)
     }
 
-    /// Ein Abruf: Details + Bilder + Freigaben (append_to_response).
+    /// Ein Abruf: Details + Bilder + Freigaben + IMDb-ID (append_to_response).
     public func localized(tmdbID: Int, series: Bool) async throws -> LocalizedMeta? {
-        let extra = (series ? "images,content_ratings,aggregate_credits" : "images,release_dates,credits") + ",videos,recommendations"
+        let extra = (series ? "images,content_ratings,aggregate_credits" : "images,release_dates,credits")
+            + ",videos,recommendations,external_ids"
         let u = try url("/\(series ? "tv" : "movie")/\(tmdbID)",
                         ["append_to_response": extra, "include_image_language": "\(languageCode),en,null",
                          "include_video_language": "\(languageCode),en,null"])
@@ -106,6 +110,7 @@ extension TMDBClient {
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let id = o["id"] as? Int else { return nil }
         func nonEmpty(_ s: Any?) -> String? { (s as? String).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
         var m = LocalizedMeta(tmdbID: id)
+        m.imdbID = nonEmpty(o["imdb_id"]) ?? nonEmpty((o["external_ids"] as? [String: Any])?["imdb_id"])
         m.name = nonEmpty(o["title"] ?? o["name"])
         m.overview = nonEmpty(o["overview"])
         m.poster = nonEmpty(o["poster_path"]).map { posterBase + $0 }

@@ -306,7 +306,8 @@ struct DetailView: View {
     private func load() async {
         if !staged { stageZero() }
         if stages.id == .pending {
-            let id = await model.imdbID(for: item)
+            // Task 6 (NET-02): a `tmdb:` tile's ID and its TMDB texts come from one request.
+            let (id, texts) = await model.detailLookup(for: item)
             // A lookup cut off by leaving the page is no "not found"; and a page already popped must not open the
             // source list for a kept press (W3-3). The next appearance asks again (ID cache).
             if Task.isCancelled { return }
@@ -314,6 +315,8 @@ struct DetailView: View {
                 if let id {
                     stages.id = .known(id)
                     markLoad(.id)
+                    // The texts were asked for the tile's type; an open type waits for Cinemeta (`loadLocalized`).
+                    if let texts, stages.isSeries == (item.type == "series") { settleLocalized(texts) }
                     if pendingPlay {
                         pendingPlay = false
                         RemoteLog.info("detail", "Abspielen mit der ID ausgeführt")
@@ -367,6 +370,11 @@ struct DetailView: View {
         guard !stages.localizedSettled else { return }
         let l = await model.localized(imdb: id, series: isSeries)
         if l == nil, Task.isCancelled { return }
+        settleLocalized(l)
+    }
+
+    /// Shows the TMDB texts once and merges them with Cinemeta if it is there.
+    private func settleLocalized(_ l: LocalizedMeta?) {
         guard !stages.localizedSettled else { return }
         applyLocalized(l)
         stages.localizedSettled = true

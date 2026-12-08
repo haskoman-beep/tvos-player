@@ -968,6 +968,33 @@ final class AppModel {
         return id
     }
 
+    /// W3 task 6 (NET-02): the detail page's ID lookup. A `tmdb:` tile not looked up before asks TMDB once
+    /// (`localized(tmdbID:)` carries the IMDb ID) and keeps both the ID and the texts (scope-checked); without an ID
+    /// in that answer it falls back to the `external_ids` request. `imdbID(for:)` stays for prefetch and Nuvio.
+    /// No ID: no texts either (the page shows no TMDB texts without an IMDb ID, as before).
+    func detailLookup(for m: MetaPreview) async -> (imdb: String?, localized: LocalizedMeta?) {
+        if m.id.hasPrefix("tt") { return (m.id, nil) }
+        guard m.id.hasPrefix("tmdb:"), let n = Int(m.id.dropFirst(5)), let tmdb else { return (nil, nil) }
+        let key = "\(m.type):\(n)"
+        if let c = imdbCache[key] { return (c, nil) }
+        let series = m.type == "series", scope = scopes.current
+        var l: LocalizedMeta?
+        do { l = try await tmdb.localized(tmdbID: n, series: series) } catch {
+            RemoteLog.error("tmdb", "Übersetzung \(m.id): \(error)")
+        }
+        var id = l?.imdbID
+        if id == nil { id = try? await tmdb.imdbID(tmdbID: n, type: series ? .series : .movie) }
+        guard let id else { return (nil, nil) }
+        imdbCache[key] = id
+        guard let l else { return (id, nil) }
+        RemoteLog.info("tmdb", "\(m.id) → \(id) · \(tmdb.language) · Titel \(l.name ?? "-") · Text \(l.overview == nil ? "nein" : "ja") · Logo \(l.logo == nil ? "nein" : "ja") · Freigabe \(l.certification ?? "-")")
+        if !localizedCache.store(l, for: TextCacheKey(imdb: id, language: tmdb.language), from: scope, current: scopes.current) {
+            RemoteLog.info("profil", "Ergebnis verworfen (Epoche) · tmdb \(id)")
+            return (id, nil)
+        }
+        return (id, l)
+    }
+
     /// plan_nuvio_konto T9: like `imdbID(for:)`, but tells "no IMDb id" (counted, given up after a few answers)
     /// from "could not ask" (offline, no TMDB key: tried again next pass) for the Nuvio pass.
     func nuvioIMDbLookup(for m: MetaPreview) async -> NuvioIDLookup {

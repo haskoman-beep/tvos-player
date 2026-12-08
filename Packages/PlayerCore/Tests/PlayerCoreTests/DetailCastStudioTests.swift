@@ -104,3 +104,28 @@ import Testing
     #expect(s?.cast.first?.role == "X / Y")
     #expect(s?.recommendations.count == 1)
 }
+
+// W3 task 6 (NET-02): the details request of a `tmdb:` tile carries its IMDb ID (movie: `imdb_id`, series:
+// `external_ids.imdb_id`), so the detail page needs no second TMDB request for it.
+@Test func localizedCarriesIMDbIDForMovieAndSeries() {
+    let movie = #"{"id":42,"imdb_id":"tt0000001","title":"A","overview":"Text"}"#
+    let m = TMDBClient.parseLocalized(Data(movie.utf8), lang: "de", region: "DE", series: false)
+    #expect(m?.imdbID == "tt0000001")
+    let series = #"{"id":42,"external_ids":{"imdb_id":"tt0000002"},"name":"S","overview":"Text"}"#
+    let s = TMDBClient.parseLocalized(Data(series.utf8), lang: "de", region: "DE", series: true)
+    #expect(s?.imdbID == "tt0000002")
+    let none = #"{"id":42,"external_ids":{"imdb_id":""},"name":"S"}"#
+    #expect(TMDBClient.parseLocalized(Data(none.utf8), lang: "de", region: "DE", series: true)?.imdbID == nil)
+}
+
+@Test func localizedAsksTMDBOnce() async throws {
+    let http = RecordingHTTP(#"{"id":42,"external_ids":{"imdb_id":"tt0000002"},"name":"S","overview":"Text"}"#)
+    let l = try await TMDBClient(apiKey: "k", language: "de-DE", http: http).localized(tmdbID: 42, series: true)
+    #expect(http.urls.count == 1)
+    let u = try #require(http.urls.first)
+    #expect(u.path == "/3/tv/42")
+    let extra = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?
+        .first { $0.name == "append_to_response" }?.value ?? ""
+    #expect(extra.split(separator: ",").contains("external_ids"))
+    #expect(l?.imdbID == "tt0000002")
+}
