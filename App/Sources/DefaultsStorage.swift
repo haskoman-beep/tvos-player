@@ -61,6 +61,7 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
             RemoteLog.info("speicher", "Migration: verschoben \(m.moved) · behalten \(m.kept) · fehlgeschlagen \(m.failed)")
         }
         RemoteLog.info("speicher", Self.summary(tiered: tiered, filesIn: supportOK ? "Application Support + Caches" : "Caches"))
+        RemoteLog.info("speicher", Self.domainSizeLine())
         if tiered.read(TieredBlobStorage.profileName) == nil { RemoteLog.error("speicher", "Profile fehlen – Standard angelegt") }
     }
 
@@ -90,6 +91,31 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
     }
 
     static func kb(_ b: Int) -> String { String(format: "%.1f KB", Double(b) / 1024) }
+
+    /// Final review F5: the 480 KB budget counts only the blocks (`blob.*`, profile generations); other keys
+    /// (`collectionlinkmeta.*`, kit settings, `seq.`/`rev.` records) lie outside it. Once per start: the whole domain
+    /// against the budgeted part (Data by its length, strings by UTF-8 bytes, other values roughly; keys included).
+    static func domainSizeLine() -> String {
+        let domain = Bundle.main.bundleIdentifier.flatMap { UserDefaults.standard.persistentDomain(forName: $0) } ?? [:]
+        let generations = Set(TieredBlobStorage.generationKeys.values)
+        var total = 0, blocks = 0
+        for (key, value) in domain {
+            let n = key.utf8.count + roughSize(value)
+            total += n
+            if key.hasPrefix(TieredBlobStorage.prefix) || generations.contains(key) { blocks += n }
+        }
+        return "UserDefaults gesamt \(total / 1024) KB, davon Blöcke \(blocks / 1024) KB (Apple-Warnung ab 512 KB)"
+    }
+
+    private static func roughSize(_ value: Any) -> Int {
+        switch value {
+        case let d as Data: return d.count
+        case let s as String: return s.utf8.count
+        case let a as [Any]: return a.reduce(0) { $0 + roughSize($1) }
+        case let d as [String: Any]: return d.reduce(0) { $0 + $1.key.utf8.count + roughSize($1.value) }
+        default: return 8
+        }
+    }
 }
 
 /// UserDefaults als Schlüssel-Wert-Ablage für `TieredBlobStorage`.
