@@ -16,7 +16,13 @@ extension AppModel {
     }
 
     nonisolated static func fetchMeta(_ client: AddonClient, _ addon: InstalledAddon, type: String, id: String) async -> MetaDetail? {
-        try? await client.meta(addon, type: type, id: id)
+        switch await client.meta(addon, type: type, id: id, within: AddonMetaFetch.cinemetaLimitSeconds) {
+        case .meta(let m): return m
+        case .failed:
+            await MainActor.run { RemoteLog.error("meta", "Cinemeta \(id): keine Antwort in 8 s") }
+            return nil
+        case .cancelled: return nil
+        }
     }
 
     /// Antwort des Metadaten-Addons (Cache 6 h, Fehler 10 min); nil ohne passendes Addon.

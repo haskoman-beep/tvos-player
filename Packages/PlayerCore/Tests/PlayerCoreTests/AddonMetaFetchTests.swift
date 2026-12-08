@@ -98,3 +98,22 @@ private actor Gauge {
     #expect(!c1)
     #expect(c.tiles == 0 && c.pinned)
 }
+
+private struct HangingHTTP: HTTPFetching {
+    func data(from url: URL) async throws -> Data {
+        try await Task.sleep(nanoseconds: 30_000_000_000)
+        return Data()
+    }
+}
+
+@Test func cinemetaWithinLimitFailsOnAHangingServer() async throws {
+    let cinemeta = InstalledAddon(manifestURL: "https://cinemeta.example.invalid/manifest.json",
+                                  manifest: AddonManifest(id: "com.example.cinemeta", name: "Cinemeta", version: "1",
+                                                          resources: [], types: [], catalogs: []))
+    let outcome = await AddonClient(http: HangingHTTP()).meta(cinemeta, type: "series", id: "tt0000001", within: 0.2)
+    #expect(outcome == .failed)
+}
+
+@Test func cinemetaLimitIsShorterThanTheAddonLimit() {
+    #expect(AddonMetaFetch.cinemetaLimitSeconds < HTTPLimits.addon(timeout: 45).requestTimeout)
+}

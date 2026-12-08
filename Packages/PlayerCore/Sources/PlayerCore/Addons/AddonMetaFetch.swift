@@ -16,6 +16,8 @@ public enum AddonMetaFetch {
     public static let callerWaitSeconds: Double = 3
     /// Harte Grenze der geteilten Abfrage selbst (statt 60 s Standard von URLSession).
     public static let requestLimitSeconds: Double = 10
+    /// Cinemeta (base metadata) is given up after this long; other addons keep the profile's addon timeout.
+    public static let cinemetaLimitSeconds: Double = 8
 
     /// Abbruch (Task oder URLSession) statt echtem Fehler.
     public static func isCancellation(_ error: Error) -> Bool {

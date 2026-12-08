@@ -22,6 +22,9 @@ public struct RatingBadge: Sendable, Equatable, Identifiable {
 }
 
 public enum MDBList {
+    /// NET-01: ratings are a side dish; give up after 4 s idle / 6 s total.
+    public static let limits = HTTPLimits(requestTimeout: 4, resourceTimeout: 6, maxBytes: HTTPLimits.json.maxBytes)
+
     public enum TitleResult: Equatable, Sendable { case ratings(ExternalRatings), notFound, limitReached, failed }
 
     /// Quelle → (Anzeigename, Skalenmaximum, Format).

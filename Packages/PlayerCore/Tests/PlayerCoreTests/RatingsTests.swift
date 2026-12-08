@@ -103,3 +103,7 @@ import Testing
     #expect(m?.trailerYouTube == "trailerDE" && m?.trailerYouTubeLanguage == "de")
     #expect(m?.recommendations.map(\.id) == ["tmdb:89492"]); #expect(m?.budget == 80_000_000)
 }
+
+@Test func mdblistLimitsAreShort() {
+    #expect(MDBList.limits.resourceTimeout <= 6)
+}

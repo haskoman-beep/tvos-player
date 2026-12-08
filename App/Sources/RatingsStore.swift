@@ -29,8 +29,8 @@ actor RatingsStore {
 
     private func fetch(key: String, imdb: String, series: Bool, apiKey: String, old: ExternalRatings?) async -> ExternalRatings? {
         guard let url = MDBList.url(imdb: imdb, series: series, apiKey: apiKey),
-              // Task 3.10: via the shared HTTPClient (JSON limits: 10 s idle, 20 s total, 8 MiB).
-              let (data, resp) = try? await LimitedHTTPClient.shared.data(URLRequest(url: url), limits: .json, fresh: false)
+              // Task 3.10: via the shared HTTPClient (MDBList.limits: 4 s idle, 6 s total, 8 MiB).
+              let (data, resp) = try? await LimitedHTTPClient.shared.data(URLRequest(url: url), limits: MDBList.limits, fresh: false)
         else { return old }
         switch MDBList.parse(status: resp.statusCode, data: data) {
         case .ratings(let r):
