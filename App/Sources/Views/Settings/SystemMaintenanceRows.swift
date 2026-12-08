@@ -140,6 +140,7 @@ struct RemoteLogPage: View {
         case .noSecret: "Schlüssel fehlt"
         case .notFound: "Nicht gefunden"
         case .ready: "Sendet"
+        case .unconfirmed: "Nicht bestätigt"
         }
     }
 
@@ -150,6 +151,7 @@ struct RemoteLogPage: View {
         case .noSecret: "An · Schlüssel fehlt, es wird nichts gesendet"
         case .notFound: "An · gewählter Empfänger gerade nicht im Netz"
         case .ready: "An · sendet an den gewählten Empfänger"
+        case .unconfirmed: "An · Empfänger nicht bestätigt, es wird nichts gesendet"
         }
     }
 }

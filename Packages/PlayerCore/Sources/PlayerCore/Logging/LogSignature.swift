@@ -15,8 +15,59 @@ public enum LogSignature {
 
     /// Constant-time comparison (case-insensitive hex).
     public static func verify(body: Data, secret: String, signature: String) -> Bool {
-        let want = Array(sign(body: body, secret: secret).utf8)
-        let got = Array(signature.lowercased().utf8)
+        same(sign(body: body, secret: secret), signature)
+    }
+
+    // MARK: Protocol v2 (wave 2 task 7, SEC-07)
+
+    /// `POST /hello` carries a fresh nonce in this header; the receiver answers with `proofHeader`.
+    public static let nonceHeader = "X-Player-Nonce"
+    public static let proofHeader = "X-Receiver-Proof"
+    /// Unix seconds of a v2 log body; part of its signature, the receiver rejects more than 300 s off and replays.
+    public static let timeHeader = "X-Player-Time"
+
+    /// The receiver's answer to `/hello`: HMAC(secret, "receiver:" + nonce), lowercase hex.
+    public static func receiverProof(nonce: String, secret: String) -> String {
+        hex(mac(body: Data(("receiver:" + nonce).utf8), key: Data(secret.utf8)))
+    }
+
+    /// v2 log signature: HMAC(secret, time + "\n" + body), lowercase hex.
+    public static func sign(body: Data, time: Int, secret: String) -> String {
+        var signed = Data("\(time)\n".utf8)
+        signed.append(body)
+        return hex(mac(body: signed, key: Data(secret.utf8)))
+    }
+
+    /// 16 random bytes as 32 lowercase hex digits.
+    public static func newNonce() -> String {
+        var rng = SystemRandomNumberGenerator()
+        return hex((0..<16).map { _ in UInt8.random(in: 0...255, using: &rng) })
+    }
+
+    /// True when `response` (the raw HTTP answer to `/hello`, at least its head) has status 200 and a
+    /// `X-Receiver-Proof` that matches `nonce` and `secret`. Anything else (old receiver: 404, missing or wrong
+    /// proof, empty answer) means the receiver did not prove the shared secret.
+    public static func receiverConfirmed(response: Data, nonce: String, secret: String) -> Bool {
+        let text = String(decoding: response, as: UTF8.self)
+        let head = text.components(separatedBy: "\r\n\r\n").first ?? ""
+        var lines = head.components(separatedBy: "\r\n")
+        guard !lines.isEmpty else { return false }
+        let status = lines.removeFirst().split(separator: " ")
+        guard status.count >= 2, status[0].hasPrefix("HTTP/"), status[1] == "200" else { return false }
+        let wanted = proofHeader.lowercased()
+        for line in lines {
+            guard let colon = line.firstIndex(of: ":"),
+                  line[..<colon].trimmingCharacters(in: .whitespaces).lowercased() == wanted else { continue }
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            return same(receiverProof(nonce: nonce, secret: secret), value)
+        }
+        return false
+    }
+
+    /// Constant-time comparison of a computed lowercase hex value with a received one (case-insensitive).
+    static func same(_ computed: String, _ received: String) -> Bool {
+        let want = Array(computed.utf8)
+        let got = Array(received.lowercased().utf8)
         guard want.count == got.count else { return false }
         var diff: UInt8 = 0
         for i in 0..<want.count { diff |= want[i] ^ got[i] }

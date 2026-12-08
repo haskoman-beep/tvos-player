@@ -63,3 +63,19 @@ private func line(_ i: Int, level: String = "info") -> LogLine {
     #expect(RemoteLogTarget.pick(enabled: true, receiver: "player-log", secret: "s", found: found) == nil)
     #expect(RemoteLogTarget.status(enabled: true, receiver: "Player-Log", secret: "s", found: found) == .ready)
 }
+
+// Wave 2 task 7: a receiver that did not prove the shared secret shows "unconfirmed"; the target stays picked,
+// so the next send tries /hello again.
+@Test func remoteLogTargetShowsUnconfirmedReceiver() {
+    let found = ["Player-Log"]
+    #expect(RemoteLogTarget.status(enabled: true, receiver: "Player-Log", secret: "s", found: found,
+                                   unconfirmed: true) == .unconfirmed)
+    #expect(RemoteLogTarget.pick(enabled: true, receiver: "Player-Log", secret: "s", found: found) == "Player-Log")
+    // The other states come first: off, no receiver, no secret, not announced.
+    #expect(RemoteLogTarget.status(enabled: false, receiver: "Player-Log", secret: "s", found: found,
+                                   unconfirmed: true) == .off)
+    #expect(RemoteLogTarget.status(enabled: true, receiver: "Weg", secret: "s", found: found,
+                                   unconfirmed: true) == .notFound)
+    #expect(RemoteLogTarget.status(enabled: true, receiver: "Player-Log", secret: "s", found: found,
+                                   unconfirmed: false) == .ready)
+}

@@ -9,6 +9,10 @@ import UIKit
 /// Task 1.5 (SEC-2): Fern-Log standardmäßig aus; gesendet wird nur an den Dienstnamen aus den Geräte-Einstellungen,
 /// jede Sendung trägt `X-Player-Sig` (HMAC-SHA256 mit dem Geheimnis von der Handy-Seite). Bis zur Sendung bleiben
 /// die letzten 500 Zeilen im Speicher.
+/// Wave 2 task 7 (SEC-07): each connection first asks `POST /hello` with a fresh nonce; only when the receiver proves
+/// the shared secret (`X-Receiver-Proof`) do the lines follow on the same connection, signed together with the time
+/// (`X-Player-Time`) against replay. Without a valid proof nothing is sent and the status shows
+/// „Empfänger nicht bestätigt“.
 @MainActor
 final class RemoteLog {
     static let shared = RemoteLog()
@@ -24,6 +28,8 @@ final class RemoteLog {
     private var receiver: String?
     private var secret: String?
     private var sending = false
+    /// The last `/hello` to the chosen receiver got no valid proof (wave 2 task 7).
+    private var unconfirmed = false
     private let session = String(UUID().uuidString.prefix(8))
     private let iso = ISO8601DateFormatter()
 
@@ -144,6 +150,7 @@ final class RemoteLog {
         self.enabled = enabled
         self.receiver = receiver
         self.secret = secret
+        if changed { unconfirmed = false }
         if enabled { startBrowsing() }
         if changed { flush() }
     }
@@ -170,7 +177,8 @@ final class RemoteLog {
     var foundReceivers: [String] { found.keys.sorted() }
 
     var status: RemoteLogTarget.Status {
-        RemoteLogTarget.status(enabled: enabled, receiver: receiver, secret: secret, found: Array(found.keys))
+        RemoteLogTarget.status(enabled: enabled, receiver: receiver, secret: secret, found: Array(found.keys),
+                               unconfirmed: unconfirmed)
     }
 
     /// Verlauf für die Seite „Diagnose“, neueste Zeile zuerst.
@@ -197,34 +205,87 @@ final class RemoteLog {
               let target = found[name] else { return }
         let batch = pending
         guard let body = try? JSONEncoder().encode(batch) else { return }
-        let sig = LogSignature.sign(body: body, secret: key)
         sending = true
         let c = NWConnection(to: target, using: .tcp)
-        let head = "POST /log HTTP/1.1\r\nHost: player\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
-            + "\(LogSignature.header): \(sig)\r\nConnection: close\r\n\r\n"
-        var req = Data(head.utf8)
-        req.append(body)
+        let nonce = LogSignature.newNonce()
+        let hello = "POST /hello HTTP/1.1\r\nHost: player\r\n\(LogSignature.nonceHeader): \(nonce)\r\n"
+            + "Content-Length: 0\r\n\r\n"
         c.stateUpdateHandler = { st in
             switch st {
             case .ready:
-                c.send(content: req, completion: .contentProcessed { err in
-                    c.receive(minimumIncompleteLength: 1, maximumLength: 512) { data, _, _, _ in
-                        let ok = err == nil && (data.map { String(decoding: $0, as: UTF8.self).contains(" 200 ") } ?? false)
+                c.send(content: Data(hello.utf8), completion: .contentProcessed { err in
+                    guard err == nil else {
                         c.cancel()
-                        Task { @MainActor in RemoteLog.shared.finished(ok: ok, count: batch.count) }
+                        Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: nil, receiver: name) }
+                        return
+                    }
+                    RemoteLog.readHead(c) { answer in
+                        guard let answer else {
+                            // No answer at all (connection lost): try again with the next flush.
+                            c.cancel()
+                            Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: nil, receiver: name) }
+                            return
+                        }
+                        guard LogSignature.receiverConfirmed(response: answer, nonce: nonce, secret: key) else {
+                            c.cancel()
+                            Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: false, receiver: name) }
+                            return
+                        }
+                        RemoteLog.sendLines(c, body: body, secret: key) { ok in
+                            Task { @MainActor in
+                                RemoteLog.shared.finished(ok: ok, count: batch.count, confirmed: true, receiver: name)
+                            }
+                        }
                     }
                 })
             case .failed, .waiting:
                 c.cancel()
-                Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0) }
+                Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: nil, receiver: name) }
             default: break
             }
         }
         c.start(queue: .main)
     }
 
-    private func finished(ok: Bool, count: Int) {
+    /// Second request on the confirmed connection: the lines, signed together with the current time.
+    private nonisolated static func sendLines(_ c: NWConnection, body: Data, secret: String,
+                                              done: @escaping @Sendable (Bool) -> Void) {
+        let time = Int(Date().timeIntervalSince1970)
+        let sig = LogSignature.sign(body: body, time: time, secret: secret)
+        let head = "POST /log HTTP/1.1\r\nHost: player\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n"
+            + "\(LogSignature.timeHeader): \(time)\r\n\(LogSignature.header): \(sig)\r\nConnection: close\r\n\r\n"
+        var req = Data(head.utf8)
+        req.append(body)
+        c.send(content: req, completion: .contentProcessed { err in
+            c.receive(minimumIncompleteLength: 1, maximumLength: 512) { data, _, _, _ in
+                let ok = err == nil && (data.map { String(decoding: $0, as: UTF8.self).contains(" 200 ") } ?? false)
+                c.cancel()
+                done(ok)
+            }
+        })
+    }
+
+    /// Reads up to the end of the HTTP answer head (blank line), at most 4 KiB; nil when the connection ends first.
+    private nonisolated static func readHead(_ c: NWConnection, _ have: Data = Data(),
+                                             done: @escaping @Sendable (Data?) -> Void) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+            var buf = have
+            if let data { buf.append(data) }
+            if buf.range(of: Data("\r\n\r\n".utf8)) != nil { return done(buf) }
+            guard error == nil, !isComplete else { return done(nil) }   // cut off: no answer, not a refusal
+            guard buf.count < 4096 else { return done(buf) }   // no head end: not a valid proof answer
+            readHead(c, buf, done: done)
+        }
+    }
+
+    /// `confirmed`: result of `/hello` (nil when the connection failed before an answer).
+    private func finished(ok: Bool, count: Int, confirmed: Bool?, receiver name: String) {
         if ok { pending.removeFirst(min(count, pending.count)) }
+        if let confirmed, confirmed == unconfirmed {
+            unconfirmed = !confirmed
+            if confirmed { RemoteLog.info("log", "Empfänger \(name) bestätigt") }
+            else { RemoteLog.error("log", "Empfänger \(name) nicht bestätigt, Zeilen bleiben im Puffer") }
+        }
         sending = false
     }
 

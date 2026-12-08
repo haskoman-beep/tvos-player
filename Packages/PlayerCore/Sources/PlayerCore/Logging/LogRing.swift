@@ -103,16 +103,22 @@ public enum RemoteLogTarget {
         case notFound
         /// Lines go to the chosen receiver.
         case ready
+        /// Wave 2 task 7: the chosen receiver did not prove the shared secret on `/hello` (wrong secret, old
+        /// receiver or a stranger under its name); nothing is sent, lines stay in the buffer.
+        case unconfirmed
     }
 
-    public static func status(enabled: Bool, receiver: String?, secret: String?, found: [String]) -> Status {
+    /// `unconfirmed`: the last `/hello` to the chosen receiver got no valid proof.
+    public static func status(enabled: Bool, receiver: String?, secret: String?, found: [String],
+                              unconfirmed: Bool = false) -> Status {
         guard enabled else { return .off }
         guard let receiver, !receiver.isEmpty else { return .noReceiver }
         guard let secret, !secret.isEmpty else { return .noSecret }
-        return found.contains(receiver) ? .ready : .notFound
+        guard found.contains(receiver) else { return .notFound }
+        return unconfirmed ? .unconfirmed : .ready
     }
 
-    /// The service name to send to, or nil.
+    /// The service name to send to, or nil. An unconfirmed receiver stays picked: each send asks `/hello` first.
     public static func pick(enabled: Bool, receiver: String?, secret: String?, found: [String]) -> String? {
         status(enabled: enabled, receiver: receiver, secret: secret, found: found) == .ready ? receiver : nil
     }

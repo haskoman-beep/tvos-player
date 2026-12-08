@@ -32,3 +32,43 @@ import Testing
     #expect(!LogSignature.verify(body: Data(), secret: secret, signature: ""))
     #expect(LogSignature.header == "X-Player-Sig")
 }
+
+// Wave 2 task 7 (SEC-07): the receiver proves the shared secret, log bodies carry a signed timestamp.
+// Same fixed vectors as tools/tests/test_logcollector.py (secret "test-secret", nonce 00…01, time 1700000000, body "x").
+private let vectorSecret = "test-secret"
+private let vectorNonce = "00000000000000000000000000000001"
+
+@Test func testReceiverProofMatchesPythonVector() {
+    #expect(LogSignature.receiverProof(nonce: vectorNonce, secret: vectorSecret)
+            == "4a891876d9ce6cb8c6f940bda8903640f9662a4fa3110f3ca1c0aa47bdef5141")
+}
+
+@Test func testTimedSignatureMatchesPythonVector() {
+    #expect(LogSignature.sign(body: Data("x".utf8), time: 1_700_000_000, secret: vectorSecret)
+            == "f1ac4aec8b629f439a61389f8e9a336d7b3d069a2d62816f12c27864d1e849cb")
+    // The timestamp is part of the signature: same body, other second, other signature.
+    #expect(LogSignature.sign(body: Data("x".utf8), time: 1_700_000_001, secret: vectorSecret)
+            != LogSignature.sign(body: Data("x".utf8), time: 1_700_000_000, secret: vectorSecret))
+}
+
+@Test func logSignatureNonceIs32LowercaseHex() {
+    let a = LogSignature.newNonce(), b = LogSignature.newNonce()
+    #expect(a.count == 32 && b.count == 32 && a != b)
+    #expect(a.allSatisfy { "0123456789abcdef".contains($0) })
+}
+
+@Test func logSignatureAcceptsOnlyAValidReceiverProof() {
+    let proof = LogSignature.receiverProof(nonce: vectorNonce, secret: vectorSecret)
+    let ok = "HTTP/1.0 200 OK\r\nServer: x\r\nx-receiver-proof: \(proof.uppercased())\r\nContent-Length: 0\r\n\r\n"
+    #expect(LogSignature.receiverConfirmed(response: Data(ok.utf8), nonce: vectorNonce, secret: vectorSecret))
+    // Wrong secret, other nonce, missing header, non-200 status, empty answer.
+    #expect(!LogSignature.receiverConfirmed(response: Data(ok.utf8), nonce: vectorNonce, secret: "anderes"))
+    #expect(!LogSignature.receiverConfirmed(response: Data(ok.utf8), nonce: "0" + vectorNonce.dropLast(), secret: vectorSecret))
+    let missing = "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n"
+    #expect(!LogSignature.receiverConfirmed(response: Data(missing.utf8), nonce: vectorNonce, secret: vectorSecret))
+    let notFound = "HTTP/1.0 404 Not Found\r\n\(LogSignature.proofHeader): \(proof)\r\n\r\n"
+    #expect(!LogSignature.receiverConfirmed(response: Data(notFound.utf8), nonce: vectorNonce, secret: vectorSecret))
+    #expect(!LogSignature.receiverConfirmed(response: Data(), nonce: vectorNonce, secret: vectorSecret))
+    #expect(LogSignature.nonceHeader == "X-Player-Nonce" && LogSignature.timeHeader == "X-Player-Time"
+            && LogSignature.proofHeader == "X-Receiver-Proof")
+}

@@ -3,17 +3,31 @@
 Announces itself via Bonjour (_playerlog._tcp, service name "Player-Log"), so the app finds it without an IP address;
 choose that name once on the TV (Einstellungen > System > Fern-Log).
 
-Every request must carry X-Player-Sig: hex HMAC-SHA256 of the body with the shared secret. The same secret goes into
-the phone page of the app (System > "Fern-Log: gemeinsames Geheimnis"). The secret is read from the environment
+Every /log request must carry X-Player-Sig: hex HMAC-SHA256 with the shared secret. The same secret goes into the phone page
+of the app (System > "Fern-Log: gemeinsames Geheimnis").
+
+Protocol v2: before sending, the app posts /hello with X-Player-Nonce (32 hex); the receiver proves it knows the secret
+with X-Receiver-Proof = HMAC(secret, "receiver:" + nonce). The app then posts /log on the same connection with
+X-Player-Time (unix seconds) and X-Player-Sig = HMAC(secret, time + "\n" + body). Times more than 300 s off and a
+(time, signature) pair already seen in the last 10 minutes are rejected (401).
+Protocol v1 (X-Player-Sig = HMAC(secret, body), no time) is still accepted, noted once per run ("v1-Sender").
+Log files older than 14 days are deleted at start and once a day. The secret is read from the environment
 variable PLAYERLOG_SECRET or from a file given with --secret-file PATH; it is never stored in this script.
 
 Environment: PLAYERLOG_PORT (8770), PLAYERLOG_DIR (../../logs), PLAYERLOG_BIND (0.0.0.0), PLAYERLOG_NAME (Player-Log).
 Announcing uses avahi-publish (Linux) or, where that is missing, dns-sd (macOS). --no-announce skips it (local tests)."""
-import argparse, datetime, hashlib, hmac, json, os, re, shutil, signal, subprocess, sys
+import argparse, datetime, glob, hashlib, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY = 4 * 1024 * 1024
 SIG_HEADER = "X-Player-Sig"
+TIME_HEADER = "X-Player-Time"
+NONCE_HEADER = "X-Player-Nonce"
+PROOF_HEADER = "X-Receiver-Proof"
+NONCE = re.compile("[0-9a-fA-F]{32}")
+MAX_SKEW = 300          # seconds a v2 timestamp may be off
+REPLAY_WINDOW = 600     # seconds a seen (time, signature) pair is remembered
+RETENTION_DAYS = 14
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f]")
 
 
@@ -29,19 +43,103 @@ def load_secret(path):
     return os.environ.get("PLAYERLOG_SECRET", "").strip()
 
 
-def make_handler(secret, log_dir):
+def receiver_proof(key, nonce):
+    return hmac.new(key, ("receiver:" + nonce).encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def timed_signature(key, t, body):
+    return hmac.new(key, str(t).encode("ascii") + b"\n" + body, hashlib.sha256).hexdigest()
+
+
+def prune_logs(log_dir, now=None, days=RETENTION_DAYS):
+    """Deletes player-*.log files last written more than `days` ago; returns the deleted paths."""
+    cutoff = (time.time() if now is None else now) - days * 86400
+    removed = []
+    for path in sorted(glob.glob(os.path.join(log_dir, "player-*.log"))):
+        try:
+            if os.path.getmtime(path) < cutoff:
+                os.remove(path)
+                removed.append(path)
+        except OSError:
+            pass
+    return removed
+
+
+class ReplayGuard:
+    """(time, signature) pairs accepted in the last REPLAY_WINDOW seconds."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seen = {}
+
+    def first_use(self, entry, now):
+        with self.lock:
+            for k in [k for k, at in self.seen.items() if now - at > REPLAY_WINDOW]:
+                del self.seen[k]
+            if entry in self.seen:
+                return False
+            self.seen[entry] = now
+            return True
+
+
+def warn_stderr(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def make_handler(secret, log_dir, warn=warn_stderr, clock=time.time):
     key = secret.encode("utf-8")
+    replay = ReplayGuard()
+    v1_noted = threading.Event()
 
     class H(BaseHTTPRequestHandler):
         timeout = 10  # seconds per socket operation; idle connections do not hold a thread forever
+        protocol_version = "HTTP/1.1"  # /hello keeps the connection open for the /log that follows
 
-        def reply(self, status):
+        def reply(self, status, headers=(), keep_open=False):
             self.send_response(status)
+            for name, value in headers:
+                self.send_header(name, value)
             self.send_header("Content-Length", "0")
-            self.send_header("Connection", "close")
+            if not keep_open:
+                self.send_header("Connection", "close")
             self.end_headers()
 
+        def hello(self):
+            if self.headers.get("Content-Length", "0") != "0":
+                return self.reply(400)
+            nonce = (self.headers.get(NONCE_HEADER) or "").strip()
+            if not NONCE.fullmatch(nonce):
+                return self.reply(400)
+            self.reply(200, [(PROOF_HEADER, receiver_proof(key, nonce))], keep_open=True)
+
+        def signed(self, body):
+            # Header values arrive as latin-1 text; compare bytes, compare_digest refuses non-ASCII str (TypeError).
+            got = (self.headers.get(SIG_HEADER) or "").strip().lower().encode("latin-1", "replace")
+            stamp = self.headers.get(TIME_HEADER)
+            if stamp is None:
+                want = hmac.new(key, body, hashlib.sha256).hexdigest().encode("ascii")
+                if not hmac.compare_digest(want, got):
+                    return False
+                if not v1_noted.is_set():
+                    v1_noted.set()
+                    warn("logcollector: v1-Sender (signature without timestamp) accepted; "
+                         "update the app to protocol v2")
+                return True
+            stamp = stamp.strip()
+            if not (stamp.isascii() and stamp.isdigit()) or len(stamp) > 12:
+                return False
+            t = int(stamp)
+            now = clock()
+            if abs(now - t) > MAX_SKEW:
+                return False
+            want = timed_signature(key, t, body).encode("ascii")
+            if not hmac.compare_digest(want, got):
+                return False
+            return replay.first_use((t, want), now)
+
         def do_POST(self):
+            if self.path == "/hello":
+                return self.hello()
             if self.path != "/log":
                 return self.reply(404)
             try:
@@ -55,10 +153,7 @@ def make_handler(secret, log_dir):
             body = self.rfile.read(n)
             if len(body) != n:
                 return self.reply(400)
-            want = hmac.new(key, body, hashlib.sha256).hexdigest().encode("ascii")
-            # Header values arrive as latin-1 text; compare bytes, compare_digest refuses non-ASCII str (TypeError).
-            got = (self.headers.get(SIG_HEADER) or "").strip().lower().encode("latin-1", "replace")
-            if not hmac.compare_digest(want, got):
+            if not self.signed(body):
                 return self.reply(401)
             try:
                 lines = json.loads(body)
@@ -87,6 +182,16 @@ def make_handler(secret, log_dir):
     return H
 
 
+def prune_daily(log_dir):
+    """Deletes old log files now and then every 24 hours (daemon thread)."""
+    def run():
+        while True:
+            for path in prune_logs(log_dir):
+                warn_stderr(f"logcollector: deleted {os.path.basename(path)} (older than {RETENTION_DAYS} days)")
+            time.sleep(86400)
+    threading.Thread(target=run, name="prune", daemon=True).start()
+
+
 def announce_command(name, port, which=shutil.which):
     """Bonjour announcement: avahi-publish on Linux, dns-sd on macOS; None when neither exists."""
     if which("avahi-publish"):
@@ -112,6 +217,7 @@ def main():
     log_dir = os.environ.get("PLAYERLOG_DIR",
                              os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs"))
     os.makedirs(log_dir, exist_ok=True)
+    prune_daily(log_dir)
 
     pub = None
     if not args.no_announce:
