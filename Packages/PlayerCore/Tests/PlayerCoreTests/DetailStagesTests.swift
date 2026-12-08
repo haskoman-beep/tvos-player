@@ -155,3 +155,16 @@ private func meta(_ img: String, rating: String?) throws -> MetaDetail {
     let rated = try meta("a", rating: "6.0")
     #expect(DetailStages.lateAddon(rated, addon: try meta("b", rating: nil)).imdbRating == "6.0")
 }
+
+@Test func missingIDSettlesImagesWithoutTMDB() {
+    // Fix round 2: without an ID TMDB is never fetched, so the base meta settles the images.
+    var s = DetailStages(id: .missing, isSeries: false)
+    #expect(!s.imagesSettled(preferAddonImages: false, hasAddon: false))
+    s.baseSettled = true
+    #expect(s.imagesSettled(preferAddonImages: false, hasAddon: false))
+    #expect(s.imagesSettled(preferAddonImages: true, hasAddon: false))
+    // Preferred addon images still wait for the addon.
+    #expect(!s.imagesSettled(preferAddonImages: true, hasAddon: true))
+    s.addonSettled = true
+    #expect(s.imagesSettled(preferAddonImages: true, hasAddon: true))
+}

@@ -13,7 +13,8 @@ public struct DetailStages: Sendable, Equatable {
     public var isSeries: Bool?
     /// Cinemeta answered, failed or hit its limit.
     public var baseSettled = false
-    /// TMDB answered, failed, or there is no key.
+    /// TMDB answered, failed, or there is no key. With the ID `.missing` TMDB is never fetched; the rules then treat
+    /// it as settled (`imagesSettled`, `complete`) whatever this flag says.
     public var localizedSettled = false
     /// The metadata addon answered, its 3 s are over, or there is no addon.
     public var addonSettled = false
@@ -72,8 +73,10 @@ public struct DetailStages: Sendable, Equatable {
     /// The head's images (backdrop, logo) may be drawn. Cinemeta and TMDB must both be settled (the merge prefers
     /// TMDB's logo over Cinemeta's, so an early TMDB answer without a logo would flash the poster before Cinemeta's
     /// logo); with preferred addon images and an addon, the addon too (answered or 3 s over).
+    /// With the ID `.missing` TMDB is never fetched and counts as settled.
     public func imagesSettled(preferAddonImages: Bool, hasAddon: Bool) -> Bool {
-        baseSettled && localizedSettled && (!(preferAddonImages && hasAddon) || addonSettled)
+        let tmdbSettled = localizedSettled || id == .missing
+        return baseSettled && tmdbSettled && (!(preferAddonImages && hasAddon) || addonSettled)
     }
 
     /// W3-2: takes only imdbRating from the addon.
