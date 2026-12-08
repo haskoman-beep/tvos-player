@@ -100,9 +100,14 @@ struct DetailBadges: View {
     let tech: [QualityBadge]
     let ratingStyle: LookRatingStyle
     var centred = false
+    /// W3: an MDBList key is set, so rating tiles are expected; the row keeps their height from the first frame
+    /// (otherwise „Abspielen“ moves down when the ratings come).
+    var expectsRatingTiles = false
 
     /// Tiles are taller than a badge; the placeholder keeps the row's height before the first badge comes.
-    private var height: CGFloat { ratingStyle == .kacheln && !ratings.isEmpty ? 72 : ThemeBadge.TechSize.detail.height }
+    private var height: CGFloat {
+        ratingStyle == .kacheln && (!ratings.isEmpty || expectsRatingTiles) ? 72 : ThemeBadge.TechSize.detail.height
+    }
 
     var body: some View {
         ZStack(alignment: centred ? .center : .leading) {

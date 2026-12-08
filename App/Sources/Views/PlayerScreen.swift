@@ -52,12 +52,20 @@ struct PlayerScreen: View {
     /// for this profile by ID, so a profile switch during playback never lands a choice in the new profile.
     @State private var session: ProfileScope?
 
+    /// W3 (review focus 5): a movie pressed on the detail page before its meta came has no runtime in the request;
+    /// the merged meta, cached by then, gives it, so the placeholder check (`isPlaceholderVideo`) stays on.
+    private var expectedRuntime: Double? {
+        if let r = request.runtimeMinutes { return r }
+        guard !isTrailer, request.type == "movie" else { return nil }
+        return parseRuntimeMinutes(model.cachedMeta(type: "movie", imdb: request.id, log: false)?.runtime)
+    }
+
     var body: some View {
         Group {
             if let backend { PlayerControls(engine: backend, url: url, title: request.title, profile: model.profile,
                                                        start: ownProgress != nil ? ownProgress?.start : (isTrailer ? nil : PlayerStartChoice.choose(held: startOverride, resume: model.progress.resumePosition(for: request.id), fraction: nil).start),
                                                        startFraction: isTrailer || ownProgress != nil || startOverride != nil ? nil : model.progress.resumeFraction(for: request.id),
-                                                       runtimeMinutes: request.runtimeMinutes,
+                                                       runtimeMinutes: expectedRuntime,
                                                        heading: PlayerHeading(request),
                                                        checksPlaceholder: !isTrailer,
                                                        fallsBackOnLoadError: isTrailer,

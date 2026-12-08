@@ -9,10 +9,31 @@ struct DetailView: View {
     /// Task 5.3: the detail options (`theme.detail`: layout, description, cast, badges, ratings).
     @Environment(\.theme) private var theme
     let item: MetaPreview
-    @State private var imdb: String?
     @State private var meta: MetaDetail?
     @State private var season = 1
-    @State private var loading = true
+    /// W3 (DET-01/02/03): what the page has (ID, type, Cinemeta, TMDB, addon, ratings) and may show; replaces the
+    /// old `loading` flag. Reached stages stay when the page is covered and comes back.
+    @State private var stages: DetailStages
+    /// Stage 0 (memory caches, no network) ran.
+    @State private var staged = false
+    /// W3-3: „Abspielen“ pressed before the IMDb ID; carried out when the ID comes.
+    @State private var pendingPlay = false
+    /// Cinemeta's answer, kept for the merges of stage 1 (TMDB may answer after it).
+    @State private var baseHeld: MetaDetail?
+    /// Stage 2: the full merge (with the addon) is applied; stage-1 merges no longer overwrite it.
+    @State private var fullMerged = false
+    /// Stage 0 found the merged meta in the cache (`detail.complete` field `cache`).
+    @State private var metaFromCache = false
+    @State private var techStarted = false
+    /// The season of the next unwatched episode was chosen once the episodes came.
+    @State private var seasonChosen = false
+    /// Episode texts in the profile language per season; applied again when a later merge replaces `meta`.
+    @State private var translated: [Int: [Int: LocalizedEpisode]] = [:]
+    /// `markLoad(.usable)` / `detail.ready` and `markLoad(.complete)` / `detail.complete` logged (once per page).
+    @State private var usableMarked = false
+    @State private var completeMarked = false
+    /// The page was left before it was complete, so `detail.complete` would include the time spent elsewhere.
+    @State private var leftBeforeComplete = false
     @State private var ratings: ExternalRatings?
     /// Beste Technik-Werte über die Quellen (Qualitätszeile nach Einstellungen in `techBadges`, Welle E-a).
     @State private var best: DetailQuality?
@@ -23,8 +44,6 @@ struct DetailView: View {
     @State private var trailerNote: String?
     @State private var showFullText = false
     @State private var trailerTask: Task<Void, Never>?
-    /// Daten schon geladen: `.task` läuft bei jeder Rückkehr auf die Seite erneut, dann nichts neu laden/zurücksetzen.
-    @State private var loaded = false
     /// Wave 0: the page was left before loading ended, so `detail.ready` would include the time spent elsewhere.
     @State private var leftBeforeLoaded = false
     /// Startfokus nur einmal setzen, sonst springt er bei der Rückkehr (z. B. von Folge 7 auf Folge 1).
@@ -44,7 +63,8 @@ struct DetailView: View {
     /// Wave F-n: measured height of the info block (meta line to description); the poster left of it takes it.
     @State private var infoHeight: CGFloat = 0
     /// Startfokus auf der Hauptaktion, nicht auf der (darüber liegenden) Beschreibung.
-    enum Focus: Hashable { case play, best, episode(String), overview }
+    /// W3-4: `pending` = the invisible target that holds the focus while a series waits for its episodes.
+    enum Focus: Hashable { case play, best, episode(String), overview, pending }
     @FocusState private var focus: Focus?
     /// Fokusziel mit Staffel (nil = Film bzw. keine Folgen) und Folgen-ID zum Hinscrollen.
     struct FocusTarget {
@@ -73,14 +93,30 @@ struct DetailView: View {
     /// change must not scroll the row to its start over that target.
     @State private var skipRowStart = false
 
-    /// Wave W-a: "anime" and other episodic addon types count as series (`ContentKind`); an unknown type once its
-    /// meta lists episodes.
-    private var isSeries: Bool { ContentKind.isEpisodic(type: item.type, hasVideos: (meta?.videos?.count ?? 0) > 1) }
+    init(item: MetaPreview) {
+        self.item = item
+        // Stage 0 without the model: an IMDb tile has its ID; a fixed type decides movie or series. A `tmdb:` tile's
+        // cached ID is added in `onAppear` (the environment is not there yet).
+        let typed = ContentKind.typeDecides(item.type)
+        _stages = State(initialValue: DetailStages(id: item.id.hasPrefix("tt") ? .known(item.id) : .pending,
+                                                   isSeries: typed ? ContentKind.isEpisodic(type: item.type) : nil))
+    }
+
+    /// Wave W-a: "anime" and other episodic addon types count as series (`ContentKind`); an unknown type once
+    /// Cinemeta answered (`DetailStages.settleBase`). Until then the page is no series.
+    private var isSeries: Bool { stages.isSeries == true }
+
+    /// The IMDb ID once known.
+    private var imdb: String? { if case .known(let id) = stages.id { id } else { nil } }
+
+    /// Type for Cinemeta, TMDB and the caches.
+    private var metaType: String { isSeries ? "series" : "movie" }
 
     var body: some View {
         let spec = layoutSpec
         ZStack(alignment: .topLeading) {
-            DetailBackdrop(meta: meta?.background, tile: item.background, shades: spec.shades)
+            // W3: the meta's images only once they are settled (no second swap); the tile's picture stands in.
+            DetailBackdrop(meta: imagesSettled ? meta?.background : nil, tile: item.background, shades: spec.shades)
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: Theme.Space.l) {
@@ -100,15 +136,18 @@ struct DetailView: View {
                     proxy.scrollTo(id)
                 }
             }
-            .defaultFocus($focus, movieMainFocus)
+            // W3-4: a series (or a title of open type) waits on the invisible target for its episodes.
+            .defaultFocus($focus, stages.needsQuietTarget ? .pending : movieMainFocus)
             // Die App-Akzentfarbe (RootView .tint) färbte Knöpfe und Text-Knöpfe hier flächig: normale tvOS-Knöpfe.
             .tint(Color?.none)
         }
         // Task 3.7 (A-A-6): badges (and the „Sofort abspielen“ pick) from the first intermediate result of the
         // search, not only after the slowest addon. Movies only; the cache path above wins when it has a state.
-        .streamSearchPartials(id: imdb ?? "", loading: !isSeries && imdb != nil && best == nil) { applyPartialStreams($0) }
+        .streamSearchPartials(id: imdb ?? "", loading: stages.isSeries == false && imdb != nil && best == nil) { applyPartialStreams($0) }
         .onAppear {
-            if loaded, openedPlayback {
+            // Return to the page (source list, player): reached stages stay, `.task` loads only what is missing.
+            let returning = staged
+            if returning, openedPlayback {
                 openedPlayback = false
                 if playbackStamp != openedPlaybackStamp {
                     pendingReturnFocus = true
@@ -126,110 +165,20 @@ struct DetailView: View {
                 }
                 DetailNavStamp.last = nil
             }
+            if !returning { stageZero() }
             // Welle G-a: nach dem Player neu wählen (8-h-Gedächtnis, letzte Quelle können sich geändert haben).
-            if loaded, let id = imdb { updateChoice(id) }
+            if returning, let id = imdb { updateChoice(id) }
             // Quellen schon im Cache (z. B. zweiter Besuch): Technik-Plaketten im ersten Bild, nicht erst nach dem Laden.
-            let id = imdb ?? (item.id.hasPrefix("tt") ? item.id : nil)
             // Task 3.8: one ranked list for the badges and the pick.
-            if best == nil, !isSeries, let id, let ranked = rankedCache(id), let b = DetailQuality.from(ranked) {
+            if best == nil, stages.isSeries == false, let id = imdb, let ranked = rankedCache(id), let b = DetailQuality.from(ranked) {
                 best = b
                 logFirstBadges("Technik aus Cache")
                 markLoad(.tech, source: cacheSource(id))
                 updateChoice(id, ranked: ranked)
             }
         }
-        .task {
-            guard !loaded else { return }
-            let opened = appeared ?? Date()
-            imdb = await model.imdbID(for: item)
-            if let imdb {
-                markLoad(.id)
-                if !isSeries, best == nil, let ranked = rankedCache(imdb), let b = DetailQuality.from(ranked) {
-                    best = b
-                    logFirstBadges("Technik aus Cache")
-                    markLoad(.tech, source: cacheSource(imdb))
-                    updateChoice(imdb, ranked: ranked)
-                } else if !isSeries, best != nil {
-                    markLoad(.tech, source: cacheSource(imdb))
-                } else if !isSeries, best == nil {
-                    // Quellen sofort und parallel holen (Technik-Plaketten; AppModel cached sie für die Quellenliste).
-                    let id = imdb
-                    Task {
-                        let list = await model.streams(type: "movie", id: id)
-                        // Phase 0a.2: parse the sources off the main actor (28.11.: 293/389/672 ms hangs right at
-                        // "Plaketten nach … (618/972 Quellen)"); the pick reuses the parse instead of a second one.
-                        let cached = model.cachedStreams(id: id)
-                        let wantsPick = instantPlayOn
-                        let (final, rankedList) = await Task.detached(priority: .userInitiated) {
-                            () -> (DetailQuality?, [RankedStream]?) in
-                            (cached.flatMap { DetailQuality.from(RankedStream.rank($0)) },
-                             wantsPick ? RankedStream.rank(list) : nil)
-                        }.value
-                        // Task 3.7: the final state only adds to a row built from an intermediate result (no jump).
-                        best = best.map { $0.adding(final) } ?? final
-                        updateChoice(id, list: list, ranked: rankedList)
-                        if !techBadges.isEmpty { logFirstBadges("Technik") }
-                        markLoad(.tech, source: "neu, \(list.count) Quellen")
-                        RemoteLog.info("detail", "Plaketten nach \(Int(Date().timeIntervalSince(opened) * 1000)) ms (\(list.count) Quellen)")
-                    }
-                }
-                async let r = model.ratings(imdb: imdb, series: isSeries)
-                if ContentKind.typeDecides(item.type) {
-                    // Wave F-p: TMDB (age rating, cast, similar titles) no longer waits for the meta: the meta waits
-                    // for its addon (up to seconds), TMDB mostly answers in a few hundred ms (build 214 log: FSK
-                    // 1834 ms after entry, TMDB itself had answered after about 400 ms).
-                    let series = isSeries
-                    let local = Task { () -> LocalizedMeta? in
-                        let l = await model.localized(imdb: imdb, series: series)
-                        applyLocalized(l)
-                        return l
-                    }
-                    meta = await model.meta(type: isSeries ? "series" : "movie", imdb: imdb)
-                    markLoad(.meta)
-                    _ = await local.value
-                } else {
-                    // Unknown addon type: the meta's episode list decides movie or series first.
-                    meta = await model.meta(type: isSeries ? "series" : "movie", imdb: imdb)
-                    markLoad(.meta)
-                    applyLocalized(await model.localized(imdb: imdb, series: isSeries))
-                }
-                ratings = await r
-                markLoad(.ratings)   // Wave 0: ratings answered (or known to be missing)
-                if certification != nil || ratings?.certification != nil
-                    || !model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings).isEmpty {
-                    logFirstBadges("Bewertungen")
-                }
-            }
-            if Task.isCancelled { return }   // Seite verlassen: beim nächsten Erscheinen vollständig neu laden
-            // Serie: Staffel der nächsten ungesehenen Folge (§3.2 „Weiter: S2 F5“), sonst der zuletzt gesehenen.
-            season = playbackFocusTarget().season ?? imdb.flatMap { model.progress.latest(forItem: $0)?.season } ?? seasons.first ?? 1
-            loading = false
-            loaded = true
-            // Wave 0: loading ended, „Abspielen“ can be pressed (a cancelled task returned above and logs neither).
-            markLoad(.usable)
-            if appeared != nil, !leftBeforeLoaded,
-               let up = StartTiming.ms(appearedUptime, ProcessInfo.processInfo.systemUptime) {
-                RemoteLog.metric(.detailReady, ms: up, fields: ["art": isSeries ? "serie" : "film"])
-            }
-            logLook()
-            logKinoHead(layoutSpec)
-            // Während des Ladens war die Beschreibung das einzige fokussierbare Element: Fokus auf die Hauptaktion holen.
-            try? await Task.sleep(for: .milliseconds(50))
-            guard !Task.isCancelled else { return }
-            if !didInitialFocus {
-                didInitialFocus = true
-                entryFocusAt = Date()
-                if focus == nil || focus == .overview { await applyFocus(playbackFocusTarget(), reason: "Eintritt") }
-                // R1 (M6): Karte kam während des Fokus-Setzens (Ziel war noch „Abspielen“).
-                if choice != nil, DetailPage.lateCardTakesFocus(setting: model.profile.player.instantPlay, isSeries: isSeries,
-                                                                focusOnPlay: focus == .play,
-                                                                sinceEntry: entryFocusAt.map { Date().timeIntervalSince($0) }) {
-                    focus = .best
-                    RemoteLog.info("fokus", "Detail Eintritt: Sofort abspielen (Karte während des Fokus-Setzens)")
-                }
-            }
-            await translateSeason()
-        }
+        .task { await load() }
+        .onChange(of: stages) { noteStages() }
         // Wave F-p: a part that never arrives (no TMDB key, no sources): the line comes after 10 s with „–“.
         .task {
             try? await Task.sleep(for: .milliseconds(DetailLoadTimeline.giveUpMilliseconds))
@@ -269,7 +218,8 @@ struct DetailView: View {
         .onChange(of: model.profile.player.instantPlay) { if let id = imdb { updateChoice(id) } }
         .onDisappear {
             trailerTask?.cancel()
-            if !loaded { leftBeforeLoaded = true }
+            if !stages.usable { leftBeforeLoaded = true }
+            if !stages.complete { leftBeforeComplete = true }
             // Wave F-p R1: page left before all parts arrived: log what came so far (missing parts „–“), so a later
             // give-up timer on return does not count time spent elsewhere.
             if timeline == nil, appeared != nil { timeline = DetailLoadTimeline(title: item.name, expectsTech: !isSeries) }
@@ -302,6 +252,264 @@ struct DetailView: View {
     private func markOpenedPlayback() {
         openedPlayback = true
         openedPlaybackStamp = playbackStamp
+    }
+
+    // MARK: W3 (DET-01/02): loading stages
+
+    /// Stage 0, without network: the ID a `tmdb:` tile looked up before, and the merged meta and TMDB texts of an
+    /// earlier visit (`cache ja`). Runs once per page, in `onAppear`.
+    private func stageZero() {
+        staged = true
+        if stages.id == .pending, let id = model.cachedIMDbID(for: item) { stages.id = .known(id) }
+        if let id = imdb {
+            markLoad(.id)
+            if let series = stages.isSeries {
+                if let m = model.cachedMeta(type: series ? "series" : "movie", imdb: id) {
+                    // The cache holds only merges with Cinemeta's and the addon's real answer (DET-04).
+                    metaFromCache = true
+                    fullMerged = true
+                    setMeta(m)
+                    stages.settleBase(meta: m, catalogType: item.type)
+                    stages.addonSettled = true
+                    markLoad(.base)
+                    markLoad(.meta)
+                }
+                if let l = model.cachedLocalized(imdb: id, series: series) {
+                    applyLocalized(l)
+                    stages.localizedSettled = true
+                }
+            }
+        }
+        chooseSeasonIfReady()
+        noteStages()
+    }
+
+    /// Stages 1 and 2. Runs on every appearance (`.task` is cancelled when the source list covers the page) and
+    /// loads only what is still missing; each answer goes into the page at once.
+    private func load() async {
+        if !staged { stageZero() }
+        await entryFocus()
+        if stages.id == .pending {
+            let id = await model.imdbID(for: item)
+            // A lookup cut off by leaving the page is no "not found"; the next appearance asks again.
+            if id == nil, Task.isCancelled { return }
+            if stages.id == .pending {
+                if let id {
+                    stages.id = .known(id)
+                    markLoad(.id)
+                    if pendingPlay {
+                        pendingPlay = false
+                        RemoteLog.info("detail", "Abspielen mit der ID ausgeführt")
+                        playMovie(id)
+                    }
+                } else {
+                    stages.id = .missing
+                    if pendingPlay {
+                        pendingPlay = false
+                        RemoteLog.info("detail", "Abspielen verworfen: keine IMDb-ID")
+                    }
+                    // No ID, no Cinemeta: the base is settled without meta (decides an open type, completes the page).
+                    stages.settleBase(meta: nil, catalogType: item.type)
+                    markLoad(.base)
+                }
+            }
+        }
+        guard let id = imdb else { return }
+        if stages.isSeries == false { startTech(id) }
+        if stages.isSeries == nil {
+            // Unknown addon type: Cinemeta's episode list decides movie or series first (TMDB asks per type).
+            await loadBase(id)
+        }
+        async let texts: Void = loadLocalized(id)
+        async let base: Void = loadBase(id)
+        async let merged: Void = loadMerged(id)
+        async let rated: Void = loadRatings(id)
+        _ = await (texts, base, merged, rated)
+        guard !Task.isCancelled else { return }
+        await translateSeason()
+    }
+
+    /// Stage 1: Cinemeta (shared with the merge, at most 8 s). Settles the base and an open type, shows the
+    /// episodes and merges with the TMDB texts already there.
+    private func loadBase(_ id: String) async {
+        guard !stages.baseSettled else { return }
+        let b = await model.baseMeta(type: metaType, imdb: id)
+        guard !stages.baseSettled else { return }
+        // W3-4: the focus moves to the episode only if it still sat on the invisible target (before it goes away).
+        let held = focusIsFree
+        baseHeld = b
+        stages.settleBase(meta: b, catalogType: item.type)
+        if !fullMerged, let m = MetaImageChoice.merge(base: b, addon: nil, localized: extra, preferAddonImages: addonImagesOn) {
+            setMeta(m)
+        }
+        markLoad(.base)
+        if stages.isSeries == false { startTech(id) }
+        chooseSeasonIfReady()
+        await entryFocus(held: held)
+    }
+
+    /// Stage 1: TMDB texts in the profile language (age rating, cast, trailer); merged with Cinemeta if it is there.
+    private func loadLocalized(_ id: String) async {
+        guard !stages.localizedSettled else { return }
+        let l = await model.localized(imdb: id, series: isSeries)
+        if l == nil, Task.isCancelled { return }
+        guard !stages.localizedSettled else { return }
+        applyLocalized(l)
+        stages.localizedSettled = true
+        if !fullMerged, let b = baseHeld,
+           let m = MetaImageChoice.merge(base: b, addon: nil, localized: l, preferAddonImages: addonImagesOn) {
+            setMeta(m)
+        }
+    }
+
+    /// Stage 2: the full merge with the metadata addon (it waits at most 3 s); `model.meta` also keeps it for the
+    /// next visit (DET-04). W3-2: an addon answer after that only brings its IMDb rating to the open page.
+    private func loadMerged(_ id: String) async {
+        guard !fullMerged else { return }
+        let type = metaType
+        let m = await model.meta(type: type, imdb: id)
+        // Cut off by leaving the page, the merge may lack parts; the next appearance merges again (or from cache).
+        guard !Task.isCancelled, !fullMerged else { return }
+        fullMerged = true
+        if let m { setMeta(m) }
+        stages.addonSettled = true
+        markLoad(.meta)
+        // Not awaited: the late answer may take the addon's whole limit; the rest of the page does not wait for it.
+        Task {
+            guard let late = await model.lateAddonMeta(type: type, imdb: id), let current = meta else { return }
+            setMeta(DetailStages.lateAddon(current, addon: late))
+            RemoteLog.info("detail", "Addon nach der Wartezeit: nur die Bewertung übernommen")
+        }
+    }
+
+    /// Stage 2: MDBList. Only a definitive answer (or no key) settles the ratings; a timeout, error or pause shows
+    /// the stored values and is asked again on the next appearance.
+    private func loadRatings(_ id: String) async {
+        guard !stages.ratingsSettled else { return }
+        let a = await model.ratingsAnswer(imdb: id, series: isSeries)
+        guard !stages.ratingsSettled else { return }
+        if let r = a?.ratings { ratings = r }
+        markLoad(.ratings)   // Wave 0: ratings answered (or known to be missing)
+        if a == nil || a?.definitive == true {
+            stages.ratingsSettled = true
+        } else {
+            RemoteLog.info("detail", "Bewertungen ohne gültige Antwort (Zeitgrenze, Fehler oder Pause)")
+        }
+        if certification != nil || ratings?.certification != nil
+            || !model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings).isEmpty {
+            logFirstBadges("Bewertungen")
+        }
+    }
+
+    /// The meta into the page, with the episode texts of the seasons translated so far.
+    private func setMeta(_ m: MetaDetail) {
+        var out = m
+        for (s, eps) in translated { out = out.applying(season: s, episodes: eps) }
+        meta = out
+    }
+
+    private var addonImagesOn: Bool { model.profile.appearance.titles.addonImages }
+
+    /// Series: the season of the next unwatched episode (§3.2 „Weiter: S2 F5“), else of the last watched one; once,
+    /// when the episodes come.
+    private func chooseSeasonIfReady() {
+        guard !seasonChosen, stages.showsEpisodes else { return }
+        seasonChosen = true
+        season = playbackFocusTarget().season ?? imdb.flatMap { model.progress.latest(forItem: $0)?.season } ?? seasons.first ?? 1
+    }
+
+    /// The focus may still be moved by the entry: nothing, the invisible target or the description has it (a
+    /// series also on its first episode, which the default focus may have picked).
+    private var focusIsFree: Bool {
+        focus == nil || focus == .pending || focus == .overview || (isSeries && focus == .play)
+    }
+
+    /// Entry focus, exactly once per page: a movie from stage 0 (its button is there at once), a series when its
+    /// episodes come. Not again on a return. `held`: `focusIsFree` taken before the invisible target went away.
+    private func entryFocus(held: Bool? = nil) async {
+        guard !didInitialFocus else { return }
+        guard stages.showsEpisodes || (stages.isSeries == false && stages.moviePlay != .none) else { return }
+        didInitialFocus = true
+        let free = held ?? focusIsFree
+        try? await Task.sleep(for: .milliseconds(50))
+        guard !Task.isCancelled else { return }
+        entryFocusAt = Date()
+        guard free || focusIsFree else { return }
+        if isSeries, seasons.isEmpty {
+            // Cinemeta failed: no episode to go to. The invisible target is gone; the description or the empty
+            // state's anchor takes the focus.
+            if !overview.isEmpty { focus = .overview }
+            RemoteLog.info("fokus", "Detail Eintritt: keine Folgen")
+            return
+        }
+        await applyFocus(playbackFocusTarget(), reason: "Eintritt")
+        // R1 (M6): Karte kam während des Fokus-Setzens (Ziel war noch „Abspielen“).
+        if choice != nil, DetailPage.lateCardTakesFocus(setting: model.profile.player.instantPlay, isSeries: isSeries,
+                                                        focusOnPlay: focus == .play,
+                                                        sinceEntry: entryFocusAt.map { Date().timeIntervalSince($0) }) {
+            focus = .best
+            RemoteLog.info("fokus", "Detail Eintritt: Sofort abspielen (Karte während des Fokus-Setzens)")
+        }
+    }
+
+    /// Usable and complete, each logged once per page (`detail.ready`, `detail.complete`; not when the page was left
+    /// before, then the time would include the time spent elsewhere).
+    private func noteStages() {
+        let art = isSeries ? "serie" : "film"
+        if stages.usable, !usableMarked {
+            usableMarked = true
+            markLoad(.usable)
+            if !leftBeforeLoaded, let up = StartTiming.ms(appearedUptime, ProcessInfo.processInfo.systemUptime) {
+                RemoteLog.metric(.detailReady, ms: up, fields: ["art": art])
+            }
+            logKinoHead(layoutSpec)
+        }
+        if stages.complete, !completeMarked {
+            completeMarked = true
+            markLoad(.complete)
+            if !leftBeforeComplete, let up = StartTiming.ms(appearedUptime, ProcessInfo.processInfo.systemUptime) {
+                RemoteLog.metric(.detailComplete, ms: up, fields: ["art": art, "cache": metaFromCache ? "ja" : "nein"])
+            }
+            logLook()
+        }
+    }
+
+    /// Movies: the sources at once and in parallel (tech badges; AppModel caches them for the source list). Once
+    /// per page.
+    private func startTech(_ imdb: String) {
+        guard !techStarted, stages.isSeries == false else { return }
+        techStarted = true
+        let opened = appeared ?? Date()
+        if best == nil, let ranked = rankedCache(imdb), let b = DetailQuality.from(ranked) {
+            best = b
+            logFirstBadges("Technik aus Cache")
+            markLoad(.tech, source: cacheSource(imdb))
+            updateChoice(imdb, ranked: ranked)
+            return
+        }
+        if best != nil {
+            markLoad(.tech, source: cacheSource(imdb))
+            return
+        }
+        let id = imdb
+        Task {
+            let list = await model.streams(type: "movie", id: id)
+            // Phase 0a.2: parse the sources off the main actor (28.11.: 293/389/672 ms hangs right at
+            // "Plaketten nach … (618/972 Quellen)"); the pick reuses the parse instead of a second one.
+            let cached = model.cachedStreams(id: id)
+            let wantsPick = instantPlayOn
+            let (final, rankedList) = await Task.detached(priority: .userInitiated) {
+                () -> (DetailQuality?, [RankedStream]?) in
+                (cached.flatMap { DetailQuality.from(RankedStream.rank($0)) },
+                 wantsPick ? RankedStream.rank(list) : nil)
+            }.value
+            // Task 3.7: the final state only adds to a row built from an intermediate result (no jump).
+            best = best.map { $0.adding(final) } ?? final
+            updateChoice(id, list: list, ranked: rankedList)
+            if !techBadges.isEmpty { logFirstBadges("Technik") }
+            markLoad(.tech, source: "neu, \(list.count) Quellen")
+            RemoteLog.info("detail", "Plaketten nach \(Int(Date().timeIntervalSince(opened) * 1000)) ms (\(list.count) Quellen)")
+        }
     }
 
     /// Fokusziel (§3.2): Film „Abspielen“; Serie die nächste ungesehene Folge nach der zuletzt gespielten
@@ -394,7 +602,7 @@ struct DetailView: View {
                              meta?.genres?.prefix(3).joined(separator: ", ")])
             DetailBadges(ratings: model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings), tech: techBadges,
                          ratingStyle: DetailLook.ratingStyle(theme.detail.ratingStyle, layout: spec.variant),
-                         centred: centred)
+                         centred: centred, expectsRatingTiles: !(model.profile.apiKeys["mdblist"] ?? "").isEmpty)
             // Review M3: same width cap as the description, so the poster does not change its line breaks.
             if let t = extra?.tagline {
                 Text(t).italic().textRole(.rowDetail)
@@ -424,7 +632,7 @@ struct DetailView: View {
     /// choice addon poster, then this poster, runs in `TilePosterImage`).
     private var posterItem: MetaPreview {
         var p = item
-        if p.poster?.trimmingCharacters(in: .whitespaces).isEmpty ?? true { p.poster = meta?.poster }
+        if imagesSettled, p.poster?.trimmingCharacters(in: .whitespaces).isEmpty ?? true { p.poster = meta?.poster }
         return p
     }
 
@@ -446,7 +654,7 @@ struct DetailView: View {
     /// Task 3.7 (A-A-6): first intermediate result of this page's search: badges right away; the pick of
     /// „Sofort abspielen“ too, if there is one (no „Keine Quelle gefunden“ before the search is through).
     private func applyPartialStreams(_ list: [(addon: String, stream: StreamItem)]) {
-        guard !isSeries, best == nil, let id = imdb else { return }
+        guard stages.isSeries == false, best == nil, let id = imdb else { return }
         // Task 3.8: parsed once for the badges and the pick.
         let ranked = RankedStream.rank(list)
         guard let q = DetailQuality.from(ranked) else { return }
@@ -579,7 +787,10 @@ struct DetailView: View {
         guard isSeries, let imdb, meta != nil else { return }
         let s = season
         let eps = await model.localizedSeason(imdb: imdb, season: s)
-        if !eps.isEmpty { meta = meta?.applying(season: s, episodes: eps) }
+        if !eps.isEmpty {
+            translated[s] = eps
+            meta = meta?.applying(season: s, episodes: eps)
+        }
     }
 
     /// Eintrag mit IMDb-ID, damit Weiterschauen direkt Cinemeta/Streams nutzen kann.
@@ -710,10 +921,19 @@ struct DetailView: View {
     /// What the head shows: title logo or text, and whether the poster stands next to the info block.
     /// Review W1/W4: with `titleArt = logo` the poster waits for the meta (no poster → logo jump), and a logo that
     /// fails brings poster and text title back.
+    /// W3 (DET-03): `metaKnown` = the head's images are settled (`DetailStages.imagesSettled`); until then the
+    /// logo slot shows the title as text and no image from an early, partial merge.
     private var titleArt: DetailTitleArt {
-        let logo = meta?.logo
-        return DetailLook.titleArt(model.profile.detailExtras.titleArt, logo: logo, metaKnown: meta != nil || !loading,
+        let logo = imagesSettled ? meta?.logo : nil
+        return DetailLook.titleArt(model.profile.detailExtras.titleArt, logo: logo, metaKnown: imagesSettled,
                                    logoFailed: logo != nil && logo == failedLogo)
+    }
+
+    /// W3: the head's images may be drawn (Cinemeta and TMDB settled; with preferred addon images, the addon too).
+    private var imagesSettled: Bool {
+        stages.imagesSettled(preferAddonImages: model.profile.appearance.titles.addonImages,
+                             hasAddon: MetaImageChoice.metadataAddon(in: model.profile.addons, type: metaType,
+                                                                     id: imdb ?? item.id) != nil)
     }
 
     /// Kino: the head fills the first screen and its info sits at the bottom (movies). A series keeps room for the
@@ -726,7 +946,7 @@ struct DetailView: View {
 
     /// One line per page with the measured kino head (device check of W3).
     private func logKinoHead(_ spec: DetailLayoutSpec) {
-        guard spec.anchorsBottom, !kinoLogged, loaded, scrollAreaHeight > 0 else { return }
+        guard spec.anchorsBottom, !kinoLogged, stages.usable, scrollAreaHeight > 0 else { return }
         kinoLogged = true
         let head = kinoHeadHeight.map { "\(Int($0))" } ?? "–"
         RemoteLog.info("detail", "Kino-Kopf: Fläche \(Int(scrollAreaHeight)) pt, Kopf \(head) pt, Serie \(isSeries ? "ja" : "nein")")
@@ -738,6 +958,7 @@ struct DetailView: View {
         let art = titleArt
         VStack(alignment: centred ? .center : .leading, spacing: Theme.Space.l) {
             titleView(art, spec: spec)
+                .animation(.easeOut(duration: 0.25), value: art)
             // Wave F-n: the title's poster left of the info block, exactly as tall as it (PlayerCore `DetailPage`).
             HStack(alignment: .top, spacing: CGFloat(DetailPage.posterGap)) {
                 if art.showsPoster, let size = DetailPage.posterSize(blockHeight: Double(infoHeight), bottomInset: overview.isEmpty ? 0 : Double(FocusHighlightMetrics.verticalPadding)) {
@@ -783,6 +1004,16 @@ struct DetailView: View {
                 .frame(maxWidth: width, maxHeight: height, alignment: centred ? .center : .leading)
                 .frame(height: art.reservesLogoSlot ? height : nil, alignment: centred ? .bottom : .bottomLeading)
                 .accessibilityLabel(item.name)
+                .transition(.opacity)
+        } else if art.reservesLogoSlot, art.textInSlot {
+            // W3 (DET-03): images not settled: the title as text at the bottom of the kept logo slot; the logo
+            // replaces it with a fade, the info block below does not move.
+            Text(item.name).textRole(.display).accessibilityAddTraits(.isHeader)
+                .lineLimit(2)
+                .multilineTextAlignment(centred ? .center : .leading)
+                .frame(maxWidth: width, alignment: centred ? .center : .leading)
+                .frame(height: height, alignment: centred ? .bottom : .bottomLeading)
+                .transition(.opacity)
         } else if art.reservesLogoSlot {
             // Review W4: meta still loading: keep the logo's room so the info block does not move when it comes.
             Color.clear.frame(width: width, height: height)
@@ -792,32 +1023,48 @@ struct DetailView: View {
         }
     }
 
-    /// Loading placeholder, the movie buttons or the series trailer button.
+    /// The movie buttons (from the first frame, W3-3), the series trailer button, and the invisible focus target
+    /// while a series waits for its episodes (W3-4).
     @ViewBuilder private var actions: some View {
-        if loading {
-            // N6: ohne Beschreibung sonst nichts fokussierbar (unsichtbares Ziel, danach Abspielen).
-            ProgressView().quietFocusTarget(overview.isEmpty)
-        } else if let imdb {
-            if isSeries {
-                if let k = extra?.trailerYouTube { trailerButton(k) }
-            } else {
-                movieButtons(imdb)
-            }
-        } else {
+        if stages.id == .missing {
             Text("Keine IMDb-ID gefunden – Streams nicht abrufbar.").textRole(.rowDetail)
             if overview.isEmpty { FocusAnchor(kind: .back) }   // N6
+        } else if isSeries {
+            if stages.showsExtras, let k = extra?.trailerYouTube { trailerButton(k) }
+        } else if stages.moviePlay != .none {
+            movieButtons(imdb)
+        }
+        if stages.needsQuietTarget {
+            Color.clear.frame(height: 1).quietFocusTarget().focused($focus, equals: .pending)
         }
     }
 
+    /// W3-3: a press before the IMDb ID is kept (the button looks normal and stays focusable, never `.disabled`)
+    /// and carried out when the ID comes (`load`).
+    private func pressPlay() {
+        if let id = imdb {
+            playMovie(id)
+        } else if stages.moviePlay == .waitingForID, !pendingPlay {
+            pendingPlay = true
+            RemoteLog.info("detail", "Abspielen vor der ID gedrückt")
+        }
+    }
+
+    private func playMovie(_ id: String) {
+        let resume = model.progress.resumePosition(for: id)
+        markOpenedPlayback()
+        navigate(.streams(model.moviePlayRequest(item, imdb: id, meta: meta, resumeLastSource: resume != nil)))
+    }
+
     /// Build 8: „Abspielen“ looks exactly like the trailer button (secondary style); the user asked for one look.
-    private func movieButtons(_ imdb: String) -> some View {
-        let resume = model.progress.resumePosition(for: imdb)
+    /// W3-3: `imdb` nil while a `tmdb:` tile's ID is looked up.
+    private func movieButtons(_ imdb: String?) -> some View {
+        let resume = imdb.flatMap { model.progress.resumePosition(for: $0) }
         let title = resume.map { "Fortsetzen ab \(timeText($0))" } ?? "Abspielen"
         return HStack(spacing: Theme.Space.l) {
-            bestChoiceCard(imdb, resume: resume)
+            if let imdb { bestChoiceCard(imdb, resume: resume) }
             Button {
-                markOpenedPlayback()
-                navigate(.streams(model.moviePlayRequest(item, imdb: imdb, meta: meta, resumeLastSource: resume != nil)))
+                pressPlay()
             } label: {
                 ThemeButtonLabel(title, symbol: "play.fill")
             }
@@ -831,9 +1078,9 @@ struct DetailView: View {
     /// stays readable over any picture.
     @ViewBuilder private func lower(_ spec: DetailLayoutSpec) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
-            if !loading, let imdb, isSeries { episodes(imdb) }
+            if stages.showsEpisodes, let imdb { episodes(imdb) }
             if let trailerNote { Text(trailerNote).textRole(.rowDetail) }
-            if !loading, imdb != nil, let x = extra {
+            if stages.showsExtras, let x = extra {
                 DetailExtras(info: x, isSeries: isSeries, castWidth: spec.castWidth.map { CGFloat($0) })
             }
         }
@@ -845,7 +1092,7 @@ struct DetailView: View {
 
     /// Review W2: whether `lower` shows anything (no veil over the head when it is empty).
     private var hasLower: Bool {
-        (!loading && imdb != nil && (isSeries || extra != nil)) || trailerNote != nil
+        stages.showsEpisodes || (stages.showsExtras && extra != nil) || trailerNote != nil
     }
 
     /// Task 5.3: one line per page with the detail options in effect (device check of the variants).

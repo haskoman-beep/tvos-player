@@ -1007,12 +1007,22 @@ final class AppModel {
 
     /// DET-04: merged metadata per profile scope, language and "Addon-Bilder" setting (6 h, 100 titles, memory only).
     @ObservationIgnored var mergedMetaCache = MergedMetaCache()
+    /// W3 (DET-01): running Cinemeta requests per type, ID and scope epoch; the detail page's base stage and the
+    /// merge share one request.
+    @ObservationIgnored var baseMetaFlights: [String: Task<AddonMetaFetch.Base, Never>] = [:]
 
     /// Task 3.1 (A-A-12, A-B-2): keyed by (IMDb ID, language), bounded, bound to the scope (a profile switch,
     /// language or addon change starts empty; a late answer of an older scope is not stored).
     @ObservationIgnored private var localizedCache = ScopedCache<TextCacheKey, LocalizedMeta>(limit: 300)
     @ObservationIgnored private var localizedFlights: [String: Task<SharedLookup<LocalizedMeta>, Never>] = [:]
     @ObservationIgnored private var seasonCache = ScopedCache<TextCacheKey, [Int: LocalizedEpisode]>(limit: 100)
+
+    /// W3 (DET-01): the TMDB texts of an earlier request in this scope and language, without network; nil = ask.
+    /// The key does not depend on `series` (same as `localized`).
+    func cachedLocalized(imdb: String, series: Bool) -> LocalizedMeta? {
+        guard let tmdb else { return nil }
+        return localizedCache.value(for: TextCacheKey(imdb: imdb, language: tmdb.language), in: scopes.current)
+    }
 
     /// TMDB in Profilsprache (Titel, Text, Poster, Logo, FSK); nil ohne TMDB-Key.
     func localized(imdb: String, series: Bool) async -> LocalizedMeta? {

@@ -21,15 +21,42 @@ extension AppModel {
     private func mergedMetaParts(type: String, imdb: String)
         async -> (merged: MetaDetail?, base: AddonMetaFetch.Base, localized: LocalizedMeta?, addon: MetaDetail?,
                   addonImages: Bool) {
-        let client = addons, cine = Self.cinemeta
         let addonImages = profile.appearance.titles.addonImages
-        async let base = Self.fetchMeta(client, cine, type: type, id: imdb)
+        async let base = baseMetaResult(type: type, imdb: imdb)
         async let fromAddon = addonMeta(type: type, imdb: imdb)
         let l = await localized(imdb: imdb, series: type == "series")
         let b = await base
         let a = await fromAddon
         let merged = MetaImageChoice.merge(base: b.meta, addon: a, localized: l, preferAddonImages: addonImages)
         return (merged, b, l, a, addonImages)
+    }
+
+    /// W3 (DET-01): Cinemeta alone, within `AddonMetaFetch.cinemetaLimitSeconds`; nil when it failed or found nothing.
+    /// The detail page shows this base before the merge; both share one request (`baseMetaResult`).
+    func baseMeta(type: String, imdb: String) async -> MetaDetail? {
+        await baseMetaResult(type: type, imdb: imdb).meta
+    }
+
+    /// W3: Cinemeta with its completeness flag; a running request for the same type, ID and scope is joined. The
+    /// request runs on when a caller is cancelled (the page covered by the source list), so its answer still counts.
+    func baseMetaResult(type: String, imdb: String) async -> AddonMetaFetch.Base {
+        let key = "\(type)|\(imdb)|\(scopes.current.epoch)"
+        if let t = baseMetaFlights[key] { return await t.value }
+        let client = addons, cine = Self.cinemeta
+        let t = Task { await Self.fetchMeta(client, cine, type: type, id: imdb) }
+        baseMetaFlights[key] = t
+        let b = await t.value
+        if baseMetaFlights[key] == t { baseMetaFlights[key] = nil }
+        return b
+    }
+
+    /// W3-2: the metadata addon's answer that is still on its way after the merge (its 3 s were over); nil when no
+    /// request runs (no addon, answer already in, or failed). Only for the open page's `DetailStages.lateAddon`; the
+    /// cache for the next visit is filled by `mergedMetaRemembering`.
+    func lateAddonMeta(type: String, imdb: String) async -> MetaDetail? {
+        guard let a = MetaImageChoice.metadataAddon(in: profile.addons, type: type, id: imdb),
+              let flight = AddonMetaCache.inFlight[AddonMetaCache.key(a, type: type, id: imdb)] else { return nil }
+        return await flight.task.value
     }
 
     // MARK: - DET-04: merged-meta cache
@@ -40,10 +67,11 @@ extension AppModel {
     }
 
     /// DET-04: the merged meta of an earlier visit in this scope, language and image setting; nil = merge anew.
-    func cachedMeta(type: String, imdb: String) -> MetaDetail? {
+    /// `log` false: no log line (a lookup from a view body, e.g. the player's runtime).
+    func cachedMeta(type: String, imdb: String, log: Bool = true) -> MetaDetail? {
         let key = mergedMetaKey(type: type, imdb: imdb, addonImages: profile.appearance.titles.addonImages)
         guard let m = mergedMetaCache.value(for: key, in: scopes.current) else { return nil }
-        RemoteLog.info("detail", "Meta aus Cache · \(imdb)")
+        if log { RemoteLog.info("detail", "Meta aus Cache · \(imdb)") }
         return m
     }
 
