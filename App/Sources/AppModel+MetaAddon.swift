@@ -7,22 +7,29 @@ import PlayerCore
 extension AppModel {
     /// Cinemeta und Metadaten-Addon parallel, dazu die TMDB-Übersetzung; Auswahl in `MetaImageChoice.merge`.
     func mergedMeta(type: String, imdb: String) async -> MetaDetail? {
+        await mergedMetaResult(type: type, imdb: imdb).meta
+    }
+
+    /// Like `mergedMeta`, plus `baseComplete`: false when Cinemeta timed out, failed or was cancelled, so a
+    /// (future) merged-meta cache must not store this page as authoritative.
+    func mergedMetaResult(type: String, imdb: String) async -> (meta: MetaDetail?, baseComplete: Bool) {
         let client = addons, cine = Self.cinemeta
         async let base = Self.fetchMeta(client, cine, type: type, id: imdb)
         async let fromAddon = addonMeta(type: type, imdb: imdb)
         let l = await localized(imdb: imdb, series: type == "series")
-        return MetaImageChoice.merge(base: await base, addon: await fromAddon, localized: l,
-                                     preferAddonImages: profile.appearance.titles.addonImages)
+        let b = await base
+        let merged = MetaImageChoice.merge(base: b.meta, addon: await fromAddon, localized: l,
+                                           preferAddonImages: profile.appearance.titles.addonImages)
+        return (merged, b.complete)
     }
 
-    nonisolated static func fetchMeta(_ client: AddonClient, _ addon: InstalledAddon, type: String, id: String) async -> MetaDetail? {
-        switch await client.meta(addon, type: type, id: id, within: AddonMetaFetch.cinemetaLimitSeconds) {
-        case .meta(let m): return m
-        case .failed:
-            await MainActor.run { RemoteLog.error("meta", "Cinemeta \(id): keine Antwort in 8 s") }
-            return nil
-        case .cancelled: return nil
+    nonisolated static func fetchMeta(_ client: AddonClient, _ addon: InstalledAddon, type: String, id: String) async -> AddonMetaFetch.Base {
+        let r = await client.metaReport(addon, type: type, id: id, within: AddonMetaFetch.cinemetaLimitSeconds)
+        if r.outcome == .failed {
+            let text = r.timedOut ? "keine Antwort in \(Int(AddonMetaFetch.cinemetaLimitSeconds)) s" : "Fehler – \(r.reason)"
+            await MainActor.run { RemoteLog.error("meta", "Cinemeta \(id): \(text)") }
         }
+        return AddonMetaFetch.base(from: r.outcome)
     }
 
     /// Antwort des Metadaten-Addons (Cache 6 h, Fehler 10 min); nil ohne passendes Addon.

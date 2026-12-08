@@ -117,3 +117,17 @@ private struct HangingHTTP: HTTPFetching {
 @Test func cinemetaLimitIsShorterThanTheAddonLimit() {
     #expect(AddonMetaFetch.cinemetaLimitSeconds < HTTPLimits.addon(timeout: 45).requestTimeout)
 }
+
+@Test func baseCompleteOnlyForARealAnswer() {
+    let m = MetaDetail(id: "tt0000001", type: "movie", name: "X")
+    #expect(AddonMetaFetch.base(from: .meta(m)) == .init(meta: m, complete: true))
+    #expect(AddonMetaFetch.base(from: .failed) == .init(meta: nil, complete: false))
+    #expect(AddonMetaFetch.base(from: .cancelled) == .init(meta: nil, complete: false))
+}
+
+@Test func reportTellsTimeoutFromOtherFailure() async {
+    let slow = await AddonMetaFetch.report(limit: 0.1) { try await Task.sleep(nanoseconds: 30_000_000_000); throw URLError(.badURL) }
+    #expect(slow.outcome == .failed && slow.timedOut)
+    let bad = await AddonMetaFetch.report(limit: 5) { throw AddonError.http(500) }
+    #expect(bad.outcome == .failed && !bad.timedOut && !bad.reason.isEmpty)
+}

@@ -1170,8 +1170,13 @@ final class AppModel {
 
     /// MDBList-Bewertungen (nil ohne Key oder ohne Treffer).
     func ratings(imdb: String, series: Bool) async -> ExternalRatings? {
+        await ratingsAnswer(imdb: imdb, series: series)?.ratings
+    }
+
+    /// Wie `ratings`, mit `definitive == false` bei Zeitüberschreitung/Fehler/Pause; nil ohne Key.
+    func ratingsAnswer(imdb: String, series: Bool) async -> MDBList.Answer? {
         guard let k = profile.apiKeys["mdblist"], !k.isEmpty else { return nil }
-        return await RatingsStore.shared.ratings(imdb: imdb, series: series, apiKey: k)
+        return await RatingsStore.shared.answer(imdb: imdb, series: series, apiKey: k)
     }
 
     // MARK: Handy-Eingabe

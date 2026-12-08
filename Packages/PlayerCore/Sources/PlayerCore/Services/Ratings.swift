@@ -25,6 +25,22 @@ public enum MDBList {
     /// NET-01: ratings are a side dish; give up after 4 s idle / 6 s total.
     public static let limits = HTTPLimits(requestTimeout: 4, resourceTimeout: 6, maxBytes: HTTPLimits.json.maxBytes)
 
+    /// Answer of a ratings lookup with a distinction callers need: `definitive` is false when the request timed out,
+    /// failed or hit the daily limit (then `ratings` is only the stale value, if any); a real "not found" is definitive.
+    public struct Answer: Sendable, Equatable {
+        public var ratings: ExternalRatings?
+        public var definitive: Bool
+        public init(ratings: ExternalRatings?, definitive: Bool) { self.ratings = ratings; self.definitive = definitive }
+        /// `result == nil` means transport error or timeout.
+        public static func from(_ result: TitleResult?, stale: ExternalRatings?) -> Answer {
+            switch result {
+            case .ratings(let r): return Answer(ratings: r, definitive: true)
+            case .notFound: return Answer(ratings: nil, definitive: true)
+            case .limitReached, .failed, nil: return Answer(ratings: stale, definitive: false)
+            }
+        }
+    }
+
     public enum TitleResult: Equatable, Sendable { case ratings(ExternalRatings), notFound, limitReached, failed }
 
     /// Quelle → (Anzeigename, Skalenmaximum, Format).

@@ -270,7 +270,11 @@ public struct AddonClient: Sendable {
 
     /// NET-01: one meta request with a hard limit; a timeout or error is `.failed`, a cancellation `.cancelled`.
     public func meta(_ addon: InstalledAddon, type: String, id: String, within seconds: Double) async -> AddonMetaFetch.Outcome {
-        await AddonMetaFetch.run(limit: seconds) { try await self.meta(addon, type: type, id: id) }
+        await metaReport(addon, type: type, id: id, within: seconds).outcome
+    }
+
+    public func metaReport(_ addon: InstalledAddon, type: String, id: String, within seconds: Double) async -> AddonMetaFetch.Report {
+        await AddonMetaFetch.report(limit: seconds) { try await self.meta(addon, type: type, id: id) }
     }
 
     /// `{base}/{resource}/{type}/{id}[/{extra}].json`; Wave W-a: plus the manifest's query (`?v=…`) if it has one.

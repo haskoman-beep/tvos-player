@@ -107,3 +107,13 @@ import Testing
 @Test func mdblistLimitsAreShort() {
     #expect(MDBList.limits.resourceTimeout <= 6)
 }
+
+@Test func ratingsAnswerSeparatesNotFoundFromFailure() {
+    let stale = MDBList.parse(status: 200, data: Data(#"{"ratings":[{"source":"imdb","value":7.4}]}"#.utf8))
+    guard case .ratings(let r) = stale else { Issue.record("fixture did not parse"); return }
+    #expect(MDBList.Answer.from(.notFound, stale: r) == .init(ratings: nil, definitive: true))
+    #expect(MDBList.Answer.from(.ratings(r), stale: nil) == .init(ratings: r, definitive: true))
+    #expect(MDBList.Answer.from(nil, stale: r) == .init(ratings: r, definitive: false))
+    #expect(MDBList.Answer.from(.failed, stale: nil) == .init(ratings: nil, definitive: false))
+    #expect(MDBList.Answer.from(.limitReached, stale: r) == .init(ratings: r, definitive: false))
+}

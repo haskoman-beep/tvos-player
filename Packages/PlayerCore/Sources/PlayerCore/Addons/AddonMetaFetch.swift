@@ -28,13 +28,38 @@ public enum AddonMetaFetch {
 
     public static func run(limit seconds: Double = requestLimitSeconds,
                            _ op: @escaping @Sendable () async throws -> MetaDetail) async -> Outcome {
+        await report(limit: seconds, op).outcome
+    }
+
+    /// Outcome plus why it failed: `timedOut` only for the time limit, `reason` a short text for the log.
+    public struct Report: Sendable, Equatable {
+        public var outcome: Outcome
+        public var timedOut = false
+        public var reason = ""
+    }
+
+    public static func report(limit seconds: Double = requestLimitSeconds,
+                              _ op: @escaping @Sendable () async throws -> MetaDetail) async -> Report {
         do {
-            let m = try await limited(seconds, op)
-            return .meta(m)
+            return Report(outcome: .meta(try await limited(seconds, op)))
         } catch {
-            if isCancellation(error) || Task.isCancelled { return .cancelled }
-            return .failed
+            if isCancellation(error) || Task.isCancelled { return Report(outcome: .cancelled) }
+            if let u = error as? URLError, u.code == .timedOut { return Report(outcome: .failed, timedOut: true, reason: "Zeitgrenze") }
+            return Report(outcome: .failed, reason: String(String(describing: error).prefix(80)))
         }
+    }
+
+    /// Base metadata (Cinemeta) with a completeness flag: `complete` only for a real answer. A timeout, error or
+    /// cancellation gives `meta == nil, complete == false`, so a merged-meta cache must not treat it as "nothing found".
+    public struct Base: Sendable, Equatable {
+        public var meta: MetaDetail?
+        public var complete: Bool
+        public init(meta: MetaDetail?, complete: Bool) { self.meta = meta; self.complete = complete }
+    }
+
+    public static func base(from outcome: Outcome) -> Base {
+        if case .meta(let m) = outcome { return Base(meta: m, complete: true) }
+        return Base(meta: nil, complete: false)
     }
 
     /// Ergebnis von `task`, aber höchstens `seconds` warten (dann nil; `task` läuft weiter und füllt den Cache).
