@@ -980,9 +980,17 @@ final class AppModel {
         let series = m.type == "series", scope = scopes.current
         var l: LocalizedMeta?
         do { l = try await tmdb.localized(tmdbID: n, series: series) } catch {
-            RemoteLog.error("tmdb", "Übersetzung \(m.id): \(error)")
+            // Final review F1: a failed or timed-out request gets no second one (it would double the wait for a
+            // kept „Abspielen“ press); a cut-off one (page left) is no error.
+            if AddonMetaFetch.isCancellation(error) || Task.isCancelled {
+                RemoteLog.info("tmdb", "Übersetzung \(m.id): abgebrochen")
+            } else {
+                RemoteLog.error("tmdb", "Übersetzung \(m.id): \(error)")
+            }
+            return (nil, nil)
         }
         var id = l?.imdbID
+        // Only an answer without an IMDb ID falls back to the `external_ids` request.
         if id == nil { id = try? await tmdb.imdbID(tmdbID: n, type: series ? .series : .movie) }
         guard let id else { return (nil, nil) }
         imdbCache[key] = id

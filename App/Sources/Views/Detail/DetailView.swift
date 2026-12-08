@@ -16,8 +16,9 @@ struct DetailView: View {
     @State private var stages: DetailStages
     /// Stage 0 (memory caches, no network) ran.
     @State private var staged = false
-    /// W3-3: „Abspielen“ pressed before the IMDb ID; carried out when the ID comes.
-    @State private var pendingPlay = false
+    /// W3-3: „Abspielen“ pressed before the IMDb ID; carried out when the ID comes. Final review F1: dropped when
+    /// the focus leaves the button, the full-text sheet opens, or 5 s pass (PlayerCore `PendingPlay`).
+    @State private var pendingPlay: PendingPlay?
     /// Cinemeta's answer, kept for the merges of stage 1 (TMDB may answer after it).
     @State private var baseHeld: MetaDetail?
     /// Stage 2: the full merge (with the addon) is applied; stage-1 merges no longer overwrite it.
@@ -195,6 +196,15 @@ struct DetailView: View {
             // A move while the target still stands is the user's, also onto an untagged card (focus nil, e.g. cast
             // or studios); its removal (episodes came, `needsQuietTarget` already false) is not.
             if old == .pending, new != .pending, stages.needsQuietTarget { leftQuietTarget = true }
+            if pendingPlay != nil, new != .play { dropPendingPlay(.focusLeft) }
+        }
+        .onChange(of: showFullText) { _, open in if open, pendingPlay != nil { dropPendingPlay(.sheetOpened) } }
+        // Final review F1: a kept press waits at most 5 s for the ID.
+        .task(id: pendingPlay) {
+            guard let p = pendingPlay else { return }
+            try? await Task.sleep(for: .seconds(PendingPlay.expiry))
+            guard !Task.isCancelled, pendingPlay == p else { return }
+            dropPendingPlay(.expired)
         }
         // Wave F-p: a part that never arrives (no TMDB key, no sources): the line comes after 10 s with „–“.
         .task {
@@ -317,17 +327,18 @@ struct DetailView: View {
                     markLoad(.id)
                     // The texts were asked for the tile's type; an open type waits for Cinemeta (`loadLocalized`).
                     if let texts, stages.isSeries == (item.type == "series") { settleLocalized(texts) }
-                    if pendingPlay {
-                        pendingPlay = false
-                        RemoteLog.info("detail", "Abspielen mit der ID ausgeführt")
-                        playMovie(id)
+                    if let p = pendingPlay {
+                        pendingPlay = nil   // at most once
+                        if let r = p.dropReason(now: Date(), focusOnPlay: focus == .play, sheetOpen: showFullText) {
+                            RemoteLog.info("detail", r.logLine)
+                        } else {
+                            RemoteLog.info("detail", "Abspielen mit der ID ausgeführt")
+                            playMovie(id)
+                        }
                     }
                 } else {
                     stages.id = .missing
-                    if pendingPlay {
-                        pendingPlay = false
-                        RemoteLog.info("detail", "Abspielen verworfen: keine IMDb-ID")
-                    }
+                    if pendingPlay != nil { dropPendingPlay(.noID) }
                     // No ID, no Cinemeta: the base is settled without meta (decides an open type, completes the page).
                     stages.settleBase(meta: nil, catalogType: item.type)
                     markLoad(.base)
@@ -1077,10 +1088,16 @@ struct DetailView: View {
     private func pressPlay() {
         if let id = imdb {
             playMovie(id)
-        } else if stages.moviePlay == .waitingForID, !pendingPlay {
-            pendingPlay = true
+        } else if stages.moviePlay == .waitingForID, pendingPlay == nil {
+            pendingPlay = PendingPlay(pressedAt: Date())
             RemoteLog.info("detail", "Abspielen vor der ID gedrückt")
         }
+    }
+
+    private func dropPendingPlay(_ reason: PendingPlay.Drop) {
+        guard pendingPlay != nil else { return }
+        pendingPlay = nil
+        RemoteLog.info("detail", reason.logLine)
     }
 
     private func playMovie(_ id: String) {
