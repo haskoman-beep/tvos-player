@@ -37,7 +37,8 @@ public struct DetailStages: Sendable, Equatable {
         }
     }
 
-    /// Series: the episodes show once the ID is known and Cinemeta settled.
+    /// Series: the episodes show once the ID is known and Cinemeta settled. After a failed Cinemeta the list may be
+    /// empty; the page then shows its empty episode state.
     public var showsEpisodes: Bool { isSeries == true && idKnown && baseSettled }
 
     /// Cast, trailers and the rest of the localized extras: ID known and TMDB settled.
@@ -47,17 +48,32 @@ public struct DetailStages: Sendable, Equatable {
     public var usable: Bool { moviePlay == .ready || showsEpisodes || id == .missing }
 
     /// W3-1: every stage the page waits for is settled (ID, Cinemeta, TMDB, ratings); the addon is not waited for.
-    public var complete: Bool { id != .pending && baseSettled && localizedSettled && ratingsSettled }
+    /// With the ID `.missing` TMDB and the ratings are never fetched (both need the ID), so only the base meta, which
+    /// decides the type (`settleBase`), is waited for.
+    public var complete: Bool {
+        switch id {
+        case .pending: false
+        case .missing: baseSettled
+        case .known: baseSettled && localizedSettled && ratingsSettled
+        }
+    }
+
+    /// Cinemeta answered (`meta`) or failed/hit its limit (`nil`). A title without a fixed type gets it here with the
+    /// page's old rule: episodic by `catalogType`, or by more than one video in the meta; no meta → movie.
+    public mutating func settleBase(meta: MetaDetail?, catalogType: String) {
+        baseSettled = true
+        isSeries = isSeries ?? ContentKind.isEpisodic(type: catalogType, hasVideos: (meta?.videos?.count ?? 0) > 1)
+    }
 
     /// W3-4: a series (or a title of open type) before its episodes: an invisible focus target in the episode area
     /// holds the focus; it moves once to the next unwatched episode only if still on that target.
     public var needsQuietTarget: Bool { isSeries != false && id != .missing && !showsEpisodes }
 
-    /// The head's images (backdrop, logo) may be drawn. With preferred addon images and an addon, they wait for the
-    /// addon (answered or 3 s over); otherwise Cinemeta or TMDB is enough.
+    /// The head's images (backdrop, logo) may be drawn. Cinemeta and TMDB must both be settled (the merge prefers
+    /// TMDB's logo over Cinemeta's, so an early TMDB answer without a logo would flash the poster before Cinemeta's
+    /// logo); with preferred addon images and an addon, the addon too (answered or 3 s over).
     public func imagesSettled(preferAddonImages: Bool, hasAddon: Bool) -> Bool {
-        if preferAddonImages && hasAddon { return addonSettled }
-        return baseSettled || localizedSettled
+        baseSettled && localizedSettled && (!(preferAddonImages && hasAddon) || addonSettled)
     }
 
     /// W3-2: takes only imdbRating from the addon.

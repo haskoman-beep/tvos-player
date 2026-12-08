@@ -62,6 +62,7 @@ import Testing
 }
 
 @Test func imagesHeldWhileAddonOpen() {
+    // Fix round 1: Cinemeta and TMDB must both settle (TMDB's logo wins the merge), plus the addon when preferred.
     var s = DetailStages(id: .known("tt1"), isSeries: false)
     s.baseSettled = true
     s.localizedSettled = true
@@ -69,17 +70,68 @@ import Testing
     s.addonSettled = true
     #expect(s.imagesSettled(preferAddonImages: true, hasAddon: true))
 
-    // Without the addon preference, or without an addon: base or localized meta is enough.
+    // Without the addon preference, or without an addon: Cinemeta and TMDB, neither alone.
     var t = DetailStages(id: .known("tt1"), isSeries: false)
+    #expect(!t.imagesSettled(preferAddonImages: false, hasAddon: true))
+    #expect(!t.imagesSettled(preferAddonImages: true, hasAddon: false))
+    t.localizedSettled = true
+    #expect(!t.imagesSettled(preferAddonImages: false, hasAddon: true))
+    #expect(!t.imagesSettled(preferAddonImages: true, hasAddon: false))
+    t.localizedSettled = false
+    t.baseSettled = true
     #expect(!t.imagesSettled(preferAddonImages: false, hasAddon: true))
     #expect(!t.imagesSettled(preferAddonImages: true, hasAddon: false))
     t.localizedSettled = true
     #expect(t.imagesSettled(preferAddonImages: false, hasAddon: true))
     #expect(t.imagesSettled(preferAddonImages: true, hasAddon: false))
-    t.localizedSettled = false
-    t.baseSettled = true
-    #expect(t.imagesSettled(preferAddonImages: false, hasAddon: true))
-    #expect(t.imagesSettled(preferAddonImages: true, hasAddon: false))
+}
+
+@Test func imagesWaitForCinemetaEvenWhenTheAddonSettled() {
+    var s = DetailStages(id: .known("tt1"), isSeries: false)
+    s.addonSettled = true
+    s.localizedSettled = true
+    #expect(!s.imagesSettled(preferAddonImages: true, hasAddon: true))
+    s.baseSettled = true
+    #expect(s.imagesSettled(preferAddonImages: true, hasAddon: true))
+}
+
+@Test func unknownTypeResolvesWhenBaseSettles() throws {
+    // No meta (Cinemeta failed): a movie, ready to play.
+    var m = DetailStages(id: .known("tt1"), isSeries: nil)
+    m.settleBase(meta: nil, catalogType: "other")
+    #expect(m.baseSettled)
+    #expect(m.isSeries == false)
+    #expect(m.moviePlay == .ready)
+    #expect(m.usable)
+    #expect(!m.needsQuietTarget)
+
+    // Meta with more than one video: a series with its episodes.
+    let json = #"{"id":"tt0000001","type":"other","name":"X","videos":[{"id":"tt0000001:1:1"},{"id":"tt0000001:1:2"}]}"#
+    let meta = try JSONDecoder().decode(MetaDetail.self, from: Data(json.utf8))
+    var s = DetailStages(id: .known("tt1"), isSeries: nil)
+    s.settleBase(meta: meta, catalogType: "other")
+    #expect(s.isSeries == true)
+    #expect(s.showsEpisodes)
+    #expect(s.usable)
+
+    // The catalog type decides on its own; a fixed type is never overwritten.
+    var c = DetailStages(id: .known("tt1"), isSeries: nil)
+    c.settleBase(meta: nil, catalogType: "series")
+    #expect(c.isSeries == true)
+    var f = DetailStages(id: .known("tt1"), isSeries: false)
+    f.settleBase(meta: meta, catalogType: "series")
+    #expect(f.isSeries == false)
+}
+
+@Test func missingIDNeedsOnlyTheBase() {
+    // A series without an IMDb ID: nothing to wait for, no quiet target.
+    var s = DetailStages(id: .missing, isSeries: true)
+    #expect(s.usable)
+    #expect(!s.needsQuietTarget)
+    // TMDB and ratings are never fetched without the ID: complete once the base meta settled.
+    #expect(!s.complete)
+    s.baseSettled = true
+    #expect(s.complete)
 }
 
 private func meta(_ img: String, rating: String?) throws -> MetaDetail {
