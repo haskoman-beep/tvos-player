@@ -15,8 +15,12 @@ Log files older than 14 days are deleted at start and once a day. The secret is 
 variable PLAYERLOG_SECRET or from a file given with --secret-file PATH; it is never stored in this script.
 
 Environment: PLAYERLOG_PORT (8770), PLAYERLOG_DIR (../../logs), PLAYERLOG_BIND (0.0.0.0), PLAYERLOG_NAME (Player-Log).
+PLAYERLOG_ALLOW: comma-separated source IP addresses (the TV's) that may use /hello and /log; any other address gets
+403 before any proof or signature work, noted once per address and run. Set it at deploy time, never in the repo. It
+stops a device that squats the Bonjour name from relaying the app's /hello to this receiver to pass the proof. Unset:
+every address is served (the startup line says so).
 Announcing uses avahi-publish (Linux) or, where that is missing, dns-sd (macOS). --no-announce skips it (local tests)."""
-import argparse, datetime, glob, hashlib, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time
+import argparse, datetime, glob, hashlib, hmac, ipaddress, json, os, re, shutil, signal, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY = 4 * 1024 * 1024
@@ -82,12 +86,29 @@ class ReplayGuard:
             return True
 
 
+def canonical_ip(text):
+    """Normalised address text; IPv4-mapped IPv6 (::ffff:a.b.c.d) becomes plain IPv4. ValueError if not an IP."""
+    ip = ipaddress.ip_address(text.strip())
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return str(ip)
+
+
+def parse_allow(value):
+    """PLAYERLOG_ALLOW as a set of addresses; None (allow everyone) when unset or empty."""
+    items = [v for v in (value or "").split(",") if v.strip()]
+    return {canonical_ip(v) for v in items} or None
+
+
 def warn_stderr(text):
     print(text, file=sys.stderr, flush=True)
 
 
-def make_handler(secret, log_dir, warn=warn_stderr, clock=time.time):
+def make_handler(secret, log_dir, warn=warn_stderr, clock=time.time, allow=None):
+    """`allow`: set of source addresses (parse_allow) or None for everyone."""
     key = secret.encode("utf-8")
+    refused = set()
+    refused_lock = threading.Lock()
     replay = ReplayGuard()
     v1_noted = threading.Event()
 
@@ -137,7 +158,25 @@ def make_handler(secret, log_dir, warn=warn_stderr, clock=time.time):
                 return False
             return replay.first_use((t, want), now)
 
+        def allowed(self):
+            if allow is None:
+                return True
+            try:
+                source = canonical_ip(self.client_address[0])
+            except ValueError:
+                source = str(self.client_address[0])
+            if source in allow:
+                return True
+            with refused_lock:
+                first = source not in refused
+                refused.add(source)
+            if first:
+                warn(f"logcollector: refused {source} (not in PLAYERLOG_ALLOW); further requests from it not noted")
+            return False
+
         def do_POST(self):
+            if not self.allowed():
+                return self.reply(403)
             if self.path == "/hello":
                 return self.hello()
             if self.path != "/log":
@@ -214,6 +253,14 @@ def main():
     port = int(os.environ.get("PLAYERLOG_PORT", "8770"))
     bind = os.environ.get("PLAYERLOG_BIND", "0.0.0.0")
     name = os.environ.get("PLAYERLOG_NAME", "Player-Log")
+    try:
+        allow = parse_allow(os.environ.get("PLAYERLOG_ALLOW"))
+    except ValueError as e:
+        sys.exit(f"logcollector: PLAYERLOG_ALLOW holds something that is not an IP address ({e})")
+    if allow is None:
+        warn_stderr("logcollector: source allowlist off (PLAYERLOG_ALLOW unset), every address is served")
+    else:
+        warn_stderr(f"logcollector: source allowlist on, {len(allow)} address(es)")
     log_dir = os.environ.get("PLAYERLOG_DIR",
                              os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs"))
     os.makedirs(log_dir, exist_ok=True)
@@ -234,7 +281,7 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     try:
-        ThreadingHTTPServer((bind, port), make_handler(secret, log_dir)).serve_forever()
+        ThreadingHTTPServer((bind, port), make_handler(secret, log_dir, allow=allow)).serve_forever()
     finally:
         if pub:
             pub.terminate()

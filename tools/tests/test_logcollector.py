@@ -144,5 +144,62 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue(os.path.exists(other))
 
 
+class AllowlistTests(unittest.TestCase):
+    """PLAYERLOG_ALLOW: only the listed source addresses may talk to the receiver (against a relaying impostor)."""
+
+    def start(self, allow):
+        self.dir = tempfile.mkdtemp()
+        self.warnings = []
+        handler = logcollector.make_handler(SECRET, self.dir, warn=self.warnings.append, allow=allow)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        if hasattr(self, "server"):
+            self.server.shutdown()
+            self.server.server_close()
+            shutil.rmtree(self.dir)
+
+    def post(self, path, body=b"", headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        c.request("POST", path, body=body, headers=headers or {})
+        r = c.getresponse()
+        r.read()
+        c.close()
+        return r
+
+    def log_headers(self):
+        t = int(time.time())
+        sig = hmac.new(SECRET.encode(), str(t).encode() + b"\n" + BODY, hashlib.sha256).hexdigest()
+        return {"X-Player-Time": str(t), "X-Player-Sig": sig}
+
+    def test_allowed_address_is_served(self):
+        self.start(logcollector.parse_allow("192.0.2.7, 127.0.0.1"))
+        self.assertEqual(self.post("/hello", headers={"X-Player-Nonce": NONCE}).status, 200)
+        self.assertEqual(self.post("/log", BODY, self.log_headers()).status, 200)
+        self.assertEqual(self.warnings, [])
+
+    def test_other_address_is_refused_and_noted_once(self):
+        self.start(logcollector.parse_allow("192.0.2.7"))
+        r = self.post("/hello", headers={"X-Player-Nonce": NONCE})
+        self.assertEqual(r.status, 403)
+        self.assertIsNone(r.getheader("X-Receiver-Proof"))
+        self.assertEqual(self.post("/log", BODY, self.log_headers()).status, 403)
+        self.assertEqual(os.listdir(self.dir), [])
+        self.assertEqual(len(self.warnings), 1)
+        self.assertIn("127.0.0.1", self.warnings[0])
+
+    def test_unset_allows_everyone(self):
+        self.start(logcollector.parse_allow(""))
+        self.assertEqual(self.post("/hello", headers={"X-Player-Nonce": NONCE}).status, 200)
+
+    def test_parse_allow(self):
+        self.assertIsNone(logcollector.parse_allow(None))
+        self.assertIsNone(logcollector.parse_allow(" , "))
+        self.assertEqual(logcollector.parse_allow("192.0.2.7,::ffff:192.0.2.8"), {"192.0.2.7", "192.0.2.8"})
+        with self.assertRaises(ValueError):
+            logcollector.parse_allow("192.0.2.7,example.invalid")
+
+
 if __name__ == "__main__":
     unittest.main()

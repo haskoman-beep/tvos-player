@@ -28,6 +28,10 @@ final class RemoteLog {
     private var receiver: String?
     private var secret: String?
     private var sending = false
+    /// Number of the current send attempt; a late or second `finished` for an older attempt is ignored.
+    private var attempt = 0
+    /// A receiver that accepts the connection and then stays silent must not stop the remote log for good.
+    private static let attemptTimeout: TimeInterval = 15
     /// The last `/hello` to the chosen receiver got no valid proof (wave 2 task 7).
     private var unconfirmed = false
     private let session = String(UUID().uuidString.prefix(8))
@@ -206,6 +210,8 @@ final class RemoteLog {
         let batch = pending
         guard let body = try? JSONEncoder().encode(batch) else { return }
         sending = true
+        self.attempt += 1
+        let attempt = self.attempt
         let c = NWConnection(to: target, using: .tcp)
         let nonce = LogSignature.newNonce()
         let hello = "POST /hello HTTP/1.1\r\nHost: player\r\n\(LogSignature.nonceHeader): \(nonce)\r\n"
@@ -216,35 +222,43 @@ final class RemoteLog {
                 c.send(content: Data(hello.utf8), completion: .contentProcessed { err in
                     guard err == nil else {
                         c.cancel()
-                        Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: nil, receiver: name) }
+                        Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name) }
                         return
                     }
                     RemoteLog.readHead(c) { answer in
                         guard let answer else {
                             // No answer at all (connection lost): try again with the next flush.
                             c.cancel()
-                            Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: nil, receiver: name) }
+                            Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name) }
                             return
                         }
                         guard LogSignature.receiverConfirmed(response: answer, nonce: nonce, secret: key) else {
                             c.cancel()
-                            Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: false, receiver: name) }
+                            Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: false, receiver: name) }
                             return
                         }
                         RemoteLog.sendLines(c, body: body, secret: key) { ok in
                             Task { @MainActor in
-                                RemoteLog.shared.finished(ok: ok, count: batch.count, confirmed: true, receiver: name)
+                                RemoteLog.shared.finished(attempt: attempt, ok: ok, count: batch.count, confirmed: true, receiver: name)
                             }
                         }
                     }
                 })
             case .failed, .waiting:
                 c.cancel()
-                Task { @MainActor in RemoteLog.shared.finished(ok: false, count: 0, confirmed: nil, receiver: name) }
+                Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name) }
             default: break
             }
         }
         c.start(queue: .main)
+        // Watchdog: the attempt ends after `attemptTimeout` at the latest (connection cancelled, lines kept).
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.attemptTimeout) {
+            MainActor.assumeIsolated {
+                guard RemoteLog.shared.sending, RemoteLog.shared.attempt == attempt else { return }
+                c.cancel()
+                RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name)
+            }
+        }
     }
 
     /// Second request on the confirmed connection: the lines, signed together with the current time.
@@ -278,8 +292,10 @@ final class RemoteLog {
         }
     }
 
-    /// `confirmed`: result of `/hello` (nil when the connection failed before an answer).
-    private func finished(ok: Bool, count: Int, confirmed: Bool?, receiver name: String) {
+    /// `confirmed`: result of `/hello` (nil when the connection failed or timed out before an answer).
+    /// Only the first call for the current attempt counts.
+    private func finished(attempt: Int, ok: Bool, count: Int, confirmed: Bool?, receiver name: String) {
+        guard sending, attempt == self.attempt else { return }
         if ok { pending.removeFirst(min(count, pending.count)) }
         if let confirmed, confirmed == unconfirmed {
             unconfirmed = !confirmed
