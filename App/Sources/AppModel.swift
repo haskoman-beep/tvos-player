@@ -593,15 +593,15 @@ final class AppModel {
     /// After a load or a replacement of the profiles. Wave 2 task 6: the secrets come from the Keychain's v2 names
     /// (`hydrate`; a value the file holds in plain text wins, e.g. one entered under build 346 after a downgrade).
     /// `recovery` (older version restored, profile file lost or reset, profiles read leniently with a report that
-    /// names `apiKeys` or `syncTokens`, Task 3.9): gaps left after that are filled from the stage-1 names (read
-    /// only: those belong to build 346 now). Then v2 is aligned with the profiles and the gate checked; a file that
+    /// names `apiKeys` or `syncTokens`, Task 3.9): gaps left after that are filled from the stage-1 names, only
+    /// for a profile without any v2 entry (read only: those belong to build 346 now and are frozen copies). Then v2 is aligned with the profiles and the gate checked; a file that
     /// still holds secrets is saved stripped at once. Nothing while the profiles are unreadable.
     private func adoptSecrets(recovery: Bool) {
         guard storeState == .ready else { return }
         let plainInFile = stored.profiles.contains { !SecretMigration.v2Entries(of: $0).isEmpty }
         var list = stored.profiles
         let hydrated = SecretMigration.hydrate(&list, store: secrets)
-        let filled = recovery ? SecretMigration.fillMissing(&list, store: secrets) : 0
+        let filled = recovery ? SecretMigration.fillMissingFromStageOne(&list, store: secrets) : 0
         if hydrated + filled > 0 { stored.profiles = list }
         secretsInKeychain = SecretMigration.alignV2(stored.profiles, snapshot: &secretSnapshot, store: secrets)
         RemoteLog.info("speicher", "Schlüsselbund: \(hydrated) Wert(e) aus v2 geladen" + (recovery ? ", \(filled) fehlende Wert(e) ergänzt" : ""))

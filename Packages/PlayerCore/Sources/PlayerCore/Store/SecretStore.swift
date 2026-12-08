@@ -149,13 +149,15 @@ public enum SecretMigration {
 }
 
 /// Wave 2 task 6 (2.4a, SEC-04, user decision W2-1 A): API keys and sync logins only in the Keychain.
-/// - The bytes written to storage are `stripped` (the known API keys and every login out); the profiles in memory stay
+/// - The bytes written to storage are `stripped` (the known API keys and logins out); the profiles in memory stay
 ///   hydrated, so clients, token renewal, the sealed backup and the phone page keep the real values.
 /// - The values live under `v2.*` names (`mirrorV2`), which build 346 never touches: after a downgrade it runs
 ///   without keys (and deletes its own stage-1 entries), and the next forward install gets everything back
 ///   through `hydrate`. Stage-1 names are left to build 346 (read only, on recovery, through `fillMissing`).
-/// - Gate: a save is stripped only when the store confirmed every v2 entry of every profile (each write is read
-///   back). Otherwise the plain text stays: a failing Keychain never costs a value.
+/// - `stripped`, `v2Entries` and `hydrate` cover the same names (`knownKeys`, `knownTokens`); anything else stays in
+///   the file. Gate (`restorable`, at start against the store, with every save against the confirmed snapshot): a
+///   save is stripped only when reading the stripped profiles back through `hydrate` gives every secret they hold.
+///   Otherwise the plain text stays: a failing Keychain never costs a value.
 extension SecretMigration {
     /// Marks a snapshot entry whose write failed: never equal to a wanted value, so the next mirror writes or
     /// deletes it again.
@@ -165,21 +167,20 @@ extension SecretMigration {
     public static func v2Entries(of p: Profile) -> [String: String] {
         var e: [String: String] = [:]
         for k in knownKeys { if let v = p.apiKeys[k], !v.isEmpty { e[SecretNames.v2Key(k)] = v } }
-        for (s, t) in p.syncTokens { if let j = encode(t) { e[SecretNames.v2Token(s)] = j } }
+        for s in knownTokens { if let t = p.syncTokens[s], let j = encode(t) { e[SecretNames.v2Token(s)] = j } }
         return e
     }
 
-    /// All v2 entry names worth checking for a profile.
-    static func v2Names(of p: Profile) -> Set<String> {
-        Set(knownKeys.map(SecretNames.v2Key)).union(Set(p.syncTokens.keys).union(knownTokens).map(SecretNames.v2Token))
-    }
+    /// All v2 entry names (the same for every profile: only what `hydrate` can read back).
+    static let v2Names: Set<String> = Set(knownKeys.map(SecretNames.v2Key)).union(knownTokens.map(SecretNames.v2Token))
 
-    /// The profiles as they go to storage: the known API keys and all logins out, everything else unchanged.
+    /// The profiles as they go to storage: the known API keys and the known logins out, everything else unchanged
+    /// (a login under another name stays in the file, `hydrate` could not bring it back).
     public static func stripped(_ profiles: [Profile]) -> [Profile] {
         profiles.map { p in
             var p = p
             for k in knownKeys { p.apiKeys[k] = nil }
-            p.syncTokens = [:]
+            for t in knownTokens { p.syncTokens[t] = nil }
             return p
         }
     }
@@ -207,7 +208,7 @@ extension SecretMigration {
         var out: SecretSnapshot = [:]
         for p in profiles {
             var e: [String: String] = [:]
-            for name in v2Names(of: p) { if let v = store.get(name, profile: p.id) { e[name] = v } }
+            for name in v2Names { if let v = store.get(name, profile: p.id) { e[name] = v } }
             out[p.id] = e
         }
         return out
@@ -215,8 +216,9 @@ extension SecretMigration {
 
     /// Write rule of task 6: the v2 entries follow the profiles. `snapshot` is what the store holds; it is updated
     /// entry by entry (a failed entry is marked unknown, so the next call writes or deletes it again). Every write is
-    /// read back. Entries of profiles no longer in `profiles` go (`removeAll`; retried while it fails). Returns true
-    /// when the store holds every v2 entry of `profiles`, i.e. a stripped save loses nothing.
+    /// read back. Entries of profiles no longer in `profiles` go (`removeAll`; retried while it fails). Returns the
+    /// gate: every write went through and the confirmed snapshot passes `restorable` (the same predicate as at
+    /// start, checked against the snapshot instead of the Keychain), i.e. a stripped save loses nothing.
     @discardableResult
     public static func mirrorV2(_ snapshot: inout SecretSnapshot, to profiles: [Profile], store: SecretStore) -> Bool {
         var complete = true
@@ -239,15 +241,34 @@ extension SecretMigration {
         for id in snapshot.keys where !ids.contains(id) {
             if (try? store.removeAll(profile: id)) != nil { snapshot[id] = nil }
         }
-        return complete
+        return complete && restorable(profiles, store: SnapshotSecrets(snapshot: snapshot))
     }
 
-    /// The gate (checked at every start): reading the stripped profiles back through `hydrate` gives every secret
-    /// they hold now.
-    public static func v2Complete(_ profiles: [Profile], store: SecretStore) -> Bool {
+    /// The gate: reading the stripped profiles back through `hydrate` gives every secret they hold now (all API keys
+    /// and all logins, not only the known names).
+    public static func restorable(_ profiles: [Profile], store: SecretStore) -> Bool {
         var back = stripped(profiles)
         hydrate(&back, store: store)
-        return zip(profiles, back).allSatisfy { v2Entries(of: $0) == v2Entries(of: $1) }
+        return zip(profiles, back).allSatisfy { entries(of: $0) == entries(of: $1) }
+    }
+
+    /// The gate at start, against the store itself.
+    public static func v2Complete(_ profiles: [Profile], store: SecretStore) -> Bool { restorable(profiles, store: store) }
+
+    /// Recovery (fix round 1, ruling): fills gaps from the stage-1 names only for a profile without any v2 entry.
+    /// Stage-1 entries are frozen copies since this build; for a profile v2 knows, a key or login missing there was
+    /// removed on purpose and must not come back. Returns the number of values filled.
+    @discardableResult
+    public static func fillMissingFromStageOne(_ profiles: inout [Profile], store: SecretStore) -> Int {
+        var n = 0
+        for i in profiles.indices {
+            let id = profiles[i].id
+            guard !v2Names.contains(where: { store.get($0, profile: id) != nil }) else { continue }
+            var one = [profiles[i]]
+            n += fillMissing(&one, store: store)
+            profiles[i] = one[0]
+        }
+        return n
     }
 
     /// Start (and after the profiles were replaced): reads what v2 holds, writes the differences and checks the gate.
@@ -257,6 +278,16 @@ extension SecretMigration {
         let mirrored = mirrorV2(&snapshot, to: profiles, store: store)
         return mirrored && v2Complete(profiles, store: store)
     }
+}
+
+/// Read-only view of a confirmed snapshot (the per-save gate without Keychain reads).
+struct SnapshotSecrets: SecretStore {
+    let snapshot: SecretSnapshot
+    func get(_ name: String, profile: UUID) -> String? {
+        snapshot[profile]?[name].flatMap { $0 == SecretMigration.unknownEntry ? nil : $0 }
+    }
+    func set(_ value: String?, name: String, profile: UUID) throws {}
+    func removeAll(profile: UUID) throws {}
 }
 
 extension StoredProfiles {

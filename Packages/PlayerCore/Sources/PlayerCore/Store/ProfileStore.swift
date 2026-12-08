@@ -166,14 +166,43 @@ public final class ProfileStore: @unchecked Sendable {
     }
 
     /// Wave 2 task 6: `stripSecrets` (only when the Keychain confirmed every secret under v2 names) writes the
-    /// profiles without the known API keys and logins (`StoredProfiles.strippingSecrets`), and a rotation due now
-    /// moves stripped copies into the generations, so plain copies from before leave `.1` and `.2` at the first
-    /// rotation (normal saving, at most `rotationInterval` after the last one).
+    /// profiles without the known API keys and logins (`StoredProfiles.strippingSecrets`). After that write, the
+    /// generations `.1`/`.2` that still hold secrets are rewritten stripped in place (`stripGenerations`: dates kept,
+    /// independent of the rotation; checked again only after a rotation wrote a generation).
     public func save(_ s: StoredProfiles, now: Date = Date(), stripSecrets: Bool = false) throws {
         let s = stripSecrets ? s.strippingSecrets() : s
         let data = try JSONEncoder().encode(s)
-        rotateIfDue(replacing: s, now: now, stripSecrets: stripSecrets)
+        rotateIfDue(replacing: s, now: now)
         try storage.write(Self.name, data)
+        if stripSecrets { stripGenerations() }
+    }
+
+    private let generationsLock = NSLock()
+    /// Wave 2 task 6: the generations were checked by `stripGenerations` and no rotation wrote one since.
+    private var generationsChecked = false
+
+    /// Wave 2 task 6: `.1` and `.2` without secrets, written in place (their dates stay). A generation this build reads
+    /// only leniently (non-empty `DecodeReport`, e.g. written by a newer build) or cannot read keeps its bytes:
+    /// re-encoding it would lose what was ignored. Failures never block the save; the next save tries again.
+    func stripGenerations() {
+        generationsLock.lock(); defer { generationsLock.unlock() }
+        if generationsChecked { return }
+        var ok = true
+        for name in [Self.generation1, Self.generation2] {
+            guard let g = storage.read(name) else { continue }
+            let out = Self.strippedCopy(g)
+            if out != g, (try? storage.write(name, out)) == nil { ok = false }
+        }
+        generationsChecked = ok
+    }
+
+    /// Wave 2 task 6: a generation without secrets. Bytes that hold none, cannot be read or are read with a report
+    /// stay as they are.
+    static func strippedCopy(_ data: Data) -> Data {
+        guard let (s, report) = try? decodeReporting(data), report.isEmpty else { return data }
+        let stripped = s.strippingSecrets()
+        guard stripped != s, let out = try? JSONEncoder().encode(stripped) else { return data }
+        return out
     }
 
     /// Phase 0a (finding 5): deletes a profile in the safe order. The profiles without it are saved first; only when
@@ -241,7 +270,7 @@ public final class ProfileStore: @unchecked Sendable {
     /// within `rotationInterval` after the last rotation or when the clock went back before it, and while an
     /// unreadable set-aside is newer than `.1` and younger than `freezeInterval`.
     /// Failures here never block the save itself.
-    func rotateIfDue(replacing new: StoredProfiles, now: Date, stripSecrets: Bool = false) {
+    func rotateIfDue(replacing new: StoredProfiles, now: Date) {
         guard let cur = storage.read(Self.name) else { return }
         var d = dates()
         let old1 = storage.read(Self.generation1)
@@ -251,21 +280,12 @@ public final class ProfileStore: @unchecked Sendable {
         }
         // Decoded only when a rotation is due (at most once per interval).
         guard let old = try? Self.decode(cur), old != new else { return }
+        generationsLock.withLock { generationsChecked = false }   // task 6: a stripped save checks them again
         if let old1, old1 != cur {
-            let g2 = stripSecrets ? Self.strippedCopy(old1) : old1
-            if (try? storage.write(Self.generation2, g2)) != nil { d["2"] = d["1"] }
+            if (try? storage.write(Self.generation2, old1)) != nil { d["2"] = d["1"] }
         }
-        let g1 = stripSecrets ? Self.strippedCopy(cur, decoded: old) : cur
-        if (try? storage.write(Self.generation1, g1)) != nil { d["1"] = now }
+        if (try? storage.write(Self.generation1, cur)) != nil { d["1"] = now }
         writeDates(d)
-    }
-
-    /// Wave 2 task 6: a generation without secrets. Bytes that hold none (or cannot be read) stay as they are.
-    static func strippedCopy(_ data: Data, decoded: StoredProfiles? = nil) -> Data {
-        guard let s = decoded ?? (try? decode(data)) else { return data }
-        let stripped = s.strippingSecrets()
-        guard stripped != s, let out = try? JSONEncoder().encode(stripped) else { return data }
-        return out
     }
 
     /// Unreadable state → `profiles.json.unreadable.bak` (`profiles.json` itself stays untouched anyway). The date

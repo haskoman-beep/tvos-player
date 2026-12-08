@@ -347,3 +347,95 @@ private func contains(_ d: Data, _ text: String) -> Bool { d.range(of: Data(text
     #expect(SecretMigration.mirrorV2(&snapshot, to: [], store: secrets))
     #expect(secrets.count(profile: p.id) == 0)
 }
+
+// MARK: Wave 2 task 6, fix round 1
+
+/// Finding 1: a login under a name `hydrate` does not know stays in the file; save → reload → hydrate keeps it.
+@Test func unknownTokenNameSurvivesStrippedSave() throws {
+    let secrets = MemorySecretStore()
+    var s = v2Stored()
+    s.profiles[0].syncTokens["letterboxd"] = SyncToken(accessToken: "AT-third-5")
+    let (store, _, _) = v2Tiered()
+    var snapshot: SecretSnapshot = [:]
+    let ok = SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets)
+    #expect(ok)
+    #expect(SecretMigration.mirrorV2(&snapshot, to: s.profiles, store: secrets))   // per-save gate agrees
+    try store.save(s, stripSecrets: ok)
+    var list = ProfileStore(storage: store.storage).load().profiles.profiles
+    #expect(list[0].syncTokens["letterboxd"]?.accessToken == "AT-third-5")
+    #expect(list[0].syncTokens["trakt"] == nil && list[0].apiKeys["tmdb"] == nil)
+    SecretMigration.hydrate(&list, store: secrets)
+    #expect(list == s.profiles)
+    // The per-save gate is the start predicate: a snapshot that cannot give a value back closes it.
+    #expect(!SecretMigration.restorable(s.profiles, store: SnapshotSecrets(snapshot: [:])))
+    #expect(SecretMigration.restorable(s.profiles, store: SnapshotSecrets(snapshot: snapshot)))
+}
+
+/// Finding 2: a generation read with a report (a field this build ignores) keeps its bytes.
+@Test func generationWithReportKeepsItsBytes() throws {
+    let secrets = MemorySecretStore()
+    let s = v2Stored()
+    let (store, _, _) = v2Tiered()
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any])
+    var profiles = try #require(json["profiles"] as? [[String: Any]])
+    var a = profiles[0]["appearance"] as? [String: Any] ?? [:]
+    a["accent"] = "neonlila"
+    profiles[0]["appearance"] = a
+    json["profiles"] = profiles
+    let lenient = try JSONSerialization.data(withJSONObject: json)
+    #expect(try !ProfileStore.decodeReporting(lenient).report.isEmpty)
+    try store.storage.write("profiles.json.1", lenient)
+    #expect(ProfileStore.strippedCopy(lenient) == lenient)
+    var snapshot: SecretSnapshot = [:]
+    try store.save(s, stripSecrets: SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets))
+    #expect(store.storage.read("profiles.json.1") == lenient)
+}
+
+/// Finding 3: plain generations are stripped by the first stripped save even without a due rotation; dates stay.
+@Test func generationsStrippedWithoutRotation() throws {
+    let secrets = MemorySecretStore()
+    let s = v2Stored()
+    let (store, kv, urls) = v2Tiered()
+    let t = Date(timeIntervalSince1970: 1_700_000_000)
+    var a = s; a.profiles[0].name = "A"
+    var b = s; b.profiles[0].name = "B"
+    try store.save(a, now: t)
+    try store.save(b, now: t.addingTimeInterval(1))
+    try store.save(s, now: t.addingTimeInterval(700))
+    let datesBefore = store.dates()
+    #expect(store.storage.read("profiles.json.1") != nil && store.storage.read("profiles.json.2") != nil)
+    var snapshot: SecretSnapshot = [:]
+    var c = s; c.profiles[0].name = "C"
+    try store.save(c, now: t.addingTimeInterval(710), stripSecrets: SecretMigration.alignV2(s.profiles, snapshot: &snapshot, store: secrets))
+    #expect(store.dates() == datesBefore)   // no rotation, no new dates
+    for (name, d) in try allStoredBytes(kv, urls) {
+        #expect(!contains(d, "k-123") && !contains(d, traktAccess), "secret in \(name)")
+    }
+    // The generations keep their content apart from the secrets.
+    let g1 = try ProfileStore.decode(#require(store.storage.read("profiles.json.1")))
+    #expect(g1.profiles[0].name == "B" && g1.profiles[1].name == "Zweites")
+    // A later plain rotation (gate closed) is stripped again by the next stripped save.
+    try store.save(b, now: t.addingTimeInterval(1500))
+    try store.save(a, now: t.addingTimeInterval(2200))   // rotates the plain B into `.1`
+    #expect(contains(try #require(store.storage.read("profiles.json.1")), "k-123"))
+    try store.save(c, now: t.addingTimeInterval(2201), stripSecrets: true)
+    #expect(!contains(try #require(store.storage.read("profiles.json.1")), "k-123"))
+}
+
+/// Finding 4 (ruling): on recovery the frozen stage-1 copies fill only a profile v2 knows nothing about.
+@Test func recoveryFillsFromStageOneOnlyWithoutV2() throws {
+    let secrets = MemorySecretStore()
+    let s = v2Stored()
+    SecretMigration.copyIntoStore(profiles: s.profiles, store: secrets)   // stage 1 as build 346 left it
+    // Profile 0 is known to v2; its TMDB key was removed in this build (v2 lacks it, stage 1 still has it).
+    var p0 = s.profiles[0]; p0.apiKeys["tmdb"] = nil
+    var snapshot: SecretSnapshot = [:]
+    #expect(SecretMigration.alignV2([p0], snapshot: &snapshot, store: secrets))
+    // Recovery: the file is gone, both profiles come back without secrets.
+    var list = SecretMigration.stripped(s.profiles)
+    SecretMigration.hydrate(&list, store: secrets)
+    #expect(SecretMigration.fillMissingFromStageOne(&list, store: secrets) == 1)   // profile 1 only (mdblist)
+    #expect(list[0].apiKeys["tmdb"] == nil)                       // removed key stays removed
+    #expect(list[0].apiKeys[LogSignature.secretKey] == "log-v2")  // from v2
+    #expect(list[1].apiKeys["mdblist"] == "md-77")                // no v2 entry: stage 1 fills
+}
