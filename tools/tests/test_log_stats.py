@@ -105,6 +105,60 @@ class SampleTests(unittest.TestCase):
         self.assertIn("metric detail.complete:", r)
 
 
+class MetricSplitTests(unittest.TestCase):
+    """Wave 3 final review F2: metric summaries split by `cache`, `bewertung`, `art`; missing „Vollständig“ counted."""
+    LINES = [
+        "2026-12-08T10:00:00.000Z [FFFF0006] INFO  metric: detail.complete 1000 · art film · cache ja · bewertung neu",
+        "2026-12-08T10:00:01.000Z [FFFF0006] INFO  metric: detail.complete 3000 · art film · cache nein · bewertung alt",
+        "2026-12-08T10:00:02.000Z [FFFF0006] INFO  metric: detail.complete 2000 · art serie · cache nein · bewertung keine",
+        "2026-12-08T10:00:03.000Z [FFFF0006] INFO  metric: detail.head 120 · art offen",
+        "2026-12-08T10:00:04.000Z [FFFF0006] INFO  metric: start.usable 900 · weg hero",
+        "2026-12-08T10:00:05.000Z [FFFF0006] INFO  detail: Ladezeiten A · ID 0 ms · Bedienbar 900 ms · Vollständig –",
+        "2026-12-08T10:00:06.000Z [FFFF0006] INFO  detail: Ladezeiten B · ID 0 ms · Bedienbar 800 ms · Vollständig 1200 ms",
+        "2026-12-08T10:00:07.000Z [FFFF0006] INFO  detail: Ladezeiten C · ID – · Vollständig –",
+    ]
+
+    def setUp(self):
+        self.s = log_stats.parse(self.LINES)
+
+    def test_split_by_fields(self):
+        sp = self.s["metric_splits"]
+        self.assertEqual(sp["detail.complete [cache=nein]"], [3000, 2000])
+        self.assertEqual(sp["detail.complete [cache=ja]"], [1000])
+        self.assertEqual(sp["detail.complete [bewertung=neu]"], [1000])
+        self.assertEqual(sp["detail.complete [bewertung=alt]"], [3000])
+        self.assertEqual(sp["detail.complete [bewertung=keine]"], [2000])
+        self.assertEqual(sp["detail.complete [art=film]"], [1000, 3000])
+        self.assertEqual(sp["detail.head [art=offen]"], [120])
+        # Other fields (`weg`) give no split; the whole figure stays.
+        self.assertFalse(any(k.startswith("start.usable [") for k in sp))
+        self.assertEqual(self.s["metrics"]["detail.complete"], [1000, 3000, 2000])
+
+    def test_split_report(self):
+        r = log_stats.report(self.s)
+        self.assertIn("metric detail.complete: n=3 med=2000", r)
+        self.assertIn("metric detail.complete [cache=nein]: n=2 med=2500 p95=2950 max=3000", r)
+        self.assertIn("metric detail.complete [bewertung=keine]: n=1", r)
+        # Each split right below its metric.
+        lines = r.splitlines()
+        i = lines.index(next(l for l in lines if l.startswith("  metric detail.complete:")))
+        self.assertTrue(lines[i + 1].startswith("  metric detail.complete ["))
+
+    def test_complete_missing_count(self):
+        self.assertEqual(self.s["detail"]["complete_missing"], 2)
+        self.assertIn("detail Vollständig fehlt: 2", log_stats.report(self.s))
+
+    def test_complete_missing_zero_is_shown(self):
+        s = log_stats.parse(self.LINES[6:7])
+        self.assertEqual(s["detail"]["complete_missing"], 0)
+        self.assertIn("detail Vollständig fehlt: 0", log_stats.report(s))
+
+    def test_no_splits_without_fields(self):
+        s = log_stats.parse(OLD_LINES)
+        self.assertEqual(s["metric_splits"], {})
+        self.assertNotIn("metric start.usable [", log_stats.report(s))
+
+
 class StartAndHangLineTests(unittest.TestCase):
     def test_local_build_label_with_parentheses(self):
         s = log_stats.parse([

@@ -7,11 +7,13 @@ Exit 2 without arguments or when a file is missing.
 
 Sections (each only when the log has such lines):
   builds    distinct build labels of `start: App <version> (<label>)`; a start line without one counts as `unbekannt`
-  metric    every `metric: <name> <ms>` line: n, median, p95, max
+  metric    every `metric: <name> <ms>` line: n, median, p95, max; below each, the same split by the fields
+            `cache`, `bewertung` and `art` when present (e.g. `detail.complete [cache=nein]`)
   pictures  `bilder: Erste Poster / Hintergrund / Logos` windows
   cache     `bilder: Cache Treffer …` lines
   frames    `ruckler: Startseite …` windows (other places go to `metric ruckler.<place>`, longest frame)
-  backdrop rest, tile swaps, overlays, detail load times (`detail: Ladezeiten …`)
+  backdrop rest, tile swaps, overlays, detail load times (`detail: Ladezeiten …`, with `detail Vollständig fehlt: N`
+            for the lines with `Vollständig –`)
   host      `bilder: Netz <host> …` lines summed per host
   memory    `speicher: RAM …` lines
   hangs     main-thread hangs (`ruckler: … hing …`)
@@ -29,6 +31,8 @@ DETAIL_PARTS = ("ID", "TMDB", "Basis", "Meta", "Poster", "Technik", "Bewertung",
 PICTURE_KINDS = ("Erste Poster", "Hintergrund", "Logos")
 
 RE_METRIC = re.compile(r" metric: (\S+) (\d+)")
+METRIC_SPLIT_FIELDS = ("cache", "bewertung", "art")
+RE_METRIC_FIELD = re.compile(r" · (" + "|".join(METRIC_SPLIT_FIELDS) + r") (\S+)")
 # The label may hold one level of parentheses (local builds: `1 (ohne CI)`); the version may be empty.
 RE_START = re.compile(r" start: App (\S*)(?: \(((?:[^()]|\([^()]*\))*)\))?")
 RE_PICTURES = {
@@ -105,6 +109,7 @@ def parse(lines):
         "lines": len(lines),
         "builds": collections.Counter(),
         "metrics": collections.defaultdict(list),
+        "metric_splits": collections.defaultdict(list),
         "pictures": {name: _picture_bucket() for name in PICTURE_KINDS},
         "cache": collections.Counter(),
         "dec_long": [], "dec_avg": [],
@@ -114,7 +119,7 @@ def parse(lines):
         "last_run_hangs": {"n": 0, "longest": None, "notes": collections.Counter()},
         "swaps": {"n": 0, "gap": 0, "wait": []},
         "overlays": [],
-        "detail": {"lines": 0, "parts": {}, "missing": collections.Counter()},
+        "detail": {"lines": 0, "parts": {}, "missing": collections.Counter(), "complete_missing": 0},
     }
     hosts = {}
     mem = {"lines": 0, "ram": [], "peak": [], "free": [], "warnings": 0}
@@ -126,6 +131,8 @@ def parse(lines):
         m = RE_METRIC.search(line)
         if m:
             s["metrics"][m.group(1)].append(int(m.group(2)))
+            for fm in RE_METRIC_FIELD.finditer(line, m.end()):
+                s["metric_splits"][f"{m.group(1)} [{fm.group(1)}={fm.group(2)}]"].append(int(m.group(2)))
         for name, rx in RE_PICTURES.items():
             m = rx.search(line)
             if m:
@@ -233,6 +240,8 @@ def parse(lines):
                 mem["warnings"] += 1
 
     s["metrics"] = dict(s["metrics"])
+    s["metric_splits"] = dict(s["metric_splits"])
+    s["detail"]["complete_missing"] = s["detail"]["missing"]["Vollständig"]
     s["hosts"] = {
         name: {
             "lines": h["lines"], "n": h["n"],
@@ -265,6 +274,8 @@ def report(s):
         out.append("  builds: " + " · ".join(f"{label} ×{n}" for label, n in builds))
     for name in sorted(s["metrics"]):
         out.append(f"  metric {name}: {desc(s['metrics'][name])}")
+        for split in sorted(k for k in s["metric_splits"] if k.startswith(name + " [")):
+            out.append(f"  metric {split}: {desc(s['metric_splits'][split])}")
     for name in PICTURE_KINDS:
         d = s["pictures"][name]
         if d["n"]:
@@ -296,6 +307,7 @@ def report(s):
     d = s["detail"]
     if d["lines"]:
         out.append(f"  detail Ladezeiten: lines={d['lines']}")
+        out.append(f"  detail Vollständig fehlt: {d['complete_missing']}")
         for part in DETAIL_PARTS:
             if part in d["parts"] or d["missing"][part]:
                 out.append(f"  detail {part}: {desc(d['parts'].get(part, []))} missing={d['missing'][part]}")
