@@ -179,7 +179,7 @@ import Testing
 @Test func titleArtHoldsThePosterUntilTheMetaIsKnown() {
     // titleArt = logo, meta not there yet: neither poster nor logo; the slot is kept so nothing jumps later.
     let pending = DetailLook.titleArt(.logo, logo: nil, metaKnown: false, logoFailed: false)
-    #expect(pending == DetailTitleArt(logo: nil, showsPoster: false, reservesLogoSlot: true))
+    #expect(pending == DetailTitleArt(logo: nil, showsPoster: false, reservesLogoSlot: true, textInSlot: true))
     // Meta came with a logo: the logo fills the kept slot, the poster never showed.
     #expect(DetailLook.titleArt(.logo, logo: "https://example.invalid/l.png", metaKnown: true, logoFailed: false)
             == DetailTitleArt(logo: "https://example.invalid/l.png", showsPoster: false, reservesLogoSlot: true))
@@ -189,6 +189,21 @@ import Testing
     // Poster style never waits.
     #expect(DetailLook.titleArt(.poster, logo: nil, metaKnown: false, logoFailed: false)
             == DetailTitleArt(logo: nil, showsPoster: true))
+}
+
+// Wave 3 (DET-03): while the images are open (an addon with preferred images still loading), the title stands as
+// text in the logo's slot instead of an empty gap.
+@Test func titleArtShowsTextInTheSlotWhileWaiting() {
+    #expect(DetailLook.titleArt(.logo, logo: nil, metaKnown: false, logoFailed: false)
+            == DetailTitleArt(logo: nil, showsPoster: false, reservesLogoSlot: true, textInSlot: true))
+    // A known logo is not shown before the images settled.
+    #expect(DetailLook.titleArt(.logo, logo: "https://example.invalid/l.png", metaKnown: false, logoFailed: false)
+            == DetailTitleArt(logo: nil, showsPoster: false, reservesLogoSlot: true, textInSlot: true))
+    // Settled: the logo replaces the text in the same slot.
+    #expect(DetailLook.titleArt(.logo, logo: "https://example.invalid/l.png", metaKnown: true, logoFailed: false).textInSlot == false)
+    #expect(DetailLook.titleArt(.poster, logo: nil, metaKnown: false, logoFailed: false).textInSlot == false)
+    // Default stays false.
+    #expect(DetailTitleArt(logo: nil, showsPoster: true).textInSlot == false)
 }
 
 @Test func failedLogoBringsBackPosterAndTextTitle() {

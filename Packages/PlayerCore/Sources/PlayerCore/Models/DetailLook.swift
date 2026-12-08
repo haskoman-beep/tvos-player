@@ -172,17 +172,20 @@ public enum DetailLook {
         }
     }
 
-    /// Review W1/W4: `titleArt` while the page loads. `metaKnown`: the meta arrived (or loading ended without it);
-    /// `logoFailed`: the logo address could not be loaded.
-    /// - `logo`, meta not known: neither poster nor logo, the logo's slot is kept (`reservesLogoSlot`), so the poster
-    ///   never shows only to vanish when the logo comes.
+    /// Review W1/W4: `titleArt` while the page loads. `metaKnown`: the images are settled (the caller passes
+    /// `DetailStages.imagesSettled(…)`, so an open addon keeps the slot); `logoFailed`: the logo address could not be
+    /// loaded.
+    /// - `logo`, meta not known: neither poster nor logo, the logo's slot is kept (`reservesLogoSlot`) and shows the
+    ///   title as text (`textInSlot`, wave 3), so the poster never shows only to vanish when the logo comes.
     /// - `logo` with a logo: the logo in its slot. Without one, or failed: poster and text title (today's page).
     /// - `poster`: never waits; a failed logo gives the text title.
     public static func titleArt(_ choice: LookTitleArt, logo: String?, metaKnown: Bool, logoFailed: Bool) -> DetailTitleArt {
         let usable = logoFailed ? nil : logo
         switch choice {
         case .logo:
-            if !metaKnown { return DetailTitleArt(logo: nil, showsPoster: false, reservesLogoSlot: true) }
+            if !metaKnown {
+                return DetailTitleArt(logo: nil, showsPoster: false, reservesLogoSlot: true, textInSlot: true)
+            }
             var art = titleArt(.logo, logo: usable)
             art.reservesLogoSlot = art.logo != nil
             return art
@@ -208,9 +211,12 @@ public struct DetailTitleArt: Sendable, Hashable {
     public var showsPoster: Bool
     /// Review W4: the title keeps the logo's height (logo shown, or the meta still loading), so nothing moves.
     public var reservesLogoSlot: Bool
-    public init(logo: String?, showsPoster: Bool, reservesLogoSlot: Bool = false) {
+    /// Wave 3 (DET-03): the title stands as text in the kept logo slot while the images are not settled.
+    public var textInSlot: Bool
+    public init(logo: String?, showsPoster: Bool, reservesLogoSlot: Bool = false, textInSlot: Bool = false) {
         self.logo = logo
         self.showsPoster = showsPoster
         self.reservesLogoSlot = reservesLogoSlot
+        self.textInSlot = textInSlot
     }
 }
