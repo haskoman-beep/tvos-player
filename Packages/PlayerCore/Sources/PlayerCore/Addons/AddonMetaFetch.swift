@@ -36,6 +36,8 @@ public enum AddonMetaFetch {
         public var outcome: Outcome
         public var timedOut = false
         public var reason = ""
+        /// The addon answered 404: a definitive "no such title", not a failure to ask.
+        public var notFound = false
     }
 
     public static func report(limit seconds: Double = requestLimitSeconds,
@@ -45,6 +47,7 @@ public enum AddonMetaFetch {
         } catch {
             if isCancellation(error) || Task.isCancelled { return Report(outcome: .cancelled) }
             if let u = error as? URLError, u.code == .timedOut { return Report(outcome: .failed, timedOut: true, reason: "Zeitgrenze") }
+            if case AddonError.http(404) = error { return Report(outcome: .failed, reason: "HTTP 404", notFound: true) }
             return Report(outcome: .failed, reason: String(String(describing: error).prefix(80)))
         }
     }
@@ -57,9 +60,9 @@ public enum AddonMetaFetch {
         public init(meta: MetaDetail?, complete: Bool) { self.meta = meta; self.complete = complete }
     }
 
-    public static func base(from outcome: Outcome) -> Base {
-        if case .meta(let m) = outcome { return Base(meta: m, complete: true) }
-        return Base(meta: nil, complete: false)
+    public static func base(from report: Report) -> Base {
+        if case .meta(let m) = report.outcome { return Base(meta: m, complete: true) }
+        return Base(meta: nil, complete: report.notFound)
     }
 
     /// Ergebnis von `task`, aber höchstens `seconds` warten (dann nil; `task` läuft weiter und füllt den Cache).

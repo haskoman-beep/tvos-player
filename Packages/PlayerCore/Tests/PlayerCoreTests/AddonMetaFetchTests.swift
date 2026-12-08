@@ -120,9 +120,9 @@ private struct HangingHTTP: HTTPFetching {
 
 @Test func baseCompleteOnlyForARealAnswer() {
     let m = MetaDetail(id: "tt0000001", type: "movie", name: "X")
-    #expect(AddonMetaFetch.base(from: .meta(m)) == .init(meta: m, complete: true))
-    #expect(AddonMetaFetch.base(from: .failed) == .init(meta: nil, complete: false))
-    #expect(AddonMetaFetch.base(from: .cancelled) == .init(meta: nil, complete: false))
+    #expect(AddonMetaFetch.base(from: .init(outcome: .meta(m))) == .init(meta: m, complete: true))
+    #expect(AddonMetaFetch.base(from: .init(outcome: .failed)) == .init(meta: nil, complete: false))
+    #expect(AddonMetaFetch.base(from: .init(outcome: .cancelled)) == .init(meta: nil, complete: false))
 }
 
 @Test func reportTellsTimeoutFromOtherFailure() async {
@@ -130,4 +130,12 @@ private struct HangingHTTP: HTTPFetching {
     #expect(slow.outcome == .failed && slow.timedOut)
     let bad = await AddonMetaFetch.report(limit: 5) { throw AddonError.http(500) }
     #expect(bad.outcome == .failed && !bad.timedOut && !bad.reason.isEmpty)
+}
+
+@Test func http404IsADefinitiveNotFound() async {
+    let r = await AddonMetaFetch.report(limit: 5) { throw AddonError.http(404) }
+    #expect(r.notFound)
+    #expect(AddonMetaFetch.base(from: r) == .init(meta: nil, complete: true))
+    let r500 = await AddonMetaFetch.report(limit: 5) { throw AddonError.http(500) }
+    #expect(!r500.notFound && !AddonMetaFetch.base(from: r500).complete)
 }

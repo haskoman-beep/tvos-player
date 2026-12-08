@@ -25,11 +25,11 @@ extension AppModel {
 
     nonisolated static func fetchMeta(_ client: AddonClient, _ addon: InstalledAddon, type: String, id: String) async -> AddonMetaFetch.Base {
         let r = await client.metaReport(addon, type: type, id: id, within: AddonMetaFetch.cinemetaLimitSeconds)
-        if r.outcome == .failed {
+        if r.outcome == .failed, !r.notFound {
             let text = r.timedOut ? "keine Antwort in \(Int(AddonMetaFetch.cinemetaLimitSeconds)) s" : "Fehler – \(r.reason)"
             await MainActor.run { RemoteLog.error("meta", "Cinemeta \(id): \(text)") }
         }
-        return AddonMetaFetch.base(from: r.outcome)
+        return AddonMetaFetch.base(from: r)
     }
 
     /// Antwort des Metadaten-Addons (Cache 6 h, Fehler 10 min); nil ohne passendes Addon.
