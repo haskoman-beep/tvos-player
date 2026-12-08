@@ -19,6 +19,9 @@ struct DetailView: View {
     /// W3-3: „Abspielen“ pressed before the IMDb ID; carried out when the ID comes. Final review F1: dropped when
     /// the focus leaves the button, the full-text sheet opens, or 5 s pass (PlayerCore `PendingPlay`).
     @State private var pendingPlay: PendingPlay?
+    /// Why the ID lookup ended without an ID (set with `stages.id = .missing`): TMDB answered without one, or it
+    /// was not reachable. Not cached: the next visit asks again.
+    @State private var idMiss: DetailIDMiss = .noID
     /// Cinemeta's answer, kept for the merges of stage 1 (TMDB may answer after it).
     @State private var baseHeld: MetaDetail?
     /// Stage 2: the full merge (with the addon) is applied; stage-1 merges no longer overwrite it.
@@ -321,7 +324,7 @@ struct DetailView: View {
         if !staged { stageZero() }
         if stages.id == .pending {
             // Task 6 (NET-02): a `tmdb:` tile's ID and its TMDB texts come from one request.
-            let (id, texts) = await model.detailLookup(for: item)
+            let (id, texts, failed) = await model.detailLookup(for: item)
             // A lookup cut off by leaving the page is no "not found"; and a page already popped must not open the
             // source list for a kept press (W3-3). The next appearance asks again (ID cache).
             if Task.isCancelled { return }
@@ -341,8 +344,9 @@ struct DetailView: View {
                         }
                     }
                 } else {
+                    idMiss = DetailIDMiss(lookupFailed: failed)
                     stages.id = .missing
-                    if pendingPlay != nil { dropPendingPlay(.noID) }
+                    if pendingPlay != nil { dropPendingPlay(idMiss.drop) }
                     // No ID, no Cinemeta: the base is settled without meta (decides an open type, completes the page).
                     stages.settleBase(meta: nil, catalogType: item.type)
                     markLoad(.base)
@@ -1075,7 +1079,7 @@ struct DetailView: View {
     /// while a series waits for its episodes (W3-4).
     @ViewBuilder private var actions: some View {
         if stages.id == .missing {
-            Text("Keine IMDb-ID gefunden – Streams nicht abrufbar.").textRole(.rowDetail)
+            Text(idMiss.pageText).textRole(.rowDetail)
             if overview.isEmpty { FocusAnchor(kind: .back) }   // N6
         } else if isSeries {
             if stages.showsExtras, let k = extra?.trailerYouTube { trailerButton(k) }

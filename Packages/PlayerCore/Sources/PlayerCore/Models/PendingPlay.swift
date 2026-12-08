@@ -7,7 +7,7 @@ public struct PendingPlay: Equatable, Sendable {
     public static let expiry: TimeInterval = 5
 
     public enum Drop: Equatable, Sendable {
-        case focusLeft, sheetOpened, expired, noID
+        case focusLeft, sheetOpened, expired, noID, tmdbUnreachable
 
         /// Reason in the app log (German).
         public var logText: String {
@@ -16,6 +16,7 @@ public struct PendingPlay: Equatable, Sendable {
             case .sheetOpened: "Volltext geöffnet"
             case .expired: "keine ID nach \(Int(PendingPlay.expiry)) s"
             case .noID: "keine IMDb-ID"
+            case .tmdbUnreachable: "TMDB nicht erreichbar"
             }
         }
 
@@ -36,5 +37,29 @@ public struct PendingPlay: Equatable, Sendable {
 
     public func shouldRun(now: Date, focusOnPlay: Bool, sheetOpen: Bool) -> Bool {
         dropReason(now: now, focusOnPlay: focusOnPlay, sheetOpen: sheetOpen) == nil
+    }
+}
+
+/// Why a `tmdb:` tile's detail page ends without an IMDb ID: TMDB answered without one (`noID`), or the lookup
+/// failed or timed out (`unreachable`: the ID is unknown, the next visit asks again).
+public enum DetailIDMiss: Equatable, Sendable {
+    case noID, unreachable
+
+    public init(lookupFailed: Bool) { self = lookupFailed ? .unreachable : .noID }
+
+    /// The line on the page in place of the buttons (German).
+    public var pageText: String {
+        switch self {
+        case .noID: "Keine IMDb-ID gefunden – Streams nicht abrufbar."
+        case .unreachable: "TMDB nicht erreichbar – Streams nicht abrufbar."
+        }
+    }
+
+    /// Why a kept „Abspielen“ press is dropped.
+    public var drop: PendingPlay.Drop {
+        switch self {
+        case .noID: .noID
+        case .unreachable: .tmdbUnreachable
+        }
     }
 }

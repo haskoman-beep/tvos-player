@@ -42,3 +42,16 @@ private let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
     #expect(PendingPlay.Drop.noID.logText == "keine IMDb-ID")
     #expect(PendingPlay.Drop.expired.logLine == "Abspielen verworfen – keine ID nach 5 s")
 }
+
+// A `tmdb:` tile whose TMDB lookup failed is "unknown", not "no IMDb ID".
+
+@Test func detailIDMissTellsUnreachableFromNoID() {
+    #expect(DetailIDMiss(lookupFailed: false) == .noID)
+    #expect(DetailIDMiss(lookupFailed: true) == .unreachable)
+    #expect(DetailIDMiss.noID.pageText == "Keine IMDb-ID gefunden – Streams nicht abrufbar.")
+    #expect(DetailIDMiss.unreachable.pageText == "TMDB nicht erreichbar – Streams nicht abrufbar.")
+    #expect(DetailIDMiss.noID.drop == .noID)
+    #expect(DetailIDMiss.unreachable.drop == .tmdbUnreachable)
+    #expect(PendingPlay.Drop.tmdbUnreachable.logText == "TMDB nicht erreichbar")
+    #expect(PendingPlay.Drop.tmdbUnreachable.logLine == "Abspielen verworfen – TMDB nicht erreichbar")
+}
