@@ -33,6 +33,12 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
                                            DefaultsStorage.progressFileOnlyReported = true
                                            RemoteLog.error("speicher", "Fortschritt nur als Datei gespeichert (\(name), nicht in UserDefaults) · Caches kann tvOS leeren")
                                        }
+                                   },
+                                   onCacheEvicted: { name in
+                                       // Wave 2 task 1: user data took the room; the cache stays readable from its file.
+                                       Task { @MainActor in
+                                           RemoteLog.info("speicher", "Zwischenspeicher \(name) aus UserDefaults verdrängt (Nutzerdaten haben Vorrang)")
+                                       }
                                    })
         // Phase 0a: a UserDefaults copy older than its file means a UserDefaults write was lost (the file wins now).
         let overtaken = tiered.overtakenDefaults()

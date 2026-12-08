@@ -232,6 +232,103 @@ private func blockedDir() -> FileBlobStorage {
     #expect(box.sizes.count == 2)
 }
 
+// MARK: Wave 2 task 1: user data outranks caches in the UserDefaults budget
+
+/// Incompressible bytes (the app compresses with LZFSE; the tests use the identity closure, so size = stored size).
+private func noise(_ n: Int) -> Data { Data((0..<n).map { _ in UInt8.random(in: 0...255) }) }
+
+private final class Evicted: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [String] = []
+    func add(_ name: String) { lock.withLock { all.append(name) } }
+    var names: [String] { lock.withLock { all } }
+}
+
+@Test func userDataNamesAreRecognised() {
+    let p = UUID().uuidString
+    for n in ["progress-\(p).json", "syncqueue-\(p).json", "nuvio-\(p).json"] {
+        #expect(TieredBlobStorage.isUserData(n))
+        #expect(!TieredBlobStorage.isUserData(n + ".bak"))
+    }
+    for n in ["introdb-cache.json", "failed_links.json", "profiles.json", "fileprogress-\(p).json", "import-nuvio.json"] {
+        #expect(!TieredBlobStorage.isUserData(n))
+    }
+}
+
+@Test func testUserDataEvictsCacheBlock() throws {
+    let budget = TieredBlobStorage.othersBudget
+    // Two caches fill the budget up to 10 KB; the larger one alone frees enough room for the book.
+    let bigSize = (budget - 10 * 1024) / 2 + 5 * 1024, smallSize = budget - 10 * 1024 - bigSize
+    let book = 40 * 1024
+    #expect(bigSize <= TieredBlobStorage.smallLimit && smallSize < bigSize && smallSize + book <= budget)
+    let evicted = Evicted()
+    let kv = MemoryKeyValueBlobs()
+    let s = TieredBlobStorage(defaults: kv, directories: [FileBlobStorage(directory: tempDir())],
+                              onCacheEvicted: { evicted.add($0) })
+    let big = noise(bigSize), small = noise(smallSize), progress = noise(book)
+    try s.write("introdb-cache.json", big)
+    try s.write("failed_links.json", small)
+    #expect(kv.data(forKey: "blob.introdb-cache.json") != nil && kv.data(forKey: "blob.failed_links.json") != nil)
+    let name = "progress-\(UUID().uuidString).json"
+    try s.write(name, progress)
+    #expect(kv.data(forKey: "blob." + name) == progress)
+    #expect(kv.data(forKey: "blob.introdb-cache.json") == nil)          // largest cache first
+    #expect(kv.data(forKey: "blob.failed_links.json") == small)         // only as much as needed
+    #expect(s.read("introdb-cache.json") == big)                        // still readable from its file
+    #expect(s.read("failed_links.json") == small)
+    #expect(evicted.names == ["introdb-cache.json"])
+    #expect(s.defaultsSizes().values.reduce(0, +) <= budget)
+}
+
+@Test func testCacheNeverEvictsUserData() throws {
+    let budget = TieredBlobStorage.othersBudget
+    let bookSize = budget / 2 + 10 * 1024, cacheSize = budget / 2
+    #expect(bookSize <= TieredBlobStorage.smallLimit && bookSize + cacheSize > budget)
+    let evicted = Evicted()
+    let kv = MemoryKeyValueBlobs()
+    let dir = FileBlobStorage(directory: tempDir())
+    let s = TieredBlobStorage(defaults: kv, directories: [dir], onCacheEvicted: { evicted.add($0) })
+    let name = "progress-\(UUID().uuidString).json"
+    let book = noise(bookSize), cache = noise(cacheSize)
+    try s.write(name, book)
+    try s.write("failed_links.json", cache)
+    #expect(kv.data(forKey: "blob." + name) == book)
+    #expect(kv.data(forKey: "blob.failed_links.json") == nil)
+    #expect(dir.read("failed_links.json") == cache && s.read("failed_links.json") == cache)
+    #expect(evicted.names.isEmpty)
+}
+
+@Test func userDataDoesNotEvictCacheWithoutFileCopy() {
+    let budget = TieredBlobStorage.othersBudget
+    let cache = noise(min(TieredBlobStorage.smallLimit, budget - 10 * 1024))
+    // A cache entry in UserDefaults, but no folder can take a file copy of it.
+    let kv = MemoryKeyValueBlobs(["blob.introdb-cache.json": cache])
+    let evicted = Evicted()
+    let s = TieredBlobStorage(defaults: kv, directories: [blockedDir()], onCacheEvicted: { evicted.add($0) })
+    let name = "progress-\(UUID().uuidString).json"
+    #expect(throws: TieredBlobStorage.StorageFull.self) { try s.write(name, noise(budget - cache.count + 1024)) }
+    #expect(kv.data(forKey: "blob.introdb-cache.json") == cache)
+    #expect(s.read("introdb-cache.json") == cache)
+    #expect(evicted.names.isEmpty)
+}
+
+@Test func testMigrateKeepsUserDataBeforeCaches() {
+    let budget = TieredBlobStorage.othersBudget
+    // The book is the larger block: the old order (smallest first) kept the cache and moved the book.
+    let bookSize = budget / 2 + 10 * 1024, cacheSize = budget / 2
+    #expect(bookSize <= TieredBlobStorage.smallLimit && bookSize + cacheSize > budget)
+    let name = "progress-\(UUID().uuidString).json"
+    let book = noise(bookSize), cache = noise(cacheSize)
+    let kv = MemoryKeyValueBlobs(["blob.introdb-cache.json": cache, "blob." + name: book])
+    let (s, _, d) = tiered(kv)
+    let m = s.migrate()
+    #expect(m.kept.contains(name) && !m.moved.contains(name))
+    #expect(m.moved.contains("introdb-cache.json"))
+    #expect(m.failed.isEmpty)
+    #expect(kv.data(forKey: "blob." + name) == book && kv.data(forKey: "blob.introdb-cache.json") == nil)
+    #expect(d[0].read("introdb-cache.json") == cache && s.read("introdb-cache.json") == cache)
+}
+
 // MARK: TimedCache
 
 @Test func timedCacheFreshStaleAndRetry() {

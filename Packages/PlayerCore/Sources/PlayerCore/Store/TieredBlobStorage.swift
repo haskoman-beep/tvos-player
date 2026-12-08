@@ -25,6 +25,10 @@ public protocol KeyValueBlobs: Sendable {
 ///   ≤ `generationsLimit`. Priority: main block, then `.1`, then `.2`, then the dates; what does not fit lies only in
 ///   the files (same file rules as every block).
 /// - Andere Blöcke nur bis `smallLimit` je Block und zusammen höchstens `budget - profileLimit - deviceLimit`.
+/// - Wave 2 task 1: inside that shared budget user data (`isUserData`: progress, sync queue, Nuvio state) outranks
+///   caches. A user data write that does not fit moves cache blocks to the files, largest first, until it fits
+///   (`evictCaches`; only blocks with a readable file copy, as in `migrate()`'s moved branch); `migrate()` keeps user
+///   data before every other block. A cache write never displaces anything.
 /// - Nach dem Schreiben in UserDefaults wird gegengelesen; weicht der Wert ab, wird der Eintrag gelöscht.
 /// - Phase 0a.1: which copy is current no longer depends on the clock. Every write of a blob gets a sequence number
 ///   one above the highest one known for it. Each folder keeps a sidecar file `<name>.seq`, UserDefaults a record
@@ -87,21 +91,31 @@ public struct TieredBlobStorage: BlobStorage {
     let onProfilesFileOnly: (@Sendable (Int) -> Void)?
     /// Task 2.6 (S-10): a progress block (`progress-<Profil>.json`) no longer fits into UserDefaults (its name).
     let onProgressFileOnly: (@Sendable (String) -> Void)?
+    /// Wave 2 task 1: a cache block left UserDefaults to make room for user data (its name; the file copy stays).
+    let onCacheEvicted: (@Sendable (String) -> Void)?
 
     public init(defaults: KeyValueBlobs, directories: [FileBlobStorage], writeDirectories: [FileBlobStorage]? = nil,
                 compress: @escaping @Sendable (Data) -> Data? = { $0 },
                 decompress: @escaping @Sendable (Data) -> Data? = { $0 },
                 onProfilesFileOnly: (@Sendable (Int) -> Void)? = nil,
-                onProgressFileOnly: (@Sendable (String) -> Void)? = nil) {
+                onProgressFileOnly: (@Sendable (String) -> Void)? = nil,
+                onCacheEvicted: (@Sendable (String) -> Void)? = nil) {
         self.defaults = defaults; self.directories = directories
         self.writeDirectories = writeDirectories ?? directories
         self.compress = compress; self.decompress = decompress
         self.onProfilesFileOnly = onProfilesFileOnly
         self.onProgressFileOnly = onProgressFileOnly
+        self.onCacheEvicted = onCacheEvicted
     }
 
     /// Task 2.6: `progress-<Profil>.json` (not its `.bak`, not `fileprogress-…`).
     public static func isProgress(_ name: String) -> Bool { name.hasPrefix("progress-") && name.hasSuffix(".json") }
+
+    /// Wave 2 task 1: blocks holding user data that exists nowhere else (watch progress, sync queue, Nuvio state):
+    /// `progress-*.json`, `syncqueue-*.json`, `nuvio-*.json`, never their `.bak`. They outrank caches in the budget.
+    public static func isUserData(_ name: String) -> Bool {
+        name.hasSuffix(".json") && ["progress-", "syncqueue-", "nuvio-"].contains { name.hasPrefix($0) }
+    }
 
     /// Höchstgröße (komprimiert) eines Blocks in UserDefaults; 0 = nur Datei.
     public static func limit(_ name: String) -> Int {
@@ -373,7 +387,13 @@ public struct TieredBlobStorage: BlobStorage {
         let stamp = Stamp(seq: Self.next(snap.highest), print: Self.fingerprint(data))
         let fileOK = writeFiles(name, data, stamp: stamp, snapshot: snap)
         var kept = false
-        if let z, fitsDefaults(name, bytes: z.count) {
+        var evicted: [String] = []
+        var fits = z.map { fitsDefaults(name, bytes: $0.count) } ?? false
+        if let z, !fits, Self.isUserData(name) {
+            evicted = evictCaches(for: name, bytes: z.count)
+            fits = fitsDefaults(name, bytes: z.count)
+        }
+        if let z, fits {
             // Record first, copy second: if the copy never lands, the old copy still matches the record's second stamp.
             let old = snap.defaultsCopy.map { [$0.stamp] } ?? []
             defaults.set(Self.encodeStamps([stamp] + old), forKey: sequenceKey(name))
@@ -397,6 +417,7 @@ public struct TieredBlobStorage: BlobStorage {
         }
         if Self.profileFamily.contains(name) { trimProfileFamily() }
         Self.storeLock.unlock()
+        for n in evicted { onCacheEvicted?(n) }
         if kept { return }
         if name == Self.profileName { onProfilesFileOnly?(z?.count ?? data.count) }
         // Only when a file really holds it (otherwise nothing was saved and StorageFull follows).
@@ -488,6 +509,47 @@ public struct TieredBlobStorage: BlobStorage {
         return others + bytes <= Self.othersBudget
     }
 
+    /// Wave 2 task 1: makes room in the shared budget for the user data block `name` (`bytes` compressed) by moving
+    /// cache blocks (not reserved, not user data; generations never carry the `blob.` prefix) out of UserDefaults,
+    /// largest first, until it fits. Nothing moves when even all caches together would not make room (no pointless
+    /// eviction) or when the block exceeds its own limit. Each move follows `migrate()`'s moved branch
+    /// (`moveToFiles`); a cache without a readable file copy stays. Returns the names moved. The caller holds the lock.
+    func evictCaches(for name: String, bytes: Int) -> [String] {
+        guard bytes <= Self.limit(name) else { return [] }
+        var others = 0
+        var caches: [(name: String, bytes: Int)] = []
+        for k in defaults.keys(withPrefix: Self.prefix) where k != key(name) {
+            let n = String(k.dropFirst(Self.prefix.count))
+            guard !Self.isReserved(n) else { continue }
+            let size = defaults.data(forKey: k)?.count ?? 0
+            others += size
+            if !Self.isUserData(n) { caches.append((n, size)) }
+        }
+        let freeable = caches.reduce(0) { $0 + $1.bytes }
+        guard others - freeable + bytes <= Self.othersBudget else { return [] }
+        caches.sort { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.name < $1.name }
+        var moved: [String] = []
+        for c in caches where others + bytes > Self.othersBudget {
+            if moveToFiles(c.name) { others -= c.bytes; moved.append(c.name) }
+        }
+        return moved
+    }
+
+    /// Wave 2 task 1: the moved branch of `migrate()` for one decodable block: a copy that a newer file has overtaken
+    /// is just dropped; a current copy goes to the files first (unless the best file holds these bytes already) and
+    /// leaves UserDefaults only once a folder reads back exactly these bytes. Keeps the sequence invariants: the record
+    /// stays (`dropDefaults`), and `writeFile` stamps the new file copies. False = still in UserDefaults.
+    func moveToFiles(_ name: String) -> Bool {
+        guard let z = defaults.data(forKey: storeKey(name)), let d = decompress(z) else { return false }
+        let s = evaluate(name)
+        guard let w = s.winner else { return false }
+        if w.place != .defaults { dropDefaults(name); return true }
+        if s.bestFile?.data != d { writeFile(name, d) }
+        guard directories.contains(where: { $0.read(name) == d }) else { return false }
+        dropDefaults(name)
+        return true
+    }
+
     /// Task 1.3: a generation fits when the blocks before it in `profileFamily` leave room for it (the ones after it
     /// give way in `trimProfileFamily`).
     func generationFits(_ name: String, bytes: Int) -> Bool {
@@ -546,7 +608,12 @@ public struct TieredBlobStorage: BlobStorage {
         adoptLegacyDefaults()
         var m = Migration()
         let sizes = defaultsSizes()
-        let order = sizes.keys.sorted { a, b in sizes[a]! != sizes[b]! ? sizes[a]! < sizes[b]! : a < b }
+        // Wave 2 task 1: user data before every other block, smallest first within each group.
+        let order = sizes.keys.sorted { a, b in
+            let ua = Self.isUserData(a), ub = Self.isUserData(b)
+            if ua != ub { return ua }
+            return sizes[a]! != sizes[b]! ? sizes[a]! < sizes[b]! : a < b
+        }
         var others = 0
         for name in order {
             let bytes = sizes[name]!
