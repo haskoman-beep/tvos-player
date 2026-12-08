@@ -46,8 +46,12 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
         let observed = tiered
         _ = NotificationCenter.default.addObserver(
             forName: UserDefaults.sizeLimitExceededNotification, object: nil, queue: nil) { _ in
-            let n = observed.evictCaches().count
-            Task { @MainActor in RemoteLog.error("speicher", "tvOS meldet UserDefaults über 512 KB · \(n) Zwischenspeicher verdrängt") }
+            // The handler runs on the posting thread, possibly inside a `set` that holds the storage lock (the lock is
+            // not recursive): leave that call stack before `evictCaches()` takes it.
+            DispatchQueue.global(qos: .utility).async {
+                let n = observed.evictCaches().count
+                Task { @MainActor in RemoteLog.error("speicher", "tvOS meldet UserDefaults über 512 KB · \(n) Zwischenspeicher verdrängt") }
+            }
         }
         // Phase 0a: a UserDefaults copy older than its file means a UserDefaults write was lost (the file wins now).
         let overtaken = tiered.overtakenDefaults()
