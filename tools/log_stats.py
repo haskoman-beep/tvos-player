@@ -25,7 +25,7 @@ import re
 import sys
 
 UNKNOWN_BUILD = "unbekannt"
-DETAIL_PARTS = ("ID", "TMDB", "Meta", "Poster", "Technik", "Bewertung", "Bedienbar")
+DETAIL_PARTS = ("ID", "TMDB", "Basis", "Meta", "Poster", "Technik", "Bewertung", "Bedienbar", "Vollständig")
 PICTURE_KINDS = ("Erste Poster", "Hintergrund", "Logos")
 
 RE_METRIC = re.compile(r" metric: (\S+) (\d+)")

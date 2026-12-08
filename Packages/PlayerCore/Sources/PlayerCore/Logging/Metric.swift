@@ -39,6 +39,11 @@ public enum Metric: String, CaseIterable, Sendable, Hashable {
     case homeUsable = "home.usable"
     /// Wave 0: detail page appeared until loading ended and „Abspielen“ can be pressed; field `art`: film / serie.
     case detailReady = "detail.ready"
+    /// W3: detail page, press (`nav: → detail`) until the first `onAppear`; field `art`.
+    case detailHead = "detail.head"
+    /// W3-1: detail page appeared until „complete“ (IMDb ID, TMDB texts, Cinemeta, ratings); fields `art`, `cache`
+    /// (ja/nein).
+    case detailComplete = "detail.complete"
 
     /// Log category of all measuring points.
     public static let category = "metric"

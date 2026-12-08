@@ -34,7 +34,7 @@ class SampleTests(unittest.TestCase):
         self.s = sample_stats()
 
     def test_line_count(self):
-        self.assertEqual(self.s["lines"], 29)
+        self.assertEqual(self.s["lines"], 30)
 
     def test_builds(self):
         self.assertEqual(dict(self.s["builds"]), {"unbekannt": 1, "342 · audit-w0 · abc1234": 1})
@@ -46,6 +46,7 @@ class SampleTests(unittest.TestCase):
         self.assertEqual(m["start.usable"], [1300, 2410])
         self.assertEqual(m["home.usable"], [640])
         self.assertEqual(m["detail.ready"], [900, 1500, 700])
+        self.assertEqual(m["detail.complete"], [1100])
 
     def test_metric_summary(self):
         self.assertEqual(log_stats.summary([900, 1500, 700]), {"n": 3, "median": 900, "p95": 1440, "max": 1500})
@@ -73,8 +74,9 @@ class SampleTests(unittest.TestCase):
     def test_detail(self):
         d = self.s["detail"]
         self.assertEqual(d["lines"], 1)
-        self.assertEqual(d["parts"], {"ID": [0], "TMDB": [300], "Meta": [800], "Technik": [1200],
-                                      "Bewertung": [900], "Bedienbar": [1250]})
+        self.assertEqual(d["parts"], {"ID": [0], "TMDB": [300], "Basis": [300], "Meta": [800],
+                                      "Technik": [1200], "Bewertung": [900], "Bedienbar": [1250],
+                                      "Vollständig": [1100]})
         self.assertEqual(dict(d["missing"]), {"Poster": 1})
 
     def test_ported_sections(self):
@@ -99,6 +101,8 @@ class SampleTests(unittest.TestCase):
         self.assertIn("host image.tmdb.org: n=40", r)
         self.assertIn("memory: lines=3", r)
         self.assertIn("detail Bedienbar:", r)
+        self.assertIn("detail Vollständig:", r)
+        self.assertIn("metric detail.complete:", r)
 
 
 class StartAndHangLineTests(unittest.TestCase):

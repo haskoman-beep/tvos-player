@@ -64,7 +64,9 @@ public struct DetailLoadTimeline: Sendable, Equatable {
         case id = "ID"
         /// TMDB in the profile language (age rating, cast, similar titles).
         case tmdb = "TMDB"
-        /// Merged meta (addon, Cinemeta, TMDB): logo, description, episodes.
+        /// W3: Cinemeta / TMDB base data applied to the page.
+        case base = "Basis"
+        /// Merged meta (addon, Cinemeta, TMDB): the final meta (logo, description, episodes).
         case meta = "Meta"
         /// Poster left of the info block shown.
         case poster = "Poster"
@@ -74,6 +76,8 @@ public struct DetailLoadTimeline: Sendable, Equatable {
         case ratings = "Bewertung"
         /// Wave 0: loading ended, „Abspielen“ can be pressed.
         case usable = "Bedienbar"
+        /// W3-1: IMDb ID, TMDB texts, Cinemeta and ratings are there (addon images and tech badges are only measured).
+        case complete = "Vollständig"
     }
 
     /// After this the line is logged with whatever arrived (a part that never comes shows „–“).
@@ -100,7 +104,9 @@ public struct DetailLoadTimeline: Sendable, Equatable {
 
     /// Parts that must arrive before the line is logged (the poster and the ratings are optional: a short block
     /// shows no poster, an entry without IMDb ID asks for no ratings).
-    public var required: [Part] { expectsTech ? [.id, .tmdb, .meta, .tech, .usable] : [.id, .tmdb, .meta, .usable] }
+    public var required: [Part] {
+        expectsTech ? [.id, .tmdb, .base, .meta, .tech, .usable, .complete] : [.id, .tmdb, .base, .meta, .usable, .complete]
+    }
 
     public var isComplete: Bool { required.allSatisfy { times[$0] != nil } }
 
@@ -119,5 +125,20 @@ public struct DetailLoadTimeline: Sendable, Equatable {
             return "\(p.rawValue) \(ms) ms"
         }
         return "Ladezeiten \(title) · " + fields.joined(separator: " · ")
+    }
+}
+
+/// W3: head time of the detail page, from the press (`nav: → detail`) to the first `onAppear`.
+public enum DetailHeadTiming {
+    /// A push stamp older than this (seconds) belongs to another visit.
+    public static let maxAge: TimeInterval = 5
+
+    /// Milliseconds from the push to the appearance; nil when the stamp is for another item, missing, older than
+    /// `maxAge` or later than the appearance.
+    public static func ms(pushedID: String?, pushedUptime: TimeInterval?, itemID: String, appearedUptime: TimeInterval) -> Int? {
+        guard let pushedID, let pushedUptime, pushedID == itemID else { return nil }
+        let d = appearedUptime - pushedUptime
+        guard d >= 0, d <= maxAge else { return nil }
+        return Int((d * 1000).rounded())
     }
 }

@@ -117,7 +117,15 @@ struct DetailView: View {
                     RemoteLog.info("fokus", "Detail: zurück ohne Wiedergabe, Fokus bleibt")
                 }
             }
-            if appeared == nil { appeared = Date(); appearedUptime = ProcessInfo.processInfo.systemUptime }
+            if appeared == nil {
+                appeared = Date(); appearedUptime = ProcessInfo.processInfo.systemUptime
+                // W3: head time from the press (`nav: → detail`) to the first appearance; the stamp is used once.
+                if let ms = DetailHeadTiming.ms(pushedID: DetailNavStamp.last?.id, pushedUptime: DetailNavStamp.last?.uptime,
+                                                itemID: item.id, appearedUptime: appearedUptime ?? 0) {
+                    RemoteLog.metric(.detailHead, ms: ms, fields: ["art": isSeries ? "serie" : "film"])
+                }
+                DetailNavStamp.last = nil
+            }
             // Welle G-a: nach dem Player neu wählen (8-h-Gedächtnis, letzte Quelle können sich geändert haben).
             if loaded, let id = imdb { updateChoice(id) }
             // Quellen schon im Cache (z. B. zweiter Besuch): Technik-Plaketten im ersten Bild, nicht erst nach dem Laden.

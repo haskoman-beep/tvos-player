@@ -225,6 +225,7 @@ struct RootView: View {
         let r = root()
         let push: (Route) -> Void = { route in
             RemoteLog.info("nav", "→ \(route.logName)")
+            if case .detail(let m) = route { DetailNavStamp.last = (m.id, ProcessInfo.processInfo.systemUptime) }   // W3: head time
             StreamListAutostarts.shared.pushed(route)   // Task 3.4: a new list may autostart again
             p.wrappedValue.append(route)
         }
@@ -236,6 +237,11 @@ struct RootView: View {
         }
         .environment(\.navigate, push)
     }
+}
+
+/// W3: press time of the last push to a detail page; `DetailView` reads and clears it on its first appearance.
+@MainActor enum DetailNavStamp {
+    static var last: (id: String, uptime: TimeInterval)?
 }
 
 struct RouteView: View {

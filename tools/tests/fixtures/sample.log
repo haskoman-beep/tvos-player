@@ -14,7 +14,8 @@
 2026-12-05T11:00:02.410Z [BBBB0002] INFO  metric: start.usable 2410 · weg profilwahl
 2026-12-05T11:00:03.040Z [BBBB0002] INFO  metric: home.usable 640 · weg hero · ab profilwahl
 2026-12-05T11:00:10.000Z [BBBB0002] INFO  metric: detail.ready 900 · art film
-2026-12-05T11:00:10.500Z [BBBB0002] INFO  detail: Ladezeiten Testfilm · ID 0 ms · TMDB 300 ms · Meta 800 ms · Poster – · Technik 1200 ms (Cache) · Bewertung 900 ms · Bedienbar 1250 ms
+2026-12-05T11:00:10.500Z [BBBB0002] INFO  detail: Ladezeiten Testfilm · ID 0 ms · TMDB 300 ms · Basis 300 ms · Meta 800 ms · Poster – · Technik 1200 ms (Cache) · Bewertung 900 ms · Bedienbar 1250 ms · Vollständig 1100 ms
+2026-12-05T11:00:10.600Z [BBBB0002] INFO  metric: detail.complete 1100 · art film · cache nein
 2026-12-05T11:00:20.000Z [BBBB0002] INFO  metric: detail.ready 1500 · art serie
 2026-12-05T11:00:30.000Z [BBBB0002] INFO  metric: detail.ready 700 · art film
 2026-12-05T11:00:32.000Z [BBBB0002] INFO  bilder: Cache Treffer 20 / Fehlgriffe 0
