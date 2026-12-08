@@ -191,8 +191,8 @@ private func keyedProfile(_ name: String) -> Profile {
     var here = Profile.makeDefault(name: "A")
     here.apiKeys = ["tmdb": "k-tmdb"]
     let stranger = Profile.makeDefault(name: "Fremd")
-    try? store.set("k-torbox", name: SecretNames.apiKey("torbox"), profile: here.id)
-    try? store.set("k-fremd", name: SecretNames.apiKey("tmdb"), profile: stranger.id)
+    try? store.set("k-torbox", name: SecretNames.v2Key("torbox"), profile: here.id)
+    try? store.set("k-fremd", name: SecretNames.v2Key("tmdb"), profile: stranger.id)
     let plain = StoredProfiles(profiles: [Profile(id: here.id, name: "A"), Profile(id: stranger.id, name: "Fremd")])
     let (out, kept) = plain.keepingSecrets(from: [here], store: store)
     #expect(kept == 1)
@@ -257,4 +257,24 @@ private func keyedProfile(_ name: String) -> Profile {
     #expect(sealed.contains("k-123") && sealed.contains("AT-backup-7"))
     let plain = String(decoding: try full.withoutSecrets().encoded(), as: UTF8.self)
     #expect(!plain.contains("k-123") && !plain.contains("AT-backup-7"))
+}
+
+/// Final review F1: a key removed in this build has a frozen stage-1 copy left in the Keychain; a restore without
+/// keys must not bring it back (only v2, which follows the profiles, fills gaps).
+@Test func keylessRestoreDoesNotResurrectRemovedKeyFromStageOne() {
+    let store = MemorySecretStore()
+    var here = Profile.makeDefault(name: "A")
+    here.apiKeys = ["tmdb": "k-tmdb"]
+    here.syncTokens = ["trakt": SyncToken(accessToken: "a-trakt")]
+    SecretMigration.copyIntoStore(profiles: [here], store: store)   // stage 1 as build 346 left it
+    var snapshot: SecretSnapshot = [:]
+    _ = SecretMigration.alignV2([here], snapshot: &snapshot, store: store)
+    // The user removes the TMDB key and the Trakt login; stage 1 is frozen and keeps them.
+    here.apiKeys = [:]; here.syncTokens = [:]
+    _ = SecretMigration.mirrorV2(&snapshot, to: [here], store: store)
+    #expect(store.get(SecretNames.apiKey("tmdb"), profile: here.id) == "k-tmdb")
+    let plain = StoredProfiles(profiles: [Profile(id: here.id, name: "A")])
+    let (out, _) = plain.keepingSecrets(from: [here], store: store)
+    #expect(out.profiles[0].apiKeys["tmdb"] == nil)
+    #expect(out.profiles[0].syncTokens["trakt"] == nil)
 }

@@ -130,7 +130,7 @@ extension StoredProfiles {
 
     /// Task 3.9 (Build 2 final review I4, user decision 24.11.): a restore without keys on the same TV keeps the keys,
     /// logins and the remote-log secret of every profile whose ID already exists here (`current`); gaps of the current
-    /// profile are filled from `store` (Keychain copy) for those IDs only. A profile with a new ID gets none. A backup
+    /// profile are filled from `store` (Keychain, v2 names only) for those IDs only. A profile with a new ID gets none. A backup
     /// that carries secrets is returned unchanged: its own values win. Never replaces a value the backup has.
     /// Returns the number of profiles that kept at least one value.
     public func keepingSecrets(from current: [Profile], store: SecretStore? = nil) -> (profiles: StoredProfiles, kept: Int) {
@@ -144,9 +144,11 @@ extension StoredProfiles {
             var n = 0
             for (k, v) in old.apiKeys where !v.isEmpty && (p.apiKeys[k] ?? "").isEmpty { p.apiKeys[k] = v; n += 1 }
             for (k, t) in old.syncTokens where p.syncTokens[k] == nil { p.syncTokens[k] = t; n += 1 }
+            // Final review F1: gaps only from the v2 names, which follow the profiles. The stage-1 names are frozen
+            // copies since wave 2; a key or login removed here would come back from them.
             if let store {
                 var one = [p]
-                n += SecretMigration.fillMissing(&one, store: store)
+                n += SecretMigration.hydrate(&one, store: store)
                 p = one[0]
             }
             // Phase 0a: the plain export cut the access part out of addon addresses. On the TV that still holds the
