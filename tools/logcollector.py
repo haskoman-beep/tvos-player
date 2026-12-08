@@ -8,8 +8,8 @@ the phone page of the app (System > "Fern-Log: gemeinsames Geheimnis"). The secr
 variable PLAYERLOG_SECRET or from a file given with --secret-file PATH; it is never stored in this script.
 
 Environment: PLAYERLOG_PORT (8770), PLAYERLOG_DIR (../../logs), PLAYERLOG_BIND (0.0.0.0), PLAYERLOG_NAME (Player-Log).
---no-announce skips avahi-publish (local tests)."""
-import argparse, datetime, hashlib, hmac, json, os, re, signal, subprocess, sys
+Announcing uses avahi-publish (Linux) or, where that is missing, dns-sd (macOS). --no-announce skips it (local tests)."""
+import argparse, datetime, hashlib, hmac, json, os, re, shutil, signal, subprocess, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MAX_BODY = 4 * 1024 * 1024
@@ -87,6 +87,15 @@ def make_handler(secret, log_dir):
     return H
 
 
+def announce_command(name, port, which=shutil.which):
+    """Bonjour announcement: avahi-publish on Linux, dns-sd on macOS; None when neither exists."""
+    if which("avahi-publish"):
+        return ["avahi-publish", "-s", name, "_playerlog._tcp", str(port)]
+    if which("dns-sd"):
+        return ["dns-sd", "-R", name, "_playerlog._tcp", "local", str(port)]
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description="Player log receiver (signed requests only).")
     ap.add_argument("--secret-file", help="file with the shared secret (default: env PLAYERLOG_SECRET)")
@@ -106,11 +115,11 @@ def main():
 
     pub = None
     if not args.no_announce:
-        try:
-            pub = subprocess.Popen(["avahi-publish", "-s", name, "_playerlog._tcp", str(port)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except FileNotFoundError:
-            print("logcollector: avahi-publish not found, not announcing via Bonjour", file=sys.stderr)
+        cmd = announce_command(name, port)
+        if cmd:
+            pub = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            print("logcollector: neither avahi-publish nor dns-sd found, not announcing via Bonjour", file=sys.stderr)
 
     def stop(*_):
         if pub:
