@@ -13,14 +13,85 @@ extension AppModel {
     /// Like `mergedMeta`, plus `baseComplete`: false when Cinemeta timed out, failed or was cancelled, so a
     /// (future) merged-meta cache must not store this page as authoritative.
     func mergedMetaResult(type: String, imdb: String) async -> (meta: MetaDetail?, baseComplete: Bool) {
+        let p = await mergedMetaParts(type: type, imdb: imdb)
+        return (p.merged, p.base.complete)
+    }
+
+    /// The merge with its inputs (base and texts are reused when a late addon answer fills the cache, W3-2).
+    private func mergedMetaParts(type: String, imdb: String)
+        async -> (merged: MetaDetail?, base: AddonMetaFetch.Base, localized: LocalizedMeta?, addonImages: Bool) {
         let client = addons, cine = Self.cinemeta
+        let addonImages = profile.appearance.titles.addonImages
         async let base = Self.fetchMeta(client, cine, type: type, id: imdb)
         async let fromAddon = addonMeta(type: type, imdb: imdb)
         let l = await localized(imdb: imdb, series: type == "series")
         let b = await base
         let merged = MetaImageChoice.merge(base: b.meta, addon: await fromAddon, localized: l,
-                                           preferAddonImages: profile.appearance.titles.addonImages)
-        return (merged, b.complete)
+                                           preferAddonImages: addonImages)
+        return (merged, b, l, addonImages)
+    }
+
+    // MARK: - DET-04: merged-meta cache
+
+    private func mergedMetaKey(type: String, imdb: String, addonImages: Bool) -> MergedMetaCache.Key {
+        MergedMetaCache.Key(type: type, imdb: imdb, language: profile.language == .de ? "de-DE" : "en-US",
+                            addonImages: addonImages)
+    }
+
+    /// DET-04: the merged meta of an earlier visit in this scope, language and image setting; nil = merge anew.
+    func cachedMeta(type: String, imdb: String) -> MetaDetail? {
+        let key = mergedMetaKey(type: type, imdb: imdb, addonImages: profile.appearance.titles.addonImages)
+        guard let m = mergedMetaCache.value(for: key, in: scopes.current) else { return nil }
+        RemoteLog.info("detail", "Meta aus Cache · \(imdb)")
+        return m
+    }
+
+    /// DET-04: keeps `m` for the next visit if it is complete (`MergedMetaCache.shouldStore`) and its scope is still
+    /// current. `baseComplete` false (Cinemeta timeout or failure) never stores; `textsMissing` = TMDB gave nothing
+    /// although a key is set. `addonImages` = the setting the merge ran with (default: the current one); a merge
+    /// made before the setting was toggled is not stored under the new setting.
+    func rememberMeta(_ m: MetaDetail, type: String, imdb: String, scope: ProfileScope, baseComplete: Bool,
+                      addonPending: Bool, textsMissing: Bool, addonImages: Bool? = nil) {
+        let current = profile.appearance.titles.addonImages
+        guard (addonImages ?? current) == current,
+              MergedMetaCache.shouldStore(base: baseComplete ? m : nil, addonPending: addonPending, textsMissing: textsMissing)
+        else { return }
+        if !mergedMetaCache.store(m, for: mergedMetaKey(type: type, imdb: imdb, addonImages: current),
+                                  from: scope, current: scopes.current) {
+            RemoteLog.info("profil", "Ergebnis verworfen (Epoche) · Meta \(imdb)")
+        }
+    }
+
+    /// The addon's answer for this title is still out (the 3 s wait ran out), regardless of the image setting: the
+    /// addon also gives the IMDb rating. nil = not pending (answered, failed, or no metadata addon).
+    private func pendingAddonFlight(type: String, imdb: String) -> Task<MetaDetail?, Never>? {
+        guard let a = MetaImageChoice.metadataAddon(in: profile.addons, type: type, id: imdb) else { return nil }
+        let key = AddonMetaCache.key(a, type: type, id: imdb)
+        guard AddonMetaCache.fresh(key) == nil else { return nil }
+        return AddonMetaCache.inFlight[key]?.task
+    }
+
+    /// DET-04: `mergedMeta` plus `rememberMeta`. W3-2: when the addon answers after the caller's 3 s, the open page
+    /// keeps what it got, but the late answer is merged with the same base and texts and fills the cache for the
+    /// next visit.
+    func mergedMetaRemembering(type: String, imdb: String) async -> MetaDetail? {
+        let scope = scopes.current
+        let p = await mergedMetaParts(type: type, imdb: imdb)
+        guard let m = p.merged else { return nil }
+        let textsMissing = tmdb != nil && p.localized == nil
+        let flight = pendingAddonFlight(type: type, imdb: imdb)
+        rememberMeta(m, type: type, imdb: imdb, scope: scope, baseComplete: p.base.complete,
+                     addonPending: flight != nil, textsMissing: textsMissing, addonImages: p.addonImages)
+        if let flight, p.base.complete, !textsMissing {
+            Task { [weak self] in
+                guard let late = await flight.value, let self,
+                      let full = MetaImageChoice.merge(base: p.base.meta, addon: late, localized: p.localized,
+                                                       preferAddonImages: p.addonImages) else { return }
+                self.rememberMeta(full, type: type, imdb: imdb, scope: scope, baseComplete: true,
+                                  addonPending: false, textsMissing: false, addonImages: p.addonImages)
+            }
+        }
+        return m
     }
 
     nonisolated static func fetchMeta(_ client: AddonClient, _ addon: InstalledAddon, type: String, id: String) async -> AddonMetaFetch.Base {

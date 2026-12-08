@@ -996,7 +996,15 @@ final class AppModel {
     }
 
     /// Welle E-a: Cinemeta + Metadaten-Addon (Bilder, Bewertung) + TMDB-Texte, zusammengeführt in AppModel+MetaAddon.
-    func meta(type: String, imdb: String) async -> MetaDetail? { await mergedMeta(type: type, imdb: imdb) }
+    /// DET-04: a title already merged in this scope comes from `mergedMetaCache` without network (hero, source list
+    /// and track panel share it); otherwise the merge runs and a complete result is remembered.
+    func meta(type: String, imdb: String) async -> MetaDetail? {
+        if let c = cachedMeta(type: type, imdb: imdb) { return c }
+        return await mergedMetaRemembering(type: type, imdb: imdb)
+    }
+
+    /// DET-04: merged metadata per profile scope, language and "Addon-Bilder" setting (6 h, 100 titles, memory only).
+    @ObservationIgnored var mergedMetaCache = MergedMetaCache()
 
     /// Task 3.1 (A-A-12, A-B-2): keyed by (IMDb ID, language), bounded, bound to the scope (a profile switch,
     /// language or addon change starts empty; a late answer of an older scope is not stored).
