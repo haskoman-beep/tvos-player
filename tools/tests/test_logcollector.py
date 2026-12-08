@@ -84,6 +84,19 @@ class ReceiverTests(unittest.TestCase):
         c.close()
         self.assertIn("hallo", self.logged())
 
+    def test_idle_connection_after_hello_is_closed(self):
+        # Final review F4: an allowed client that keeps the connection open after /hello and never sends /log
+        # must not hold a handler thread. The handler has a socket timeout (10 s, shortened here).
+        handler = self.server.RequestHandlerClass
+        self.assertTrue(0 < handler.timeout <= 30)
+        handler.timeout = 0.3
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        self.assertEqual(self.post("/hello", headers={"X-Player-Nonce": NONCE}, conn=c).status, 200)
+        started = time.monotonic()
+        self.assertEqual(c.sock.recv(1), b"")  # the server closed its end
+        self.assertLess(time.monotonic() - started, 3)
+        c.close()
+
     def test_v2_with_current_time_is_accepted(self):
         self.assertEqual(self.post("/log", BODY, self.v2_headers(int(time.time()))).status, 200)
         self.assertIn("hallo", self.logged())
