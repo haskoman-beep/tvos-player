@@ -166,7 +166,7 @@ extension AppModel {
     func nuvioState(for id: UUID) -> NuvioState {
         let h = NuvioHolder.shared
         if let s = h.states[id] { return s }
-        let s = nuvioStateStore.load(id, failed: { RemoteLog.error("nuvio", "Nuvio-Stand nicht lesbar, als .unreadable.bak gesichert, Erstabgleich folgt") })
+        let s = nuvioStateStore.load(id, failed: { RemoteLog.error("nuvio", "Nuvio-Stand nicht lesbar, leer neu begonnen, Erstabgleich folgt") })
         h.states[id] = s
         return s
     }

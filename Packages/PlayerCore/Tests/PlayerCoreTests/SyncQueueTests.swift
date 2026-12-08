@@ -578,3 +578,33 @@ private func kinds(_ e: [ScrobbleEvent<String>]) -> [ScrobbleAction] { e.map(\.a
     #expect(q.changes.isEmpty && failed == 1)
     #expect(storage.read("syncqueue-\(p.uuidString).json.unreadable.bak") == junk)
 }
+
+@Test func syncQueueLoadReadsIsoDatedFileOfFirstBuild() throws {
+    let storage = FileBlobStorage(directory: tempDir())
+    let p = UUID()
+    var q = SyncQueue()
+    q.record(.watchlistAdd, item: dune, imdb: dune.id, series: false, services: ["simkl"], now: t0)
+    q.record(.watchlistAdd, item: bear, imdb: bear.id, series: true, services: ["simkl"], now: t0)
+    let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+    try storage.write("syncqueue-\(p.uuidString).json", enc.encode(q))
+    var failed = 0
+    let loaded = SyncQueueStore(storage: storage).load(profile: p) { failed += 1 }
+    #expect(loaded.changes.count == 2 && failed == 0)
+}
+
+@Test func syncQueueLoadMixedBrokenEntriesKeepsTheValidOnes() throws {
+    let storage = FileBlobStorage(directory: tempDir())
+    let p = UUID()
+    var q = SyncQueue()
+    q.record(.watchlistAdd, item: dune, imdb: dune.id, series: false, services: ["simkl"], now: t0)
+    q.record(.watchlistAdd, item: bear, imdb: bear.id, series: true, services: ["simkl"], now: t0)
+    var obj = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(q)) as? [String: Any])
+    var changes = try #require(obj["changes"] as? [String: Any])
+    changes["junk1"] = "not an object"
+    changes["junk2"] = ["kind": "watchlistAdd"]
+    obj["changes"] = changes
+    try storage.write("syncqueue-\(p.uuidString).json", JSONSerialization.data(withJSONObject: obj))
+    var failed = 0
+    let loaded = SyncQueueStore(storage: storage).load(profile: p) { failed += 1 }
+    #expect(loaded.changes.count == 2 && failed == 0)
+}

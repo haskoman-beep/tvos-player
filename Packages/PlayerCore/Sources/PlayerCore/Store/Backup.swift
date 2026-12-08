@@ -172,11 +172,11 @@ extension StoredProfiles {
 }
 
 /// Task 2.4 (S-12): the stored blocks of one profile, named `<kind>-<profile uuid>.json` or
-/// `<kind>-<profile uuid>-<id>.json` (plus `.bak` copies).
+/// `<kind>-<profile uuid>-<id>.json` (plus `.bak` and `.unreadable.bak` copies).
 public enum ProfileBlocks {
     public static func belongs(_ name: String, to profile: UUID) -> Bool {
         var n = name
-        if n.hasSuffix(".bak") { n.removeLast(4) }
+        if n.hasSuffix(".unreadable.bak") { n.removeLast(15) } else if n.hasSuffix(".bak") { n.removeLast(4) }
         guard n.hasSuffix(".json") else { return false }
         n.removeLast(5)
         let id = profile.uuidString

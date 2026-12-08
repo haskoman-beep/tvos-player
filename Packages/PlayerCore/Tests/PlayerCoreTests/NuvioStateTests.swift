@@ -367,3 +367,14 @@ private struct StageRandom {
     #expect(s == NuvioState() && failed == 1)
     #expect(blobs.read(NuvioStateStore.name(profile) + ".unreadable.bak") == junk)
 }
+
+@Test func unreadableBakBelongsToItsProfileAndGoesWithIt() throws {
+    let blobs = MemoryBlobs()
+    let other = UUID()
+    let names = ["syncqueue-\(profile.uuidString).json.unreadable.bak", NuvioStateStore.name(profile) + ".unreadable.bak"]
+    for n in names { #expect(ProfileBlocks.belongs(n, to: profile)); try blobs.write(n, Data("x".utf8)) }
+    try blobs.write(NuvioStateStore.name(other) + ".unreadable.bak", Data("x".utf8))
+    #expect(!ProfileBlocks.belongs(names[0], to: other))
+    ProfileBlocks.remove(profile: profile, from: blobs)
+    #expect(blobs.blobNames() == [NuvioStateStore.name(other) + ".unreadable.bak"])
+}
