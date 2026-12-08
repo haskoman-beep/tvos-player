@@ -254,7 +254,10 @@ final class AppModel {
     static let syncServices = ["trakt", "simkl"]
     @ObservationIgnored private var scrobbler = ScrobbleTracker<PlayRequest>(finishedAt: ProgressBook.finishedAt)
     /// Scrobbles laufen nacheinander, damit stop/start/pause in der richtigen Reihenfolge ankommen.
-    @ObservationIgnored private var scrobbleChain: Task<Void, Never>?
+    /// Wave 2, task 4 (N-8 A): each event carries the profile it was enqueued for.
+    @ObservationIgnored private lazy var scrobbleChain = ScrobbleChain<ScrobbleEvent<PlayRequest>> { [weak self] e, s, owner in
+        await self?.deliverScrobble(e, service: s, owner: owner)
+    }
     /// Laufende Trakt-Erneuerung; gleichzeitige Aufrufer warten auf dieselbe.
     @ObservationIgnored private var traktRefresh = TaskSlots<SyncToken?>()   // Task 3.1: key = profile ID
 
@@ -267,12 +270,16 @@ final class AppModel {
         return TraktClient(clientID: id, clientSecret: sec, onUnauthorized: { [weak self] old in await self?.refreshTrakt(after: old, profile: owner) })
     }
 
-    var simkl: SimklClient? {
-        guard let id = profile.apiKeys["simkl_id"], !id.isEmpty else { return nil }
+    var simkl: SimklClient? { simklClient(for: profile) }
+
+    /// Wave 2, task 4: the Simkl client of a given profile (a late scrobble goes out with its owner's keys).
+    func simklClient(for p: Profile) -> SimklClient? {
+        guard let id = p.apiKeys["simkl_id"], !id.isEmpty else { return nil }
         return SimklClient(clientID: id)
     }
 
-    func hasClient(_ s: String) -> Bool { s == "trakt" ? trakt != nil : simkl != nil }
+    func hasClient(_ s: String) -> Bool { hasClient(s, for: profile) }
+    private func hasClient(_ s: String, for p: Profile) -> Bool { s == "trakt" ? traktClient(for: p) != nil : simklClient(for: p) != nil }
     func isConnected(_ s: String) -> Bool { profile.syncTokens[s] != nil && hasClient(s) }
 
     func disconnect(_ s: String) { update { $0.syncTokens[s] = nil }; clearCatalogCache() }
@@ -305,9 +312,12 @@ final class AppModel {
     }
 
     /// Gültige Anmeldung, Trakt-Token wird rechtzeitig erneuert.
-    func token(_ s: String) async -> SyncToken? {
-        guard hasClient(s), let t = profile.syncTokens[s] else { return nil }
-        if s == "trakt", t.needsRefresh() { return await refreshTrakt(after: t) ?? t }
+    func token(_ s: String) async -> SyncToken? { await token(s, owner: profile.id) }
+
+    /// Wave 2, task 4: valid login of the profile `owner` (read by ID, active or not); renewal bound to that profile.
+    func token(_ s: String, owner: UUID) async -> SyncToken? {
+        guard let p = stored.profiles.first(where: { $0.id == owner }), hasClient(s, for: p), let t = p.syncTokens[s] else { return nil }
+        if s == "trakt", t.needsRefresh() { return await refreshTrakt(after: t, profile: owner) ?? t }
         return t
     }
 
@@ -402,28 +412,29 @@ final class AppModel {
             }
             nuvioNoteWatched(r.id)   // A8: the app's own "watched" goes to Nuvio as watched (never a whole series)
         }
-        let previous = scrobbleChain
-        scrobbleChain = Task {
-            await previous?.value
-            for e in events {
-                let r = e.item, imdb = r.item.id, pct = e.fraction * 100
-                for s in services {
-                    let stopID = [imdb, r.season.map(String.init), r.episode.map(String.init)].compactMap { $0 }.joined(separator: ":")
-                    guard let t = await token(s) else {
-                        // No token (e.g. refresh failed offline): a watched stop still must not get lost.
-                        if e.watched { queueScrobbleStop(id: stopID, progress: e.fraction, service: s) }
-                        continue
-                    }
-                    do {
-                        if s == "trakt" { try await trakt?.scrobble(e.action, imdb: imdb, season: r.season, episode: r.episode, percent: pct, token: t) }
-                        else { try await simkl?.scrobble(e.action, imdb: imdb, season: r.season, episode: r.episode, percent: pct, token: t) }
-                    } catch {
-                        RemoteLog.error("sync", "\(s) \(e.action.rawValue): \(error)")
-                        // Build 2 (2.5): a lost watched stop goes to the queue and is sent later as a history entry.
-                        if e.watched { queueScrobbleStop(id: stopID, progress: e.fraction, service: s) }
-                    }
-                }
-            }
+        let owner = profile.id   // Wave 2, task 4: captured now, not when the event finally goes out
+        scrobbleChain.enqueue(events, services: services, owner: owner)
+    }
+
+    /// Wave 2, task 4 (CONC-01/BUG-01): one scrobble for `owner`, with that profile's token and client, also when
+    /// another profile became active while earlier scrobbles still hung in the network.
+    private func deliverScrobble(_ e: ScrobbleEvent<PlayRequest>, service s: String, owner: UUID) async {
+        let r = e.item, imdb = r.item.id, pct = e.fraction * 100
+        let stopID = [imdb, r.season.map(String.init), r.episode.map(String.init)].compactMap { $0 }.joined(separator: ":")
+        guard let t = await token(s, owner: owner) else {
+            // No token (e.g. refresh failed offline): a watched stop still must not get lost.
+            if e.watched { queueScrobbleStop(id: stopID, progress: e.fraction, service: s, owner: owner) }
+            return
+        }
+        // Built after the await: the profile may have been edited meanwhile (keys, renewed token).
+        guard let p = stored.profiles.first(where: { $0.id == owner }) else { return }
+        do {
+            if s == "trakt" { try await traktClient(for: p)?.scrobble(e.action, imdb: imdb, season: r.season, episode: r.episode, percent: pct, token: t) }
+            else { try await simklClient(for: p)?.scrobble(e.action, imdb: imdb, season: r.season, episode: r.episode, percent: pct, token: t) }
+        } catch {
+            RemoteLog.error("sync", "\(s) \(e.action.rawValue): \(error)")
+            // Build 2 (2.5): a lost watched stop goes to the queue and is sent later as a history entry.
+            if e.watched { queueScrobbleStop(id: stopID, progress: e.fraction, service: s, owner: owner) }
         }
     }
 

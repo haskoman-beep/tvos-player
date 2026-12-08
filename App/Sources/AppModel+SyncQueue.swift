@@ -155,7 +155,10 @@ extension AppModel {
                 guard profile.id == profileID else { return }
                 continue
             }
-            guard let t = await token(s) else { continue }
+            // Wave 2, task 4 (BUG-02): token and clients of `profileID`, checked right after the await.
+            guard let t = await token(s, owner: profileID) else { continue }
+            guard profile.id == profileID, let p = stored.profiles.first(where: { $0.id == profileID }) else { return }
+            let trakt = traktClient(for: p), simkl = simklClient(for: p)
             var reached = true
             for c in due {
                 let r: SyncWriteResult
@@ -202,7 +205,10 @@ extension AppModel {
     /// Build 2 (2.5): queued actions besides tile changes (failed watched stops), oldest first.
     private func processActions(service s: String, profileID: UUID, counted: inout Set<String>) async {
         let due = syncQueue.dueActions(for: s).filter { if case .scrobbleStop = $0.action { true } else { false } }
-        guard !due.isEmpty, let t = await token(s) else { return }
+        guard !due.isEmpty, let t = await token(s, owner: profileID) else { return }
+        // Wave 2, task 4 (BUG-02): token and clients of `profileID`, checked right after the await.
+        guard profile.id == profileID, let p = stored.profiles.first(where: { $0.id == profileID }) else { return }
+        let trakt = traktClient(for: p), simkl = simklClient(for: p)
         for e in due {
             let r: SyncWriteResult
             if s == "trakt", let trakt { r = await trakt.apply(e, token: t) }
@@ -251,12 +257,31 @@ extension AppModel {
     }
 
     /// Build 2 (2.5): a watched stop did not get through; it is sent later as a history entry.
-    func queueScrobbleStop(id: String, progress: Double, service: String) {
-        var q = syncQueue
-        q.enqueue(.scrobbleStop(id: id, progress: progress, at: Date()), services: [service])
-        syncQueue = q
-        saveSyncQueue()
-        RemoteLog.info("sync", "\(service): Gesehen-Meldung \(id) in die Warteschlange gelegt")
+    /// Wave 2, task 4 (N-8 A): it goes into the queue of `owner`, also when another profile is active by now.
+    func queueScrobbleStop(id: String, progress: Double, service: String, owner: UUID) {
+        let stop = SyncAction.scrobbleStop(id: id, progress: progress, at: Date())
+        guard owner != profile.id else {
+            var q = syncQueue
+            q.enqueue(stop, services: [service])
+            syncQueue = q
+            saveSyncQueue()
+            RemoteLog.info("sync", "\(service): Gesehen-Meldung \(id) in die Warteschlange gelegt")
+            return
+        }
+        guard stored.profiles.contains(where: { $0.id == owner }) else {
+            RemoteLog.info("sync", "\(service): Gesehen-Meldung \(id) verworfen, Profil gelöscht")
+            return
+        }
+        let h = SyncQueueHolder.shared
+        if h.store == nil { h.store = SyncQueueStore(storage: progressStore.storage) }
+        guard let store = h.store else { return }
+        var q = store.load(profile: owner) { RemoteLog.error("sync", "Warteschlange nicht lesbar, leer neu begonnen") }
+        q.enqueue(stop, services: [service])
+        do { try store.save(q, profile: owner) }
+        catch { RemoteLog.error("sync", "Warteschlange nicht gespeichert: \(error)"); return }
+        // A holder not yet reloaded since the switch stays in step with the file.
+        if h.profileID == owner { h.queue = q }
+        RemoteLog.info("sync", "\(service): Gesehen-Meldung \(id) in die Warteschlange des vorigen Profils gelegt")
     }
 
     /// A watchlist pull that started at `startedAt` is in the catalog cache: confirmed entries older than it can go.
