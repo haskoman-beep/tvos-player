@@ -5,8 +5,11 @@ import PlayerCore
 /// decoding, no memory cache). On a focus step in a poster or Top-10 row: the next six cards of that row at once;
 /// after 0.4 s without a new focus the first six cards of the row underneath (from the catalog cache, no load).
 /// A card with a known addon poster warms that address only; else its TMDB poster is warmed, and a TMDB card an
-/// addon can serve also asks the addon (`warmTilePosters`) within `HomePosterPrefetchPlan.addonPerMinute` and never
-/// while the addon pauses after errors (`AddonMetaCache.backoff`). One `poster` line per 30 s with activity.
+/// addon can serve also asks the addon (`warmTilePosters`, one attempt). Every addon request (that /meta request, or
+/// a known poster address not on the TMDB picture service) takes a slot of `HomePosterPrefetchPlan.addonPerMinute`
+/// and none starts while the addon pauses after errors (`AddonMetaCache.backoff`); a refused card is forgotten and
+/// can be asked on a later step. Nothing new starts while home is covered (`suspend`). One `poster` line per 30 s
+/// with activity.
 @MainActor final class HomePosterPrefetcher {
     static let shared = HomePosterPrefetcher()
 
@@ -19,17 +22,30 @@ import PlayerCore
     private var logTask: Task<Void, Never>?
     /// Bumped by `reset`: an overlay warm-up of the old profile does not report into the new window.
     private var epoch = 0
+    /// Fix round 1: home is covered (detail page, player, other tab); no new warm-up starts.
+    private var suspended = false
 
     private init() {}
 
     /// The home rows below the hero, in page order (the row underneath a focused row).
     func setRows(_ rows: [HomeRow]) { self.rows = rows }
 
+    /// Home left (`HomeView.onDisappear`): the waiting row-below step goes and nothing new starts. Requests already
+    /// sent run on and fill the caches.
+    func suspend() {
+        suspended = true
+        belowTask?.cancel()
+        belowTask = nil
+    }
+
+    /// Home visible again (`HomeView.onAppear`).
+    func resume() { suspended = false }
+
     /// A home card got the focus (`HomeRowView.routeChanged`). Any focus step drops the waiting row-below step.
     func focused(_ m: MetaPreview, in row: HomeRow, items: [MetaPreview], model: AppModel) {
         belowTask?.cancel()
         belowTask = nil
-        guard Self.prefetches(row) else { return }
+        guard !suspended, Self.prefetches(row) else { return }
         let keys = items.map(\.rowKey)
         guard let index = keys.firstIndex(of: m.rowKey) else { return }
         warm(plan.ahead(keys, focus: index), from: items, model: model)
@@ -39,6 +55,7 @@ import PlayerCore
             try? await Task.sleep(for: .milliseconds(HomePosterPrefetchPlan.belowRestMilliseconds))
             guard !Task.isCancelled, let self else { return }
             self.belowTask = nil
+            guard !self.suspended else { return }
             guard let cached = model.cache[source.id] else { return }   // not loaded yet: no network here
             let shown = RowItems.deduped(cached)
             let items = top10 ? Array(shown.prefix(10)) : shown
@@ -71,33 +88,43 @@ import PlayerCore
     }
 
     private func warm(_ keys: [String], from items: [MetaPreview], model: AppModel) {
-        guard !keys.isEmpty else { return }
+        guard !keys.isEmpty, !suspended else { return }
         let byKey = Dictionary(items.map { ($0.rowKey, $0) }, uniquingKeysWith: { a, _ in a })
         let width = AppModel.tilePosterSourceWidth(cardScale: model.profile.appearance.cardSize.scale, cap: nil)
+        var tiles = 0
         var pictures = 0
         var addon: [MetaPreview] = []
         let now = Date()
         for key in keys {
             guard let m = byKey[key] else { continue }
+            tiles += 1
             if let known = model.cachedTilePoster(for: m) {
+                // A known addon address is an addon request (W4-2); a TMDB picture is not.
+                if HomePosterPrefetchPlan.countsAsAddon(known), !addonSlot(now) { plan.forget(key); continue }
                 if Self.warmDisk(known, width: width) { pictures += 1 }
                 continue
             }
             if let p = m.poster, Self.warmDisk(p, width: width) { pictures += 1 }
-            if model.tileAddonURL(for: m) != nil, AddonMetaCache.backoff.wait(now: now) == 0, plan.takeAddon(now: now) {
-                addon.append(m)
+            if model.tileAddonURL(for: m) != nil {
+                if addonSlot(now) { addon.append(m) } else { plan.forget(key) }
             }
         }
-        tally.tiles(keys.count, pictures: pictures)
+        guard tiles > 0 else { return }
+        tally.tiles(tiles, pictures: pictures)
         if !addon.isEmpty {
             let e = epoch
-            model.warmTilePosters(addon, report: { [weak self] t in
+            model.warmTilePosters(addon, attempts: 1, report: { [weak self] t in
                 guard let self, self.epoch == e else { return }
                 self.tally.add(t)
                 self.scheduleLog()
             })
         }
         scheduleLog()
+    }
+
+    /// One addon request may start now: the addon is not pausing after errors and the minute's budget has room.
+    private func addonSlot(_ now: Date) -> Bool {
+        AddonMetaCache.backoff.wait(now: now) == 0 && plan.takeAddon(now: now)
     }
 
     /// Detached disk warm-up of one poster picture; false for an unusable address.

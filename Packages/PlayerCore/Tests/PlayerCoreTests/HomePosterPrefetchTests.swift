@@ -62,6 +62,25 @@ import Testing
         do { let r = plan.takeAddon(now: t0); #expect(r) }
     }
 
+    /// Fix round 1 (W4-2): a known addon poster address counts against the budget unless TMDB serves the picture.
+    @Test func knownAddressCountsUnlessTMDBImageHost() {
+        #expect(!HomePosterPrefetchPlan.countsAsAddon("https://image.tmdb.org/t/p/w342/abc.jpg"))
+        #expect(!HomePosterPrefetchPlan.countsAsAddon("https://IMAGE.TMDB.ORG/t/p/original/abc.jpg"))
+        #expect(HomePosterPrefetchPlan.countsAsAddon("https://addon.example.invalid/poster/tmdb:42.jpg"))
+        #expect(HomePosterPrefetchPlan.countsAsAddon("https://image.tmdb.org.example.invalid/x.jpg"))
+        #expect(HomePosterPrefetchPlan.countsAsAddon("not a url"))
+    }
+
+    /// Fix round 1: a card whose addon request was refused (budget, pause) can be asked again later.
+    @Test func forgottenKeyIsAskedAgain() {
+        var plan = HomePosterPrefetchPlan()
+        let k = keys(10)
+        do { let r = plan.ahead(k, focus: 0); #expect(r == ["k1", "k2", "k3", "k4", "k5", "k6"]) }
+        plan.forget("k2")
+        do { let r = plan.ahead(k, focus: 0); #expect(r == ["k2"]) }
+        do { let r = plan.below(k); #expect(r == ["k0"]) }
+    }
+
     @Test func constantsMatchTheBrief() {
         #expect(HomePosterPrefetchPlan.ahead == 6)
         #expect(HomePosterPrefetchPlan.below == 6)

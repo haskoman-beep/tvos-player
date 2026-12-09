@@ -258,8 +258,10 @@ extension AppModel {
     /// titles now, without the tiles' 300 ms rest, behind the visible tiles (low urgency). The poster pictures go to
     /// the image disk cache detached (review: the `poster` line and `warmPending` count the addon answers only).
     /// `decodeScaleCap`: the scale cap of the page's posters (grid: `GridImageScale`), so the warmed size variant is
-    /// the one the tile asks for. W4 (4.2): `report` gets the tally instead of the `poster` line (home prefetch).
-    func warmTilePosters(_ items: [MetaPreview], decodeScaleCap: CGFloat? = nil,
+    /// the one the tile asks for. W4 (4.2): `report` gets the tally instead of the `poster` line (home prefetch);
+    /// `attempts: 1` (home prefetch, one budget slot per title) sends at most one request per title and none while
+    /// the addon pauses after errors.
+    func warmTilePosters(_ items: [MetaPreview], decodeScaleCap: CGFloat? = nil, attempts: Int = 2,
                          report: ((OverlayWarmTally) -> Void)? = nil) {
         guard profile.appearance.titles.addonImages, !items.isEmpty else { return }
         let ids = OverlayWarmPlan.pick(items.map(\.id), pending: AddonMetaCache.warmPending)
@@ -275,7 +277,7 @@ extension AppModel {
             var tally = OverlayWarmTally(total: picked.count)
             await withTaskGroup(of: (OverlayWarmTally.Source, String?).self) { group in
                 for m in picked {
-                    group.addTask { @MainActor in await self.warmTilePoster(m) }
+                    group.addTask { @MainActor in await self.warmTilePoster(m, attempts: attempts) }
                 }
                 for await (source, poster) in group {
                     AddonMetaCache.warmPending = max(0, AddonMetaCache.warmPending - 1)
@@ -291,15 +293,16 @@ extension AppModel {
 
     /// One title of a warmed block: its addon poster (cache, disk map or a new request). Review: while requests fail
     /// (429, timeouts) the warm-up waits (`OverlayBackoff`), and a failed title is asked once more after the wait.
-    private func warmTilePoster(_ m: MetaPreview) async -> (OverlayWarmTally.Source, String?) {
+    private func warmTilePoster(_ m: MetaPreview, attempts: Int) async -> (OverlayWarmTally.Source, String?) {
         let imdb = await tileIMDbID(m, urgent: false)
         guard let t = tileTarget(m, imdb: imdb) else { return (.failed, nil) }
         if let hit = AddonMetaCache.tileHit(t.key) {
             guard case .poster(let url) = hit else { return (.cache, nil) }
             return (.cache, url)
         }
-        for attempt in 0..<2 {
+        for attempt in 0..<attempts {
             let wait = AddonMetaCache.backoff.wait()
+            if wait > 0, attempts == 1 { return (.failed, nil) }   // W4 (4.2): single attempt does not wait a pause out
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             if attempt > 0, let hit = AddonMetaCache.tileHit(t.key), case .poster(let url) = hit { return (.network, url) }
             let flight = AddonMetaCache.join(t.key, waiter: .warm, start: addonMetaRequest(t.addon, type: m.type, id: t.id))

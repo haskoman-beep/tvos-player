@@ -97,6 +97,7 @@ struct HomeView: View {
         .onAppear {
             rowFocus.state.covered = false
             focus.resume()   // P2 fix round: the F-A-12 rest check runs again
+            HomePosterPrefetcher.shared.resume()   // W4 (4.2)
             topWatch.start()
             topWatch.onFailedMove = { up, row in rescueFailedMove(up: up, from: row) }
             // Phase 0a.1: row titles for the row jump diagnosis (log lines only).
@@ -109,6 +110,7 @@ struct HomeView: View {
             VisiblePage.covered()   // F-A-1: the manager is outside the path; a late hero jump is dropped too
             rowFocus.state.covered = true
             focus.suspend()   // P2 fix round: no expand of the hero info behind the detail page
+            HomePosterPrefetcher.shared.suspend()   // W4 (4.2): no poster prefetch behind a covering page
             topWatch.stop()
             topWatch.onFailedMove = nil   // review N5
             topWatch.rowTitle = nil
