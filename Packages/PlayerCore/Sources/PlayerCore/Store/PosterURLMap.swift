@@ -59,15 +59,27 @@ public struct PosterURLMap: Sendable, Equatable {
     /// True once per key and app run when `key` holds a poster entry older than `posterTTL`; `store` (the renewed
     /// answer) makes the entry young again.
     public mutating func takeRenewal(_ key: String, now: Date = Date()) -> Bool {
-        guard let e = entries[key], e.url != nil, Self.isFresh(e, now: now),
-              now.timeIntervalSince(e.at) > Self.posterTTL else { return false }
+        guard wantsRenewal(key, now: now) else { return false }
         return renewalAsked.insert(key).inserted
     }
 
+    /// `takeRenewal` without taking: a stale poster entry (7 to 30 days) not yet asked in this app run.
+    public func wantsRenewal(_ key: String, now: Date = Date()) -> Bool {
+        guard let e = entries[key], e.url != nil, Self.isFresh(e, now: now),
+              now.timeIntervalSince(e.at) > Self.posterTTL else { return false }
+        return !renewalAsked.contains(key)
+    }
+
     /// The addon's answer for `key`: its poster address, or nil when it has none. An empty address counts as none.
+    /// A poster-less answer does not overwrite a still-valid (within `keepTTL`) older poster: the old address stays.
     public mutating func store(_ key: String, poster: String?, now: Date = Date()) {
         clock += 1
         let url = poster.flatMap { $0.isEmpty ? nil : $0 }
+        if url == nil, var old = entries[key], old.url != nil, Self.isFresh(old, now: now) {
+            old.used = clock
+            entries[key] = old
+            return
+        }
         entries[key] = Entry(url: url, at: now, used: clock)
         renewalAsked.remove(key)
         dirty = true

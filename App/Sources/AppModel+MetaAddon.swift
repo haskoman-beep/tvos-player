@@ -218,9 +218,7 @@ extension AppModel {
             if case .poster(let url) = hit {
                 // Stale (older than 7 days) but still shown: renew once per app run in the background. The open tile
                 // does not swap again; the new address counts from the next show.
-                if AddonMetaCache.posters.takeRenewal(t.key) {
-                    _ = AddonMetaCache.join(t.key, waiter: .warm, start: addonMetaRequest(t.addon, type: m.type, id: t.id))
-                }
+                AddonMetaCache.enqueueRenewal(t.key, start: addonMetaRequest(t.addon, type: m.type, id: t.id))
                 return url
             }
             return nil
@@ -390,7 +388,11 @@ extension AppModel {
     static func tileHit(_ key: String, now: Date = Date()) -> PosterURLMap.Hit? {
         if let e = fresh(key, now: now) {
             if let p = e.meta?.poster, !p.isEmpty { return .poster(p) }
-            if e.meta != nil || now.timeIntervalSince(e.at) < OverlayBackoff.tileRetry { return .noPoster }
+            if e.meta != nil || now.timeIntervalSince(e.at) < OverlayBackoff.tileRetry {
+                // A failed or poster-less answer must not hide a stale-but-valid poster of the disk map.
+                if case .poster = posters.peek(key, now: now) { return posters.lookup(key, now: now) }
+                return .noPoster
+            }
         }
         return posters.lookup(key, now: now)
     }
@@ -464,6 +466,36 @@ extension AppModel {
     static func reset() {
         for f in inFlight.values { f.task.cancel() }
         inFlight.removeAll(); entries.removeAll()
+        renewalQueue.removeAll()
+    }
+
+    // MARK: Poster renewal (stale after 7 days): one at a time, own budget, only while the addon is not backing off
+
+    private static var renewalBudget = PosterRenewalBudget()
+    private static var renewalQueue: [(key: String, start: @Sendable () async throws -> MetaDetail)] = []
+    private static var renewalWorker: Task<Void, Never>?
+    private static let renewalQueueCap = 50
+
+    /// Queues the renewal of a stale poster key (once per key: the map's "asked" flag is taken only when the request
+    /// really starts, so a renewal that never ran stays possible later in this run).
+    static func enqueueRenewal(_ key: String, start: @escaping @Sendable () async throws -> MetaDetail) {
+        guard posters.wantsRenewal(key), renewalQueue.count < renewalQueueCap,
+              !renewalQueue.contains(where: { $0.key == key }) else { return }
+        renewalQueue.append((key, start))
+        guard renewalWorker == nil else { return }
+        renewalWorker = Task { @MainActor in
+            while !renewalQueue.isEmpty {
+                let backoffWait = backoff.wait()
+                if backoffWait > 0 { try? await Task.sleep(for: .seconds(backoffWait)); continue }
+                let budgetWait = renewalBudget.wait(now: Date())
+                if budgetWait > 0 { try? await Task.sleep(for: .seconds(budgetWait)); continue }
+                let next = renewalQueue.removeFirst()
+                guard posters.takeRenewal(next.key), renewalBudget.take(now: Date()) else { continue }
+                let flight = join(next.key, waiter: .warm, start: next.start)
+                _ = await flight.task.value
+            }
+            renewalWorker = nil
+        }
     }
 
     static func store(_ key: String, _ e: Entry) {

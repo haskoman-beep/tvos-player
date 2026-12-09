@@ -310,3 +310,65 @@ private actor Order {
     #expect(!OverlayWarmPlan.urlCarriesID("https://example.invalid/p/tt1234.jpg", id: "tt123"))
     #expect(!OverlayWarmPlan.urlCarriesID("https://example.invalid/p.jpg", id: "tmdb:"))
 }
+
+@Test func posterMapRenewalAsksAgainAfterAnotherSevenDays() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let d8 = t0.addingTimeInterval(8 * 24 * 3600)
+    var m = PosterURLMap(limit: 10)
+    m.store("a", poster: "https://example.invalid/a.jpg", now: t0)
+    let r1 = m.takeRenewal("a", now: d8)
+    #expect(r1)
+    m.store("a", poster: "https://example.invalid/a2.jpg", now: d8)
+    let d16 = d8.addingTimeInterval(8 * 24 * 3600)
+    let r2 = m.takeRenewal("a", now: d16)
+    #expect(r2)
+}
+
+@Test func posterMapRenewalFalseForMissingAndExpired() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var m = PosterURLMap(limit: 10)
+    m.store("a", poster: "https://example.invalid/a.jpg", now: t0)
+    let r1 = m.takeRenewal("missing", now: t0)
+    #expect(!r1)
+    let r2 = m.takeRenewal("a", now: t0.addingTimeInterval(PosterURLMap.keepTTL + 1))
+    #expect(!r2)
+}
+
+@Test func posterMapWantsRenewalDoesNotConsume() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let d8 = t0.addingTimeInterval(8 * 24 * 3600)
+    var m = PosterURLMap(limit: 10)
+    m.store("a", poster: "https://example.invalid/a.jpg", now: t0)
+    #expect(m.wantsRenewal("a", now: d8))
+    #expect(m.wantsRenewal("a", now: d8))
+    let r = m.takeRenewal("a", now: d8)
+    #expect(r)
+    #expect(!m.wantsRenewal("a", now: d8))
+}
+
+@Test func posterMapPosterlessAnswerKeepsStalePoster() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let d8 = t0.addingTimeInterval(8 * 24 * 3600)
+    var m = PosterURLMap(limit: 10)
+    m.store("a", poster: "https://example.invalid/a.jpg", now: t0)
+    m.store("a", poster: nil, now: d8)
+    #expect(m.peek("a", now: d8) == .poster("https://example.invalid/a.jpg"))
+    // Past keepTTL the old poster is gone: a poster-less answer counts.
+    m.store("a", poster: nil, now: t0.addingTimeInterval(PosterURLMap.keepTTL + 1))
+    #expect(m.peek("a", now: t0.addingTimeInterval(PosterURLMap.keepTTL + 1)) == .noPoster)
+}
+
+@Test func posterRenewalBudgetSixPerMinute() {
+    let t0 = Date(timeIntervalSince1970: 5_000_000)
+    var b = PosterRenewalBudget()
+    for i in 0..<6 {
+        let ok = b.take(now: t0.addingTimeInterval(Double(i)))
+        #expect(ok)
+    }
+    let seventh = b.take(now: t0.addingTimeInterval(10))
+    #expect(!seventh)
+    #expect(b.wait(now: t0.addingTimeInterval(10)) == 50)
+    let later = b.take(now: t0.addingTimeInterval(60))
+    #expect(later)
+    #expect(b.wait(now: t0.addingTimeInterval(200)) == 0)
+}
