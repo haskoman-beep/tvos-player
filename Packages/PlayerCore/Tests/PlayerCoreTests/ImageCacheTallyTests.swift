@@ -56,3 +56,11 @@ import Testing
     #expect(t.text() == "Cache Treffer 0 / Fehlgriffe 0 · dekodiert 3, längstes 100 ms (bis fertig 100 ms)"
             + " · Ø 20 ms · Ø 1,2 Mpx")
 }
+
+// Preload fix, fix round 1 (controller ruling): `ImagePipeline.discard` keeps the address's last key, so a discarded
+// backdrop requested again is `verdrängt` (it was decoded and dropped since), not `neu`.
+@Test func reRequestAfterDiscardIsEvicted() {
+    let key = "https://example.invalid/b.jpg#1920x1080c"
+    let lastKeyAfterDiscard: String? = key   // discard leaves the last-key entry alone
+    #expect(ImageCacheTally.classify(key: key, lastKey: lastKeyAfterDiscard, joined: false) == .evicted)
+}

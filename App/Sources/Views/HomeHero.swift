@@ -323,8 +323,10 @@ struct HeroScrim: View {
 /// `BackdropRest.preloadWait`, so a press rhythm preloads nothing and the cache does not evict more. Every 30 s
 /// window with activity logs one `bilder` line (`BackdropPreloadTally`: vorgeladen · genutzt · unterwegs · schon da ·
 /// verworfen). Preload fix P2: when the focus leaves a card before the swap to its preloaded backdrop, that bitmap
-/// leaves the memory cache (`ImagePipeline.discard`), unless a hero view shows it or the focused card has it
-/// (`BackdropPreloadDiscard`); a running preload is let finish (a `HeroPicture` may share it) and checked again then.
+/// leaves the memory cache (`ImagePipeline.discard`), unless a hero view shows or loads it, the slideshow prefetches
+/// it as the next slide, or the focused card has it (`BackdropPreloadDiscard`); a running preload is let finish (a
+/// `HeroPicture` may share it) and checked again then. `ExpandedPoster` (the expanded card, same `.heroBackdrop`
+/// bitmap) relies on the swap removing its picture from `loaded` (`swapped`), so it is never a discard candidate.
 @MainActor enum HeroBackdropPreloader {
     private static var slot = BackdropPreloadSlot()
     private static var tally = BackdropPreloadTally()
@@ -337,8 +339,17 @@ struct HeroScrim: View {
     private static var focused: String?
     /// Preload fix P2: running preloads the focus left; checked again when their load ends.
     private static var discardWhenDone: Set<String> = []
-    /// Preload fix P2: pictures the `HeroPicture` views show now, with how many views show each.
-    private static var shownCounts: [String: Int] = [:]
+    /// Preload fix P2: pictures the `HeroPicture` views show or load now, with how many claims each (a view claims
+    /// the picture it loads from the start of `load()`, fix round 1, and the one it shows).
+    private static var wantedCounts: [String: Int] = [:]
+    /// Fix round 1: the slideshow's next slide, prefetched by `HeroLayout` (may join a running preload).
+    private static var nextSlide: String?
+
+    private static var wanted: Set<String> {
+        var w = Set(wantedCounts.keys)
+        if let nextSlide { w.insert(nextSlide) }
+        return w
+    }
 
     /// Preloads `picture` unless it is in memory already (`schon da`) or is the running or waiting one.
     static func preload(_ picture: String?) {
@@ -361,28 +372,36 @@ struct HeroScrim: View {
     static func focusMoved(to picture: String?) {
         slot.dropWaiting()
         focused = picture
-        let shown = Set(shownCounts.keys)
-        for p in loaded where BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: shown, focused: picture) {
+        for p in loaded where unwanted(p) {
             if slot.isRunning(p) { discardWhenDone.insert(p) } else { discard(p) }
         }
     }
 
-    /// Preload fix P2: a `HeroPicture` shows `new` instead of `old` (nil: nothing).
-    static func showing(_ new: String?, instead old: String?) {
+    /// Preload fix P2: a `HeroPicture` claims `new` instead of `old` (nil: nothing); once for the picture it loads,
+    /// once for the one it shows.
+    static func claim(_ new: String?, instead old: String?) {
         guard new != old else { return }
-        if let old, let n = shownCounts[old] { shownCounts[old] = n > 1 ? n - 1 : nil }
-        if let new { shownCounts[new, default: 0] += 1 }
+        if let old, let n = wantedCounts[old] { wantedCounts[old] = n > 1 ? n - 1 : nil }
+        if let new { wantedCounts[new, default: 0] += 1 }
     }
 
+    /// Fix round 1: the slideshow prefetches `picture` as its next slide (nil: none).
+    static func nextSlide(_ picture: String?) { nextSlide = picture }
+
+    private static func unwanted(_ picture: String) -> Bool {
+        BackdropPreloadDiscard.shouldDiscard(preloaded: picture, wanted: wanted, focused: focused)
+    }
+
+    /// Removes `picture` from the candidates; drops its bitmap only when still unwanted at this moment. Decision and
+    /// removal run in the same main-actor turn (`ImagePipeline.discard` is synchronous, no actor hop between them),
+    /// and `verworfen` counts only a picture that was actually removed.
     private static func discard(_ picture: String) {
         loaded.removeAll { $0 == picture }
         discardWhenDone.remove(picture)
-        guard let u = URL(string: picture) else { return }
-        Task {
-            guard await ImagePipeline.shared.discard(u, target: .heroBackdrop) else { return }
-            tally.discarded()
-            openWindow()
-        }
+        guard unwanted(picture), let u = URL(string: picture),
+              ImagePipeline.shared.discard(u, target: .heroBackdrop) else { return }
+        tally.discarded()
+        openWindow()
     }
 
     /// The backdrop followed the focus to `picture`; `inMemory`: its bitmap was decoded already at the swap.
@@ -418,10 +437,7 @@ struct HeroScrim: View {
             // `HeroPicture` load of the same address joins this one (`inFlight`).
             _ = await ImagePipeline.shared.image(u, target: .heroBackdrop)
             // Preload fix P2: the focus left this card while it loaded; still neither shown nor focused: discard.
-            if discardWhenDone.remove(picture) != nil, loaded.contains(picture),
-               BackdropPreloadDiscard.shouldDiscard(preloaded: picture, shown: Set(shownCounts.keys), focused: focused) {
-                discard(picture)
-            }
+            if discardWhenDone.remove(picture) != nil, loaded.contains(picture) { discard(picture) }
             if let next = slot.finished() { run(next) }
         }
     }
@@ -451,6 +467,9 @@ struct HeroPicture: View {
     var logs = true
     @Environment(\.theme) private var theme
     @State private var shown: Shown?
+    /// Preload fix, fix round 1: the address `load()` works on, claimed before its await (it may join a running
+    /// preload, which must not be discarded under it).
+    @State private var loading: String?
 
     private struct Shown: Equatable {
         let url: String
@@ -479,13 +498,19 @@ struct HeroPicture: View {
         // since device test 1 it is ≈ 7.9 MiB, below `RemoteImage.releaseBytes`, so it is released without a size
         // check. On return `.task(id:)` runs again and takes it from the memory cache (`aus Speicher` in the
         // `bilder: Hintergrund` line) or the URLCache.
-        .onDisappear { show(nil) }
+        .onDisappear { show(nil); claimLoading(nil) }
     }
 
     /// Preload fix P2: every change of the shown picture goes through here, so the preloader never discards it.
     private func show(_ new: Shown?) {
-        HeroBackdropPreloader.showing(new?.url, instead: shown?.url)
+        HeroBackdropPreloader.claim(new?.url, instead: shown?.url)
         shown = new
+    }
+
+    /// Fix round 1: claims the address being loaded (released on an address change or when the view disappears).
+    private func claimLoading(_ new: String?) {
+        HeroBackdropPreloader.claim(new, instead: loading)
+        loading = new
     }
 
     /// W4-1: `hero.backdrop` for a focus-driven switch to `s` (the stamp is used once; other pictures log nothing).
@@ -498,6 +523,7 @@ struct HeroPicture: View {
     }
 
     private func load() async {
+        claimLoading(url)
         guard let s = url, let u = URL(string: s) else {
             withAnimation(fade) { show(nil) }
             return

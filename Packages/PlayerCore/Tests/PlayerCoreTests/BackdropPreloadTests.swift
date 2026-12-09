@@ -126,16 +126,27 @@ import Testing
 // Preload fix P2/P3: a preloaded backdrop the user left before its swap leaves the memory cache (`verworfen`), but
 // never while it is shown or belongs to the card focused now.
 
-@Test func preloadDiscardOnlyWhenNeitherShownNorFocused() {
+@Test func preloadDiscardOnlyWhenNeitherWantedNorFocused() {
     let p = "https://example.invalid/p.jpg"
     let q = "https://example.invalid/q.jpg"
-    #expect(BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [], focused: nil))
-    #expect(BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [q], focused: q))
-    // Shown by the hero (swapped to it, or the slide shows it): keep.
-    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [p], focused: nil))
-    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [q, p], focused: q))
+    #expect(BackdropPreloadDiscard.shouldDiscard(preloaded: p, wanted: [], focused: nil))
+    #expect(BackdropPreloadDiscard.shouldDiscard(preloaded: p, wanted: [q], focused: q))
+    // Shown by a hero view (swapped to it, or the slide shows it): keep.
+    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, wanted: [p], focused: nil))
+    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, wanted: [q, p], focused: q))
     // The card focused now is this picture's card (came back to it): keep.
-    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [q], focused: p))
+    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, wanted: [q], focused: p))
+}
+
+// Fix round 1: a hero view that started loading the picture (joined the running preload, not shown yet) or the
+// slideshow's next-slide prefetch wants it too: keep.
+@Test func preloadDiscardKeepsAWantedButNotYetShownPicture() {
+    let p = "https://example.invalid/p.jpg"
+    let shown = "https://example.invalid/shown.jpg"
+    // The backdrop still shows `shown` while it loads `p` (back to slide p after leaving the rows).
+    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, wanted: [shown, p], focused: nil))
+    // Neither shown nor loading: discard.
+    #expect(BackdropPreloadDiscard.shouldDiscard(preloaded: p, wanted: [shown], focused: nil))
 }
 
 @Test func preloadTallyCountsDiscarded() {

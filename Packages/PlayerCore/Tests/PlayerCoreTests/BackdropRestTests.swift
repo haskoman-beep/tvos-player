@@ -141,13 +141,16 @@ import Testing
 }
 
 @Test func preloadNeverAfterTheSwap() {
-    for gap in stride(from: 0.0, through: 3.0, by: 0.05) {
-        var r = BackdropRest()
-        _ = r.moved(at: 10)
-        _ = r.moved(at: 10 + gap)
-        #expect(r.preloadWait(rest: 400) <= 400)
+    // Fix round 1: every base of the test switch, every rest from 200 to 1500 ms: the preload never comes after
+    // the swap and never earlier than 250 ms (unless the rest itself is shorter).
+    for base in BackdropRestTest.options {
+        let r = BackdropRest(base: base)
+        for rest in stride(from: 200, through: 1500, by: 10) {
+            let wait = r.preloadWait(rest: rest)
+            #expect(wait <= rest)
+            #expect(wait >= min(rest, BackdropRest.preloadMinMilliseconds))
+        }
     }
-    #expect(BackdropRest().preloadWait(rest: 400) <= 400)
 }
 
 // W4 task 3 (4.3): the diagnosis switch picks the base rest for the device A/B (800 / 600 / 400 ms).

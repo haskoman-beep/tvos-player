@@ -140,11 +140,12 @@ public struct BackdropPreloadSlot: Sendable, Equatable {
 }
 
 /// Preload fix (P2): whether a preloaded backdrop the focus left before its swap leaves the memory cache again
-/// (`ImagePipeline.discard`, log `verworfen`). Kept while a hero picture shows it (`shown`: the pictures the hero
-/// views show now) or when it is the picture of the card focused now (`focused`, the user came back to it).
+/// (`ImagePipeline.discard`, log `verworfen`). Kept while something wants it (`wanted`: the pictures the hero views
+/// show or have started to load, which may have joined the running preload, and the slideshow's next-slide prefetch)
+/// or when it is the picture of the card focused now (`focused`, the user came back to it).
 public enum BackdropPreloadDiscard {
-    public static func shouldDiscard(preloaded: String, shown: Set<String>, focused: String?) -> Bool {
-        !shown.contains(preloaded) && preloaded != focused
+    public static func shouldDiscard(preloaded: String, wanted: Set<String>, focused: String?) -> Bool {
+        !wanted.contains(preloaded) && preloaded != focused
     }
 }
 

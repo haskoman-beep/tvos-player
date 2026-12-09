@@ -164,15 +164,16 @@ actor ImagePipeline {
     }
 
     /// Preload fix (P2): removes the decoded picture of `url` at `target` from the memory cache (a preloaded backdrop
-    /// the user left before its swap). Not counted as released (`freigegeben`, no budget pressure), and the address
-    /// forgets this key, so a later request counts as `neu`, not `verdrängt`. The URLCache (memory and disk) stays.
-    /// Returns whether a picture was removed.
+    /// the user left before its swap). Not counted as released (`freigegeben`, no budget pressure). The address keeps
+    /// its last key (fix round 1, controller ruling): a later request counts as `verdrängt`, like any picture decoded
+    /// and dropped since. The URLCache (memory and disk) stays. Synchronous and nonisolated (NSCache and the tracker
+    /// are thread-safe), so the caller decides and removes in the same main-actor turn. Returns whether a picture was
+    /// removed.
     @discardableResult
-    func discard(_ url: URL, target: ImageTarget, blur: Int = 0) -> Bool {
-        let key = Self.memoryKey(url, target: target, blur: blur)
-        guard memory.object(forKey: key as NSString) != nil else { return false }
-        tracker.clearing { memory.removeObject(forKey: key as NSString) }
-        lastKeys.remove(Self.lastKey(url, blur: blur), ifValue: key)
+    nonisolated func discard(_ url: URL, target: ImageTarget, blur: Int = 0) -> Bool {
+        let key = Self.memoryKey(url, target: target, blur: blur) as NSString
+        guard memory.object(forKey: key) != nil else { return false }
+        tracker.clearing { memory.removeObject(forKey: key) }
         return true
     }
 
@@ -836,10 +837,6 @@ final class LockedKeys: @unchecked Sendable {
         lock.unlock()
     }
     func removeAll() { lock.lock(); map.removeAll(); lock.unlock() }
-    /// Forgets `k` only while it still names `v` (another size decoded since keeps its entry).
-    func remove(_ k: String, ifValue v: String) {
-        lock.lock(); if map[k] == v { map[k] = nil }; lock.unlock()
-    }
 }
 
 /// Welle F-g: Treffer/Fehlgriffe des Bild-Speichercaches, höchstens alle 30 s eine Logzeile (nur wenn etwas passiert ist).
