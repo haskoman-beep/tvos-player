@@ -53,9 +53,10 @@ final class HomeFocus {
         get { rest.base }
         set {
             let base = BackdropRestTest.base(stored: newValue)
+            // Review 1: always, a rebuilt `HomeView` starts a fresh focus at 800 while the static may hold another.
+            FrameMeter.restBase = base
             guard base != rest.base else { return }
             rest = BackdropRest(base: base)
-            FrameMeter.restBase = base
             RemoteLog.info("hero", "Test Hintergrund-Ruhe \(base) ms")
         }
     }
@@ -79,6 +80,7 @@ final class HomeFocus {
         // Task 5.2: no token = nothing to show (option off, or this card is shown already): prefetch only.
         let token = follow.focus(m.id, follows: followsBackdrop)
         let restMs: Int = rest.moved(at: landed, wantsSwap: token != nil)
+        let restBase: Int = rest.base   // review 1: the stamp names the base this wait was computed with
         let stop = FocusRest.stop(alreadyShown: token == nil, backdropRest: restMs,
                                   fadeMilliseconds: HeroMetrics.backdropFadeMilliseconds)
         guard stop.backdropWait != nil || onRest != nil else { return }
@@ -99,7 +101,7 @@ final class HomeFocus {
                     // W4-1: stamp for `HeroPicture`, which logs `hero.backdrop` when the crossfade begins.
                     if let pic = m.heroPicture, let picURL = URL(string: pic) {
                         let cached = ImagePipeline.shared.cachedImage(picURL, target: .heroBackdrop, count: false) != nil
-                        BackdropSwapStamp.last = (pic, landed, cached, self.rest.base)
+                        BackdropSwapStamp.last = (pic, landed, cached, restBase)
                         HeroBackdropPreloader.swapped(pic, inMemory: cached)
                     }
                     self.item = m
