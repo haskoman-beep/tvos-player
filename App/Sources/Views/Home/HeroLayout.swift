@@ -48,13 +48,17 @@ struct HeroLayout: View {
             .onChange(of: slides.index, initial: true) {
                 // Nächste Folie schon laden, damit die Überblendung ohne Lücke läuft (Karussell: der angeschnittene
                 // Nachbartitel ist dieselbe Folie).
-                let next = slides.next?.heroPicture
-                // Preload fix, fix round 1: a running backdrop preload this prefetch joins is not discarded.
-                HeroBackdropPreloader.nextSlide(next)
-                guard let s = next, let u = URL(string: s) else { return }
+                guard let s = slides.next?.heroPicture, let u = URL(string: s) else { return }
                 // P3 device test 1: same target as `HeroPicture` (1920×1080), so the swap hits the prefetched bitmap.
                 Task { await ImagePipeline.shared.prefetch([u], target: .heroBackdrop) }
             }
+            // Preload fix, fix rounds 1–2: the next slide is claimed, so a running backdrop preload its prefetch
+            // joins is not discarded. Follows the next slide itself (index or slide list changed); released on
+            // disappear.
+            .onChange(of: slides.next?.heroPicture, initial: true) { _, next in
+                HeroBackdropPreloader.nextSlide(next)
+            }
+            .onDisappear { HeroBackdropPreloader.nextSlide(nil) }
     }
 
     @ViewBuilder private var variant: some View {

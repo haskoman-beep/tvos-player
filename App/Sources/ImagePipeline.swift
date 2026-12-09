@@ -172,6 +172,8 @@ actor ImagePipeline {
     @discardableResult
     nonisolated func discard(_ url: URL, target: ImageTarget, blur: Int = 0) -> Bool {
         let key = Self.memoryKey(url, target: target, blur: blur) as NSString
+        // Check-then-remove is not atomic: an eviction in between makes `removeObject` a no-op that still returns true
+        // here (a `verworfen` too many, at most one per discard).
         guard memory.object(forKey: key) != nil else { return false }
         tracker.clearing { memory.removeObject(forKey: key) }
         return true
@@ -512,15 +514,17 @@ private final class CacheCostTracker: NSObject, NSCacheDelegate, @unchecked Send
     private let stats: CacheStats
     /// P3 review M1: set while `clearMemory` empties the cache or `discard` removes one picture (NSCache reports
     /// each object as evicted then).
-    private var isClearing = false
+    /// Fix round 2: a depth, so a `discard` on the main thread overlapping `clearMemory` does not end the other's
+    /// clearing early.
+    private var clearingDepth = 0
 
     init(stats: CacheStats) { self.stats = stats }
 
     /// Runs `body` (removing objects on purpose) without counting its removals as released.
     func clearing(_ body: () -> Void) {
-        lock.lock(); isClearing = true; lock.unlock()
+        lock.lock(); clearingDepth += 1; lock.unlock()
         body()
-        lock.lock(); isClearing = false; lock.unlock()
+        lock.lock(); clearingDepth -= 1; lock.unlock()
     }
 
     var total: Int { lock.lock(); defer { lock.unlock() }; return bytes }
@@ -530,7 +534,7 @@ private final class CacheCostTracker: NSObject, NSCacheDelegate, @unchecked Send
     func cache(_ cache: NSCache<AnyObject, AnyObject>, willEvictObject obj: Any) {
         guard let img = obj as? UIImage else { return }
         let c = ImagePipeline.cost(img)
-        lock.lock(); bytes = max(0, bytes - c); let clearing = isClearing; lock.unlock()
+        lock.lock(); bytes = max(0, bytes - c); let clearing = clearingDepth > 0; lock.unlock()
         if !clearing { stats.evicted(bytes: c) }
     }
 }

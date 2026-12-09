@@ -392,14 +392,15 @@ struct HeroScrim: View {
         BackdropPreloadDiscard.shouldDiscard(preloaded: picture, wanted: wanted, focused: focused)
     }
 
-    /// Removes `picture` from the candidates; drops its bitmap only when still unwanted at this moment. Decision and
-    /// removal run in the same main-actor turn (`ImagePipeline.discard` is synchronous, no actor hop between them),
-    /// and `verworfen` counts only a picture that was actually removed.
+    /// Only when `picture` is still unwanted at this moment: removes it from the candidates and drops its bitmap.
+    /// Decision and removal run in the same main-actor turn (`ImagePipeline.discard` is synchronous, no actor hop
+    /// between them), and `verworfen` counts only a picture that was actually removed.
     private static func discard(_ picture: String) {
-        loaded.removeAll { $0 == picture }
         discardWhenDone.remove(picture)
-        guard unwanted(picture), let u = URL(string: picture),
-              ImagePipeline.shared.discard(u, target: .heroBackdrop) else { return }
+        // Fix round 2: a picture kept because something wants it stays in `loaded` (a later swap counts `genutzt`).
+        guard unwanted(picture) else { return }
+        loaded.removeAll { $0 == picture }
+        guard let u = URL(string: picture), ImagePipeline.shared.discard(u, target: .heroBackdrop) else { return }
         tally.discarded()
         openWindow()
     }
