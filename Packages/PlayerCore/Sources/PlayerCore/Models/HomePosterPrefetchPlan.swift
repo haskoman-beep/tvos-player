@@ -81,3 +81,16 @@ extension OverlayBackoff {
         return "Addon-Poster pausiert \(Int(wait(now: now).rounded())) s (Fehler \(failures))"
     }
 }
+
+/// Final review F4: how many `HomeView`s are on screen. A rebuilt tab view can run the new view's `onAppear` before
+/// the old one's `onDisappear`, so a bool would end suspended while home is visible; the home poster prefetch is
+/// suspended only while the count is 0 (never below 0).
+public struct VisibleCount: Sendable, Equatable {
+    private var count = 0
+
+    public init() {}
+
+    public var isVisible: Bool { count > 0 }
+    public mutating func appeared() { count += 1 }
+    public mutating func disappeared() { count = max(0, count - 1) }
+}

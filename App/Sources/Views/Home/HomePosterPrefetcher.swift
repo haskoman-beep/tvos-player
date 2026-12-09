@@ -22,8 +22,10 @@ import PlayerCore
     private var logTask: Task<Void, Never>?
     /// Bumped by `reset`: an overlay warm-up of the old profile does not report into the new window.
     private var epoch = 0
-    /// Fix round 1: home is covered (detail page, player, other tab); no new warm-up starts.
-    private var suspended = false
+    /// Fix round 1: home is covered (detail page, player, other tab); no new warm-up starts. Final review F4: counted
+    /// per visible `HomeView` (a rebuilt tab view can show the new view before the old one disappears).
+    private var visible = VisibleCount()
+    private var suspended: Bool { !visible.isVisible }
 
     private init() {}
 
@@ -33,13 +35,14 @@ import PlayerCore
     /// Home left (`HomeView.onDisappear`): the waiting row-below step goes and nothing new starts. Requests already
     /// sent run on and fill the caches.
     func suspend() {
-        suspended = true
+        visible.disappeared()
+        guard suspended else { return }
         belowTask?.cancel()
         belowTask = nil
     }
 
     /// Home visible again (`HomeView.onAppear`).
-    func resume() { suspended = false }
+    func resume() { visible.appeared() }
 
     /// A home card got the focus (`HomeRowView.routeChanged`). Any focus step drops the waiting row-below step.
     func focused(_ m: MetaPreview, in row: HomeRow, items: [MetaPreview], model: AppModel) {
