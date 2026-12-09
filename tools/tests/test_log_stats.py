@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -132,6 +133,114 @@ class WaveFourSectionTests(unittest.TestCase):
         r = log_stats.report(log_stats.parse(OLD_LINES))
         for word in ("backdrop preload", "home prefetch", "poster pauses", "[ruhe="):
             self.assertNotIn(word, r)
+
+
+def _w4(t, text):
+    return f"2026-12-06T10:{t}.000Z [CCCC0003] INFO  {text}"
+
+
+# A/B session: 800 (not logged) → 600 → 800, every wave-4 figure in each part.
+AB_LINES = [
+    _w4("00:00", "start: App 0.4.0 (b1) · 1 Profil(e)"),
+    _w4("00:10", "metric: hero.backdrop 700 · cache ja · ruhe 800"),
+    _w4("00:11", "bilder: Hintergrund vorgeladen 2 · genutzt 1 · schon da 1"),
+    _w4("00:12", "poster: Vorladen Startseite 10 Kacheln · Bilder 6 · Overlays 3/4 (Cache 1, Netz 3)"),
+    _w4("00:13", "poster: Addon-Poster pausiert 15 s (Fehler 1)"),
+    _w4("00:14", "bilder: Erste Poster 12 · aus Speicher 4 · geladen 8 (längstes 400 ms, Ø 200 ms) · eingeblendet 8"),
+    _w4("00:15", "bilder: Cache Treffer 30 / Fehlgriffe 10 (neu 8 · andere Größe 1 · verdrängt 3 · läuft schon 0)"),
+    _w4("00:16", "hero: Fokus-Hintergrund tt0000001 nach 800 ms Ruhe"),
+    _w4("00:17", "poster: Erneuert 3 (neu 1, gleich 1, ohne Antwort 1)"),
+    _w4("00:18", "ruckler: Startseite 5,0 s: 300 Bilder (60 Hz) · 0 verpasst · ≈0 Bilder fehlen · längstes 17 ms · ruhe 800"),
+    _w4("01:00", "hero: Test Hintergrund-Ruhe 600 ms"),
+    _w4("01:10", "metric: hero.backdrop 500 · cache nein · ruhe 600"),
+    _w4("01:11", "bilder: Hintergrund vorgeladen 4 · genutzt 2 · unterwegs 1 · schon da 0"),
+    _w4("01:12", "poster: Vorladen Startseite 20 Kacheln · Bilder 9 · Overlays 1/2 (Cache 0, Netz 2)"),
+    _w4("01:15", "bilder: Cache Treffer 5 / Fehlgriffe 5 (neu 4 · andere Größe 0 · verdrängt 7 · läuft schon 0)"),
+    _w4("01:16", "hero: Fokus-Hintergrund tt0000002 nach 600 ms Ruhe"),
+    _w4("01:17", "poster: Erneuert 2 (neu 2, gleich 0, ohne Antwort 0)"),
+    _w4("02:00", "hero: Test Hintergrund-Ruhe 800 ms"),
+    _w4("02:10", "metric: hero.backdrop 900 · cache nein · ruhe 800"),
+]
+
+
+class SegmentTests(unittest.TestCase):
+    """Final review F1: every wave-4 figure per rest variant, segmented at the switch lines in log order."""
+
+    def test_two_switch_lines_give_three_segments(self):
+        segs = log_stats.segments(AB_LINES)
+        self.assertEqual([(g["ruhe"], g["first"], g["last"]) for g in segs], [(800, 1, 10), (600, 11, 17), (800, 18, 19)])
+        a, b, c = (log_stats.parse(g["lines"]) for g in segs)
+        self.assertEqual(a["preload"]["started"], 2)
+        self.assertEqual(b["preload"]["started"], 4)
+        self.assertEqual(b["preload"]["inflight"], 1)
+        self.assertEqual(a["home_prefetch"]["net"], 3)
+        self.assertEqual(b["home_prefetch"]["net"], 2)
+        self.assertEqual(a["cache"]["evict"], 3)
+        self.assertEqual(b["cache"]["evict"], 7)
+        self.assertEqual(a["renewals"]["renewed"], 3)
+        self.assertEqual(b["renewals"]["new"], 2)
+        self.assertEqual(c["metrics"]["hero.backdrop"], [900])
+        self.assertEqual(c["preload"]["lines"], 0)
+
+    def test_segment_report_blocks(self):
+        r = log_stats.segment_report(AB_LINES)
+        blocks = r.split("== Abschnitt ")[1:]
+        self.assertEqual(len(blocks), 3)
+        self.assertTrue(blocks[0].startswith("1: ruhe=800 (Zeilen 1–10) =="))
+        self.assertTrue(blocks[1].startswith("2: ruhe=600 (Zeilen 11–17) =="))
+        self.assertTrue(blocks[2].startswith("3: ruhe=800 (Zeilen 18–19) =="))
+        first = blocks[0]
+        for part in ("metric hero.backdrop: n=1", "backdrop preload: started=2 used=1 there=1",
+                     "home prefetch: tiles=10", "poster pauses: n=1", "pictures Erste Poster: n=12",
+                     "cache evict: 3", "backdrop rest: n=1", "poster renewals: lines=1 renewed=3 new=1 same=1 noAnswer=1",
+                     "frames Startseite: windows=1"):
+            self.assertIn(part, first)
+        self.assertIn("backdrop preload: started=4 used=2 there=0 inflight=1", blocks[1])
+        self.assertIn("cache evict: 7", blocks[1])
+        self.assertNotIn("poster pauses", blocks[1])
+        self.assertIn("metric hero.backdrop: n=1 med=900", blocks[2])
+
+    def test_whole_log_sums_renewals_and_inflight(self):
+        r = log_stats.report(log_stats.parse(AB_LINES))
+        self.assertIn("poster renewals: lines=2 renewed=5 new=3 same=1 noAnswer=1", r)
+        self.assertIn("backdrop preload: started=6 used=3 there=1 inflight=1", r)
+
+    def test_repeated_switch_to_the_same_value_does_not_split(self):
+        lines = AB_LINES[:11] + [_w4("01:01", "hero: Test Hintergrund-Ruhe 600 ms")] + AB_LINES[11:]
+        self.assertEqual([g["ruhe"] for g in log_stats.segments(lines)], [800, 600, 800])
+
+    def test_restart_falls_back_to_800(self):
+        # A launch with the stored 800 logs no switch line, so the start line itself ends the 600 part.
+        lines = AB_LINES[:17] + [_w4("01:50", "start: App 0.4.0 (b1) · 1 Profil(e)"),
+                                 _w4("01:51", "metric: hero.backdrop 950 · cache nein · ruhe 800")]
+        segs = log_stats.segments(lines)
+        self.assertEqual([(g["ruhe"], g["first"], g["last"]) for g in segs], [(800, 1, 10), (600, 11, 17), (800, 18, 19)])
+
+    def test_no_switch_line_no_segments(self):
+        self.assertEqual(log_stats.segments(OLD_LINES), [])
+        self.assertEqual(log_stats.segment_report(OLD_LINES), "")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            log_stats.main([SAMPLE])
+        self.assertNotIn("Abschnitt", out.getvalue())
+
+    def test_main_prints_segments_after_the_whole_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "ab.log")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(AB_LINES) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(log_stats.main([path]), 0)
+        text = out.getvalue()
+        self.assertIn("== Abschnitt 3: ruhe=800", text)
+        self.assertLess(text.index("hangs: "), text.index("== Abschnitt 1"))
+
+    def test_old_preload_line_still_parses(self):
+        s = log_stats.parse(["x bilder: Hintergrund vorgeladen 5 · genutzt 3 · schon da 2"])
+        p = s["preload"]
+        self.assertEqual((p["started"], p["used"], p["there"], p["inflight"]), (5, 3, 2, 0))
+        self.assertIn("backdrop preload: started=5 used=3 there=2\n", log_stats.report(s) + "\n")
 
 
 class MetricSplitTests(unittest.TestCase):

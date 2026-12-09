@@ -13,8 +13,9 @@ Sections (each only when the log has such lines):
   cache     `bilder: Cache Treffer …` lines
   frames    `ruckler: Startseite …` windows (other places go to `metric ruckler.<place>`, longest frame); windows
             tagged ` · ruhe N` are also summed per rest variant (`frames Startseite [ruhe=N]`)
-  backdrop preload / home prefetch / poster pauses
-            `Hintergrund vorgeladen …`, `Vorladen Startseite …` and `Addon-Poster pausiert …` lines summed
+  backdrop preload / home prefetch / poster pauses / poster renewals
+            `Hintergrund vorgeladen …` (with `inflight` = `unterwegs` when the lines carry it), `Vorladen Startseite …`,
+            `Addon-Poster pausiert …` and `Erneuert …` lines summed
   backdrop rest, tile swaps, overlays, detail load times (`detail: Ladezeiten …`, with `detail Vollständig fehlt: N`
             for the lines with `Vollständig –`)
   host      `bilder: Netz <host> …` lines summed per host
@@ -22,6 +23,11 @@ Sections (each only when the log has such lines):
   hangs     main-thread hangs (`ruckler: … hing …`)
   last-run  hangs that outlived the previous run (`ruckler: Hauptthread hing beim letzten Lauf mindestens N s …`):
             count, longest, the `zuletzt` texts
+
+Segments: when a log holds switch lines of „Hintergrund-Ruhe (Test)“ (`hero: Test Hintergrund-Ruhe N ms`), each
+file's block is followed by one block per rest variant in log order (`== Abschnitt k: ruhe=N (Zeilen a–b) ==`)
+with the wave-4 figures of that part: metric hero.backdrop, pictures Erste Poster, frames Startseite, backdrop rest,
+backdrop preload, home prefetch, poster pauses, poster renewals, cache evict. Not for the `gesamt` block.
 
 Standard library only; the files are read with errors="replace", so broken bytes never stop it."""
 import collections
@@ -56,7 +62,12 @@ RE_FRAMES = re.compile(r"ruckler: (\S+) ([\d,]+) s: (\d+) Bilder \((\d+) Hz\) ·
                        r" · längstes (\d+) ms")
 RE_FRAMES_RUHE = re.compile(r" · ruhe (\d+)")
 RE_TIMESTAMP = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z")
-RE_PRELOAD = re.compile(r"Hintergrund vorgeladen (\d+) · genutzt (\d+) · schon da (\d+)")
+# Final review F2: `unterwegs N` (preload still running at the swap) since the final fix wave; older lines lack it.
+RE_PRELOAD = re.compile(r"Hintergrund vorgeladen (\d+) · genutzt (\d+)(?: · unterwegs (\d+))? · schon da (\d+)")
+RE_RENEWAL = re.compile(r"poster: Erneuert (\d+) \(neu (\d+), gleich (\d+), ohne Antwort (\d+)\)")
+# Final review F1: the diagnosis switch „Hintergrund-Ruhe (Test)“ changed (HomeFocus.restBase); 800 is not logged at start.
+RE_REST_SWITCH = re.compile(r" hero: Test Hintergrund-Ruhe (\d+) ms")
+DEFAULT_RUHE = 800
 RE_HOME_PREFETCH = re.compile(r"Vorladen Startseite (\d+) Kacheln · Bilder (\d+) · Overlays (\d+)/(\d+) \(Cache (\d+), Netz (\d+)\)")
 RE_POSTER_PAUSE = re.compile(r"poster: Addon-Poster pausiert (\d+) s")
 RE_NEAR = re.compile(r"verpasst bei: ([^·]+)")
@@ -125,7 +136,8 @@ def parse(lines):
         "frames": {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0},
         "near": collections.Counter(),
         "frames_ruhe": {},
-        "preload": {"lines": 0, "started": 0, "used": 0, "there": 0},
+        "preload": {"lines": 0, "started": 0, "used": 0, "there": 0, "inflight": 0, "inflight_lines": 0},
+        "renewals": {"lines": 0, "renewed": 0, "new": 0, "same": 0, "none": 0},
         "home_prefetch": {"lines": 0, "tiles": 0, "pictures": 0, "found": 0, "total": 0, "net": 0, "times": []},
         "poster_pauses": [],
         "rest": [], "hangs": [],
@@ -199,7 +211,14 @@ def parse(lines):
         m = RE_PRELOAD.search(line)
         if m:
             pl = s["preload"]
-            pl["lines"] += 1; pl["started"] += int(m.group(1)); pl["used"] += int(m.group(2)); pl["there"] += int(m.group(3))
+            pl["lines"] += 1; pl["started"] += int(m.group(1)); pl["used"] += int(m.group(2)); pl["there"] += int(m.group(4))
+            if m.group(3) is not None:
+                pl["inflight"] += int(m.group(3)); pl["inflight_lines"] += 1
+        m = RE_RENEWAL.search(line)
+        if m:
+            rn = s["renewals"]
+            rn["lines"] += 1; rn["renewed"] += int(m.group(1)); rn["new"] += int(m.group(2))
+            rn["same"] += int(m.group(3)); rn["none"] += int(m.group(4))
         m = RE_HOME_PREFETCH.search(line)
         if m:
             hp = s["home_prefetch"]
@@ -349,7 +368,8 @@ def report(s):
         out.append(f"  tile swaps: n={sw['n']} gap={sw['gap']} waitLongest[{desc(sw['wait'])}]")
     pl = s["preload"]
     if pl["lines"]:
-        out.append(f"  backdrop preload: started={pl['started']} used={pl['used']} there={pl['there']}")
+        out.append(f"  backdrop preload: started={pl['started']} used={pl['used']} there={pl['there']}"
+                   + (f" inflight={pl['inflight']}" if pl["inflight_lines"] else ""))
     hp = s["home_prefetch"]
     if hp["lines"]:
         # Acceptance „≤ 30 addon requests per minute“: net requests over the span of the lines (at least one minute,
@@ -360,6 +380,10 @@ def report(s):
                    f" overlays={hp['found']}/{hp['total']} net={hp['net']} span={span}s perMin={per_min}")
     if s["poster_pauses"]:
         out.append(f"  poster pauses: n={len(s['poster_pauses'])} seconds[{desc(s['poster_pauses'])}]")
+    rn = s["renewals"]
+    if rn["lines"]:
+        out.append(f"  poster renewals: lines={rn['lines']} renewed={rn['renewed']} new={rn['new']} same={rn['same']}"
+                   f" noAnswer={rn['none']}")
     if s["overlays"]:
         out.append(f"  overlays warm blocks: {desc(s['overlays'])}")
     d = s["detail"]
@@ -389,6 +413,45 @@ def report(s):
     return "\n".join(out)
 
 
+def segments(lines):
+    """Final review F1: the log cut at every change of the rest variant, in log order (two 800 parts stay apart).
+    Before the first switch line the variant is 800 (not logged at start); a `start: App` line falls back to 800 too
+    (a launch with the stored 800 logs no switch line). A switch line to the current value does not cut. Without any
+    switch line: no segments. Each segment: `ruhe`, `first`/`last` (1-based line numbers) and its `lines`."""
+    if not any(RE_REST_SWITCH.search(line) for line in lines):
+        return []
+    segs = []
+    ruhe = DEFAULT_RUHE
+    for i, line in enumerate(lines, start=1):
+        m = RE_REST_SWITCH.search(line)
+        new = int(m.group(1)) if m else (DEFAULT_RUHE if RE_START.search(line) else ruhe)
+        if not segs or new != ruhe:
+            ruhe = new
+            segs.append({"ruhe": ruhe, "first": i, "last": i, "lines": []})
+        segs[-1]["lines"].append(line)
+        segs[-1]["last"] = i
+    return segs
+
+
+# The whole-log report lines a segment block repeats (the wave-4 figures), plus `cache evict`.
+SEGMENT_PREFIXES = ("  metric hero.backdrop:", "  metric hero.backdrop [", "  pictures Erste Poster", "  frames Startseite", "  backdrop rest",
+                    "  backdrop preload", "  home prefetch", "  poster pauses", "  poster renewals")
+
+
+def segment_report(lines):
+    """One block per segment (`== Abschnitt k: ruhe=N (Zeilen a–b) ==`); empty without switch lines."""
+    out = []
+    for k, g in enumerate(segments(lines), start=1):
+        out.append(f"== Abschnitt {k}: ruhe={g['ruhe']} (Zeilen {g['first']}–{g['last']}) ==")
+        s = parse(g["lines"])
+        for line in report(s).splitlines():
+            if line.startswith(SEGMENT_PREFIXES):
+                out.append(line)
+        if s["cache"]["lines"]:
+            out.append(f"  cache evict: {s['cache']['evict']}")
+    return "\n".join(out)
+
+
 def main(argv):
     if not argv:
         print("usage: log_stats.py <log file>...", file=sys.stderr)
@@ -404,6 +467,9 @@ def main(argv):
         every += lines
         print(f"\n===== {os.path.basename(path)} · lines={len(lines)}")
         print(report(parse(lines)))
+        blocks = segment_report(lines)
+        if blocks:
+            print(blocks)
     if len(argv) > 1:
         print(f"\n===== gesamt · lines={len(every)}")
         print(report(parse(every)))
