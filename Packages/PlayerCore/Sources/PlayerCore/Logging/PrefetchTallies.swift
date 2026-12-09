@@ -1,16 +1,18 @@
 import Foundation
 
 /// W4-1: counts of the hero backdrop preload for one log window
-/// („Hintergrund vorgeladen 5 · genutzt 3 · unterwegs 1 · schon da 2“).
+/// („Hintergrund vorgeladen 5 · genutzt 3 · unterwegs 1 · schon da 2 · verworfen 1“).
 /// `started`: a preload began, `alreadyThere`: the bitmap was in memory already, `shown(preloaded:)`: a swap used a
 /// bitmap that a preload had put there, `joinedInFlight`: the preload of the swapped-to picture was still running at
-/// the swap (the backdrop joins that load; final review F2). `take()` returns the line and clears the window; nil
+/// the swap (the backdrop joins that load; final review F2), `discarded`: a preloaded bitmap left the memory cache
+/// unused (preload fix P3). `take()` returns the line and clears the window; nil
 /// without activity.
 public struct BackdropPreloadTally: Sendable, Equatable {
     private var startedCount = 0
     private var there = 0
     private var used = 0
     private var inFlight = 0
+    private var discardedCount = 0
 
     public init() {}
 
@@ -18,11 +20,14 @@ public struct BackdropPreloadTally: Sendable, Equatable {
     public mutating func alreadyThere() { there += 1 }
     public mutating func shown(preloaded: Bool) { if preloaded { used += 1 } }
     public mutating func joinedInFlight() { inFlight += 1 }
+    /// Preload fix (P3): a preloaded backdrop left the memory cache unused (the focus left its card before the swap).
+    public mutating func discarded() { discardedCount += 1 }
 
     public mutating func take() -> String? {
         defer { self = BackdropPreloadTally() }
-        guard startedCount > 0 || there > 0 || used > 0 || inFlight > 0 else { return nil }
+        guard startedCount > 0 || there > 0 || used > 0 || inFlight > 0 || discardedCount > 0 else { return nil }
         return "Hintergrund vorgeladen \(startedCount) · genutzt \(used) · unterwegs \(inFlight) · schon da \(there)"
+            + " · verworfen \(discardedCount)"
     }
 }
 

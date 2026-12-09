@@ -109,33 +109,35 @@ import Testing
             == FocusRest.Stop(backdropWait: nil, prefetchWait: 1000))
 }
 
-// W4 task 2 (4.1): the focused card's backdrop is preloaded during the rest, but only once the user has stood longer
-// than between their last two presses (no 7.9 MB bitmap per press while pressing in a rhythm).
+// Preload fix (device test w4: 34 of 59 preloads were for cards left before the swap): the preload starts a fixed
+// lead before the swap, `max(250, rest − 250)`, never after the swap. The "last gap + margin" rule is gone.
 
-@Test func preloadStartsEarlyOnASingleStop() {
-    var r = BackdropRest()
+@Test func preloadStartsALeadBeforeTheSwap() {
     #expect(BackdropRest.preloadMinMilliseconds == 250)
-    #expect(BackdropRest.preloadMarginMilliseconds == 100)
-    let rest = r.moved(at: 10)
-    #expect(rest == 800)
-    #expect(r.preloadWait(rest: rest) == 250)
+    #expect(BackdropRest.preloadLeadMilliseconds == 250)
+    let r = BackdropRest()
+    #expect(r.preloadWait(rest: 800) == 550)
+    #expect(r.preloadWait(rest: 600) == 350)
+    #expect(r.preloadWait(rest: 400) == 250)
+    #expect(r.preloadWait(rest: 1500) == 1250)
+    #expect(r.preloadWait(rest: 300) == 250)
+    // Never more than the rest itself.
+    #expect(r.preloadWait(rest: 200) == 200)
 }
 
-@Test func preloadWaitsLongerThanTheLatestGap() {
+@Test func preloadLeadIgnoresTheLatestGap() {
     var r = BackdropRest()
     _ = r.moved(at: 0)
     _ = r.moved(at: 1.0)
     let rest = r.moved(at: 1.4)
-    // Latest gap 400 ms: 400 + 100.
+    // Rhythm rest 1000 + 300; the preload starts 250 ms before it, whatever the latest gap (400 ms).
     #expect(rest == 1300)
-    #expect(r.preloadWait(rest: rest) == 500)
+    #expect(r.preloadWait(rest: rest) == 1050)
 
     var s = BackdropRest()
-    _ = s.moved(at: 0)
-    let capped = s.moved(at: 1.45)
-    // Latest gap 1.45 s: 1550 would come after the swap, the rest caps it.
-    #expect(capped == 1500)
-    #expect(s.preloadWait(rest: capped) == min(1500, 1550))
+    let single = s.moved(at: 10)
+    #expect(single == 800)
+    #expect(s.preloadWait(rest: single) == 550)
 }
 
 @Test func preloadNeverAfterTheSwap() {

@@ -163,6 +163,19 @@ actor ImagePipeline {
         updateBudget(force: true, reason: active ? "Wiedergabe" : "Wiedergabe beendet")
     }
 
+    /// Preload fix (P2): removes the decoded picture of `url` at `target` from the memory cache (a preloaded backdrop
+    /// the user left before its swap). Not counted as released (`freigegeben`, no budget pressure), and the address
+    /// forgets this key, so a later request counts as `neu`, not `verdrängt`. The URLCache (memory and disk) stays.
+    /// Returns whether a picture was removed.
+    @discardableResult
+    func discard(_ url: URL, target: ImageTarget, blur: Int = 0) -> Bool {
+        let key = Self.memoryKey(url, target: target, blur: blur)
+        guard memory.object(forKey: key as NSString) != nil else { return false }
+        tracker.clearing { memory.removeObject(forKey: key as NSString) }
+        lastKeys.remove(Self.lastKey(url, blur: blur), ifValue: key)
+        return true
+    }
+
     private func memoryWarning() {
         clearMemory()
         updateBudget(force: true, reason: "Speicherwarnung")
@@ -496,12 +509,13 @@ private final class CacheCostTracker: NSObject, NSCacheDelegate, @unchecked Send
     private var bytes = 0
     /// P3: releases counted for the 30 s cache line (budget pressure: e.g. 4K backdrops pushing posters out).
     private let stats: CacheStats
-    /// P3 review M1: set while `clearMemory` empties the cache (NSCache reports each object as evicted then).
+    /// P3 review M1: set while `clearMemory` empties the cache or `discard` removes one picture (NSCache reports
+    /// each object as evicted then).
     private var isClearing = false
 
     init(stats: CacheStats) { self.stats = stats }
 
-    /// Runs `body` (removing all objects) without counting its removals as released.
+    /// Runs `body` (removing objects on purpose) without counting its removals as released.
     func clearing(_ body: () -> Void) {
         lock.lock(); isClearing = true; lock.unlock()
         body()
@@ -822,6 +836,10 @@ final class LockedKeys: @unchecked Sendable {
         lock.unlock()
     }
     func removeAll() { lock.lock(); map.removeAll(); lock.unlock() }
+    /// Forgets `k` only while it still names `v` (another size decoded since keeps its entry).
+    func remove(_ k: String, ifValue v: String) {
+        lock.lock(); if map[k] == v { map[k] = nil }; lock.unlock()
+    }
 }
 
 /// Welle F-g: Treffer/Fehlgriffe des Bild-Speichercaches, höchstens alle 30 s eine Logzeile (nur wenn etwas passiert ist).

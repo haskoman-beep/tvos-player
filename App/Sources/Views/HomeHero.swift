@@ -76,7 +76,8 @@ final class HomeFocus {
         pending?.cancel()
         pending = nil
         // W4 task 2 fix 1: a card the user passed is not loaded later (W4-6: nothing while pressing in a rhythm).
-        HeroBackdropPreloader.dropWaiting()
+        // Preload fix P2: a backdrop preloaded for a card the user left before its swap leaves the memory cache.
+        HeroBackdropPreloader.focusMoved(to: m.heroPicture)
         // Task 5.2: no token = nothing to show (option off, or this card is shown already): prefetch only.
         let token = follow.focus(m.id, follows: followsBackdrop)
         let restMs: Int = rest.moved(at: landed, wantsSwap: token != nil)
@@ -84,8 +85,8 @@ final class HomeFocus {
         let stop = FocusRest.stop(alreadyShown: token == nil, backdropRest: restMs,
                                   fadeMilliseconds: HeroMetrics.backdropFadeMilliseconds)
         guard stop.backdropWait != nil || onRest != nil else { return }
-        // W4 task 2 (4.1): the backdrop is preloaded part way into the rest, once the user stood longer than between
-        // the last two presses (never during a press rhythm; at most the whole rest).
+        // W4 task 2 (4.1): the backdrop is preloaded part way into the rest; preload fix P1: 250 ms before the swap
+        // (`BackdropRest.preloadWait`, at least 250 ms after the stop, at most the whole rest).
         let preloadWait: Int? = stop.backdropWait.map { rest.preloadWait(rest: $0) }
         pending = Task { [weak self] in
             if let wait = stop.backdropWait, let token {
@@ -169,7 +170,8 @@ final class HomeFocus {
     func leaveRows() {
         pending?.cancel()
         pending = nil
-        HeroBackdropPreloader.dropWaiting()   // W4 task 2: a running preload ends on its own
+        // W4 task 2: a running preload ends on its own; preload fix P2: unused preloaded backdrops are discarded.
+        HeroBackdropPreloader.focusMoved(to: nil)
         follow.leave()
         rest.reset()
         if inRows { inRows = false }
@@ -319,7 +321,10 @@ struct HeroScrim: View {
 /// `original`, ≈ 7.9 MB in the memory cache) so the swap after the rest finds it decoded. One preload at a time
 /// (PlayerCore `BackdropPreloadSlot`, only the newest request waits), and only from `HomeFocus.set` after
 /// `BackdropRest.preloadWait`, so a press rhythm preloads nothing and the cache does not evict more. Every 30 s
-/// window with activity logs one `bilder` line (`BackdropPreloadTally`: vorgeladen · genutzt · unterwegs · schon da).
+/// window with activity logs one `bilder` line (`BackdropPreloadTally`: vorgeladen · genutzt · unterwegs · schon da ·
+/// verworfen). Preload fix P2: when the focus leaves a card before the swap to its preloaded backdrop, that bitmap
+/// leaves the memory cache (`ImagePipeline.discard`), unless a hero view shows it or the focused card has it
+/// (`BackdropPreloadDiscard`); a running preload is let finish (a `HeroPicture` may share it) and checked again then.
 @MainActor enum HeroBackdropPreloader {
     private static var slot = BackdropPreloadSlot()
     private static var tally = BackdropPreloadTally()
@@ -328,6 +333,12 @@ struct HeroScrim: View {
     private static var loaded: [String] = []
     private static let windowSeconds = 30
     private static let loadedLimit = 4
+    /// Preload fix P2: the picture of the card focused now (nil: the focus left the rows).
+    private static var focused: String?
+    /// Preload fix P2: running preloads the focus left; checked again when their load ends.
+    private static var discardWhenDone: Set<String> = []
+    /// Preload fix P2: pictures the `HeroPicture` views show now, with how many views show each.
+    private static var shownCounts: [String: Int] = [:]
 
     /// Preloads `picture` unless it is in memory already (`schon da`) or is the running or waiting one.
     static func preload(_ picture: String?) {
@@ -344,11 +355,42 @@ struct HeroScrim: View {
     /// The focus left the rows: the waiting request is dropped (a running one ends on its own).
     static func dropWaiting() { slot.dropWaiting() }
 
+    /// Preload fix P2: the focus moved to a card with `picture` (nil: it left the rows). Drops the waiting request;
+    /// every preloaded picture not swapped to leaves the memory cache unless it is shown or is `picture`. A running
+    /// one finishes first (a `HeroPicture` may have joined the load).
+    static func focusMoved(to picture: String?) {
+        slot.dropWaiting()
+        focused = picture
+        let shown = Set(shownCounts.keys)
+        for p in loaded where BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: shown, focused: picture) {
+            if slot.isRunning(p) { discardWhenDone.insert(p) } else { discard(p) }
+        }
+    }
+
+    /// Preload fix P2: a `HeroPicture` shows `new` instead of `old` (nil: nothing).
+    static func showing(_ new: String?, instead old: String?) {
+        guard new != old else { return }
+        if let old, let n = shownCounts[old] { shownCounts[old] = n > 1 ? n - 1 : nil }
+        if let new { shownCounts[new, default: 0] += 1 }
+    }
+
+    private static func discard(_ picture: String) {
+        loaded.removeAll { $0 == picture }
+        discardWhenDone.remove(picture)
+        guard let u = URL(string: picture) else { return }
+        Task {
+            guard await ImagePipeline.shared.discard(u, target: .heroBackdrop) else { return }
+            tally.discarded()
+            openWindow()
+        }
+    }
+
     /// The backdrop followed the focus to `picture`; `inMemory`: its bitmap was decoded already at the swap.
     /// Final review F2: a preload of `picture` still running at the swap counts as `unterwegs` (`HeroPicture` joins
     /// that load, `inFlight`), not as unused.
     static func swapped(_ picture: String, inMemory: Bool) {
         slot.dropWaiting(picture)   // fix 3: the backdrop loads it itself, it never counts as `vorgeladen`
+        discardWhenDone.remove(picture)
         guard let i = loaded.firstIndex(of: picture) else { return }
         loaded.remove(at: i)
         if inMemory {
@@ -375,6 +417,11 @@ struct HeroScrim: View {
             // Awaits the load (`prefetch` returns at once), so the slot is busy until the bitmap is decoded. A
             // `HeroPicture` load of the same address joins this one (`inFlight`).
             _ = await ImagePipeline.shared.image(u, target: .heroBackdrop)
+            // Preload fix P2: the focus left this card while it loaded; still neither shown nor focused: discard.
+            if discardWhenDone.remove(picture) != nil, loaded.contains(picture),
+               BackdropPreloadDiscard.shouldDiscard(preloaded: picture, shown: Set(shownCounts.keys), focused: focused) {
+                discard(picture)
+            }
             if let next = slot.finished() { run(next) }
         }
     }
@@ -432,7 +479,13 @@ struct HeroPicture: View {
         // since device test 1 it is ≈ 7.9 MiB, below `RemoteImage.releaseBytes`, so it is released without a size
         // check. On return `.task(id:)` runs again and takes it from the memory cache (`aus Speicher` in the
         // `bilder: Hintergrund` line) or the URLCache.
-        .onDisappear { shown = nil }
+        .onDisappear { show(nil) }
+    }
+
+    /// Preload fix P2: every change of the shown picture goes through here, so the preloader never discards it.
+    private func show(_ new: Shown?) {
+        HeroBackdropPreloader.showing(new?.url, instead: shown?.url)
+        shown = new
     }
 
     /// W4-1: `hero.backdrop` for a focus-driven switch to `s` (the stamp is used once; other pictures log nothing).
@@ -446,7 +499,7 @@ struct HeroPicture: View {
 
     private func load() async {
         guard let s = url, let u = URL(string: s) else {
-            withAnimation(fade) { shown = nil }
+            withAnimation(fade) { show(nil) }
             return
         }
         if shown?.url == s { return }
@@ -454,7 +507,7 @@ struct HeroPicture: View {
         let started = ContinuousClock.now
         // Speichercache-Treffer nach dem Freigeben (Rückkehr): sofort, ohne Überblendung.
         if shown == nil, let hit = ImagePipeline.shared.cachedImage(u, target: target) {
-            shown = Shown(url: s, image: hit)
+            show(Shown(url: s, image: hit))
             if logs { logBackdropSwap(s) }
             if logs { PictureArrivalLog.backdrop.note(hit, fromMemory: true, waitMs: 0, fades: false) }   // P3
             return
@@ -465,7 +518,7 @@ struct HeroPicture: View {
         let waited = Metric.ms(started.duration(to: ContinuousClock.now))
         if logs { PictureArrivalLog.backdrop.note(img, fromMemory: inMemory, waitMs: waited, fades: true) }
         if logs { logBackdropSwap(s) }
-        withAnimation(fade) { shown = Shown(url: s, image: img) }
+        withAnimation(fade) { show(Shown(url: s, image: img)) }
     }
 }
 

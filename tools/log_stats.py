@@ -14,7 +14,8 @@ Sections (each only when the log has such lines):
   frames    `ruckler: Startseite …` windows (other places go to `metric ruckler.<place>`, longest frame); windows
             tagged ` · ruhe N` are also summed per rest variant (`frames Startseite [ruhe=N]`)
   backdrop preload / home prefetch / poster pauses / poster renewals
-            `Hintergrund vorgeladen …` (with `inflight` = `unterwegs` when the lines carry it), `Vorladen Startseite …`,
+            `Hintergrund vorgeladen …` (with `inflight` = `unterwegs` and `discarded` = `verworfen` when the lines
+            carry them), `Vorladen Startseite …`,
             `Addon-Poster pausiert …` and `Erneuert …` lines summed
   backdrop rest, tile swaps, overlays, detail load times (`detail: Ladezeiten …`, with `detail Vollständig fehlt: N`
             for the lines with `Vollständig –`)
@@ -63,7 +64,9 @@ RE_FRAMES = re.compile(r"ruckler: (\S+) ([\d,]+) s: (\d+) Bilder \((\d+) Hz\) ·
 RE_FRAMES_RUHE = re.compile(r" · ruhe (\d+)")
 RE_TIMESTAMP = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z")
 # Final review F2: `unterwegs N` (preload still running at the swap) since the final fix wave; older lines lack it.
-RE_PRELOAD = re.compile(r"Hintergrund vorgeladen (\d+) · genutzt (\d+)(?: · unterwegs (\d+))? · schon da (\d+)")
+# Preload fix P3: `verworfen N` (preloads discarded unused) at the end since the preload fix; older lines lack it.
+RE_PRELOAD = re.compile(r"Hintergrund vorgeladen (\d+) · genutzt (\d+)(?: · unterwegs (\d+))? · schon da (\d+)"
+                        r"(?: · verworfen (\d+))?")
 RE_RENEWAL = re.compile(r"poster: Erneuert (\d+) \(neu (\d+), gleich (\d+), ohne Antwort (\d+)\)")
 # Final review F1: the diagnosis switch „Hintergrund-Ruhe (Test)“ changed (HomeFocus.restBase); 800 is not logged at start.
 RE_REST_SWITCH = re.compile(r" hero: Test Hintergrund-Ruhe (\d+) ms")
@@ -136,7 +139,8 @@ def parse(lines):
         "frames": {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0},
         "near": collections.Counter(),
         "frames_ruhe": {},
-        "preload": {"lines": 0, "started": 0, "used": 0, "there": 0, "inflight": 0, "inflight_lines": 0},
+        "preload": {"lines": 0, "started": 0, "used": 0, "there": 0, "inflight": 0, "inflight_lines": 0,
+                    "discarded": 0, "discarded_lines": 0},
         "renewals": {"lines": 0, "renewed": 0, "new": 0, "same": 0, "none": 0},
         "home_prefetch": {"lines": 0, "tiles": 0, "pictures": 0, "found": 0, "total": 0, "net": 0, "times": []},
         "poster_pauses": [],
@@ -214,6 +218,8 @@ def parse(lines):
             pl["lines"] += 1; pl["started"] += int(m.group(1)); pl["used"] += int(m.group(2)); pl["there"] += int(m.group(4))
             if m.group(3) is not None:
                 pl["inflight"] += int(m.group(3)); pl["inflight_lines"] += 1
+            if m.group(5) is not None:
+                pl["discarded"] += int(m.group(5)); pl["discarded_lines"] += 1
         m = RE_RENEWAL.search(line)
         if m:
             rn = s["renewals"]
@@ -369,7 +375,8 @@ def report(s):
     pl = s["preload"]
     if pl["lines"]:
         out.append(f"  backdrop preload: started={pl['started']} used={pl['used']} there={pl['there']}"
-                   + (f" inflight={pl['inflight']}" if pl["inflight_lines"] else ""))
+                   + (f" inflight={pl['inflight']}" if pl["inflight_lines"] else "")
+                   + (f" discarded={pl['discarded']}" if pl["discarded_lines"] else ""))
     hp = s["home_prefetch"]
     if hp["lines"]:
         # Acceptance „≤ 30 addon requests per minute“: net requests over the span of the lines (at least one minute,

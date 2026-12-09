@@ -160,6 +160,7 @@ AB_LINES = [
     _w4("01:17", "poster: Erneuert 2 (neu 2, gleich 0, ohne Antwort 0)"),
     _w4("02:00", "hero: Test Hintergrund-Ruhe 800 ms"),
     _w4("02:10", "metric: hero.backdrop 900 · cache nein · ruhe 800"),
+    _w4("02:11", "bilder: Hintergrund vorgeladen 3 · genutzt 1 · unterwegs 0 · schon da 1 · verworfen 2"),
 ]
 
 
@@ -168,7 +169,7 @@ class SegmentTests(unittest.TestCase):
 
     def test_two_switch_lines_give_three_segments(self):
         segs = log_stats.segments(AB_LINES)
-        self.assertEqual([(g["ruhe"], g["first"], g["last"]) for g in segs], [(800, 1, 10), (600, 11, 17), (800, 18, 19)])
+        self.assertEqual([(g["ruhe"], g["first"], g["last"]) for g in segs], [(800, 1, 10), (600, 11, 17), (800, 18, 20)])
         a, b, c = (log_stats.parse(g["lines"]) for g in segs)
         self.assertEqual(a["preload"]["started"], 2)
         self.assertEqual(b["preload"]["started"], 4)
@@ -180,7 +181,9 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(a["renewals"]["renewed"], 3)
         self.assertEqual(b["renewals"]["new"], 2)
         self.assertEqual(c["metrics"]["hero.backdrop"], [900])
-        self.assertEqual(c["preload"]["lines"], 0)
+        self.assertEqual(c["preload"]["lines"], 1)
+        self.assertEqual(c["preload"]["discarded"], 2)
+        self.assertEqual(b["preload"]["discarded"], 0)
 
     def test_segment_report_blocks(self):
         r = log_stats.segment_report(AB_LINES)
@@ -188,7 +191,7 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(len(blocks), 3)
         self.assertTrue(blocks[0].startswith("1: ruhe=800 (Zeilen 1–10) =="))
         self.assertTrue(blocks[1].startswith("2: ruhe=600 (Zeilen 11–17) =="))
-        self.assertTrue(blocks[2].startswith("3: ruhe=800 (Zeilen 18–19) =="))
+        self.assertTrue(blocks[2].startswith("3: ruhe=800 (Zeilen 18–20) =="))
         first = blocks[0]
         for part in ("metric hero.backdrop: n=1", "backdrop preload: started=2 used=1 there=1",
                      "home prefetch: tiles=10", "poster pauses: n=1", "pictures Erste Poster: n=12",
@@ -199,11 +202,15 @@ class SegmentTests(unittest.TestCase):
         self.assertIn("cache evict: 7", blocks[1])
         self.assertNotIn("poster pauses", blocks[1])
         self.assertIn("metric hero.backdrop: n=1 med=900", blocks[2])
+        # Preload fix P3: `discarded=` per segment, only where the lines carry `verworfen`.
+        self.assertIn("backdrop preload: started=3 used=1 there=1 inflight=0 discarded=2", blocks[2])
+        self.assertNotIn("discarded=", blocks[1])
+        self.assertNotIn("discarded=", blocks[0])
 
     def test_whole_log_sums_renewals_and_inflight(self):
         r = log_stats.report(log_stats.parse(AB_LINES))
         self.assertIn("poster renewals: lines=2 renewed=5 new=3 same=1 noAnswer=1", r)
-        self.assertIn("backdrop preload: started=6 used=3 there=1 inflight=1", r)
+        self.assertIn("backdrop preload: started=9 used=4 there=2 inflight=1 discarded=2", r)
 
     def test_repeated_switch_to_the_same_value_does_not_split(self):
         lines = AB_LINES[:11] + [_w4("01:01", "hero: Test Hintergrund-Ruhe 600 ms")] + AB_LINES[11:]
@@ -241,6 +248,16 @@ class SegmentTests(unittest.TestCase):
         p = s["preload"]
         self.assertEqual((p["started"], p["used"], p["there"], p["inflight"]), (5, 3, 2, 0))
         self.assertIn("backdrop preload: started=5 used=3 there=2\n", log_stats.report(s) + "\n")
+
+    def test_preload_line_three_four_and_five_fields(self):
+        s = log_stats.parse(["x bilder: Hintergrund vorgeladen 5 · genutzt 3 · schon da 2",
+                             "x bilder: Hintergrund vorgeladen 4 · genutzt 2 · unterwegs 1 · schon da 0",
+                             "x bilder: Hintergrund vorgeladen 6 · genutzt 3 · unterwegs 0 · schon da 1 · verworfen 3"])
+        p = s["preload"]
+        self.assertEqual((p["lines"], p["started"], p["used"], p["there"], p["inflight"], p["discarded"]),
+                         (3, 15, 8, 3, 1, 3))
+        self.assertIn("backdrop preload: started=15 used=8 there=3 inflight=1 discarded=3\n",
+                      log_stats.report(s) + "\n")
 
 
 class MetricSplitTests(unittest.TestCase):

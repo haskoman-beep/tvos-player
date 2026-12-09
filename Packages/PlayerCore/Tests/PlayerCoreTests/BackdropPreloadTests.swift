@@ -24,7 +24,7 @@ import Testing
     t.alreadyThere()
     t.shown(preloaded: true)
     t.shown(preloaded: false)   // not preloaded: does not count as used
-    #expect(t.take() == "Hintergrund vorgeladen 2 · genutzt 1 · unterwegs 0 · schon da 1")
+    #expect(t.take() == "Hintergrund vorgeladen 2 · genutzt 1 · unterwegs 0 · schon da 1 · verworfen 0")
     #expect(t.take() == nil)
 }
 
@@ -102,10 +102,10 @@ import Testing
     t.shown(preloaded: true)
     t.joinedInFlight()
     t.alreadyThere()
-    #expect(t.take() == "Hintergrund vorgeladen 3 · genutzt 1 · unterwegs 1 · schon da 1")
+    #expect(t.take() == "Hintergrund vorgeladen 3 · genutzt 1 · unterwegs 1 · schon da 1 · verworfen 0")
     // A window with only a joined preload is activity too.
     t.joinedInFlight()
-    #expect(t.take() == "Hintergrund vorgeladen 0 · genutzt 0 · unterwegs 1 · schon da 0")
+    #expect(t.take() == "Hintergrund vorgeladen 0 · genutzt 0 · unterwegs 1 · schon da 0 · verworfen 0")
     #expect(t.take() == nil)
 }
 
@@ -121,4 +121,30 @@ import Testing
     #expect(s.isRunning("b"))
     #expect(s.finished() == nil)
     #expect(!s.isRunning("b"))
+}
+
+// Preload fix P2/P3: a preloaded backdrop the user left before its swap leaves the memory cache (`verworfen`), but
+// never while it is shown or belongs to the card focused now.
+
+@Test func preloadDiscardOnlyWhenNeitherShownNorFocused() {
+    let p = "https://example.invalid/p.jpg"
+    let q = "https://example.invalid/q.jpg"
+    #expect(BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [], focused: nil))
+    #expect(BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [q], focused: q))
+    // Shown by the hero (swapped to it, or the slide shows it): keep.
+    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [p], focused: nil))
+    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [q, p], focused: q))
+    // The card focused now is this picture's card (came back to it): keep.
+    #expect(!BackdropPreloadDiscard.shouldDiscard(preloaded: p, shown: [q], focused: p))
+}
+
+@Test func preloadTallyCountsDiscarded() {
+    var t = BackdropPreloadTally()
+    t.started(); t.started()
+    t.discarded()
+    #expect(t.take() == "Hintergrund vorgeladen 2 · genutzt 0 · unterwegs 0 · schon da 0 · verworfen 1")
+    // A window with only a discard is activity too (the preload started in the window before).
+    t.discarded()
+    #expect(t.take() == "Hintergrund vorgeladen 0 · genutzt 0 · unterwegs 0 · schon da 0 · verworfen 1")
+    #expect(t.take() == nil)
 }

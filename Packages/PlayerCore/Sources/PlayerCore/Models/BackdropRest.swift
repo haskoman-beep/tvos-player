@@ -24,8 +24,9 @@ public struct BackdropRest: Sendable, Equatable {
     public static let homeFocusQuiet: TimeInterval = Double(maxMilliseconds + fadeMilliseconds) / 1000
     /// W4 task 2 (4.1): the backdrop preload waits at least this long after a focus stop.
     public static let preloadMinMilliseconds = 250
-    /// The preload waits this much longer than the latest gap between two presses.
-    public static let preloadMarginMilliseconds = 100
+    /// Preload fix: the preload starts this long before the swap (a backdrop decode took at most 54–65 ms in the
+    /// device test, mostly from disk).
+    public static let preloadLeadMilliseconds = 250
 
     /// W4 task 3 (4.3): the shortest rest, `baseMilliseconds` unless the diagnosis switch picked a test variant
     /// (`BackdropRestTest`). Only the floor changes; the rhythm rule and the cap stay.
@@ -53,11 +54,12 @@ public struct BackdropRest: Sendable, Equatable {
         return min(Self.maxMilliseconds, max(base, longest + Self.marginMilliseconds))
     }
 
-    /// W4 task 2 (4.1): ms after the stop before the focused card's backdrop is preloaded. Only once the user has
-    /// stood longer than between their last two presses (each preloaded backdrop is ~7.9 MB in the memory cache, so
-    /// none per press while pressing in a rhythm); never later than the swap itself (`rest`). Call after `moved`.
+    /// W4 task 2 (4.1): ms after the stop before the focused card's backdrop is preloaded. Preload fix (device test
+    /// w4: 34 of 59 preloads were for cards the user left before the swap, each ~7.9 MB in the memory cache): a fixed
+    /// `preloadLeadMilliseconds` before the swap, at least `preloadMinMilliseconds` after the stop, never later than
+    /// the swap itself (`rest`). Replaces "latest gap + 100 ms", which opened a window of 550 ms on a single stop.
     public func preloadWait(rest: Int) -> Int {
-        min(rest, max(Self.preloadMinMilliseconds, (gaps.last ?? 0) + Self.preloadMarginMilliseconds))
+        min(rest, max(Self.preloadMinMilliseconds, rest - Self.preloadLeadMilliseconds))
     }
 
     /// The backdrop followed the latest card: how many earlier moves since the last swap got none (log line).
@@ -135,6 +137,15 @@ public struct BackdropPreloadSlot: Sendable, Equatable {
 
     /// Final review F2: whether the preload of `url` is the one running now (a swap to it joins that load).
     public func isRunning(_ url: String) -> Bool { running == url }
+}
+
+/// Preload fix (P2): whether a preloaded backdrop the focus left before its swap leaves the memory cache again
+/// (`ImagePipeline.discard`, log `verworfen`). Kept while a hero picture shows it (`shown`: the pictures the hero
+/// views show now) or when it is the picture of the card focused now (`focused`, the user came back to it).
+public enum BackdropPreloadDiscard {
+    public static func shouldDiscard(preloaded: String, shown: Set<String>, focused: String?) -> Bool {
+        !shown.contains(preloaded) && preloaded != focused
+    }
 }
 
 /// W4-1: time from the home focus landing on a card to the start of its backdrop crossfade (`hero.backdrop`).
