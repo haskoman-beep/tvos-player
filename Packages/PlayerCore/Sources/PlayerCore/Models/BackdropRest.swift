@@ -104,8 +104,11 @@ public struct BackdropPreloadSlot: Sendable, Equatable {
         return running
     }
 
-    /// The focus left the rows: the waiting request is dropped, a running one ends on its own.
+    /// The focus moved or left the rows: the waiting request is dropped, a running one ends on its own.
     public mutating func dropWaiting() { waiting = nil }
+
+    /// Drops the waiting request only when it is `url` (the backdrop swapped to it and loads it itself).
+    public mutating func dropWaiting(_ url: String) { if waiting == url { waiting = nil } }
 }
 
 /// W4-1: time from the home focus landing on a card to the start of its backdrop crossfade (`hero.backdrop`).

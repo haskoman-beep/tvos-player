@@ -60,6 +60,8 @@ final class HomeFocus {
         let landed = ProcessInfo.processInfo.systemUptime   // W4-1: focus landed (start of `hero.backdrop`)
         pending?.cancel()
         pending = nil
+        // W4 task 2 fix 1: a card the user passed is not loaded later (W4-6: nothing while pressing in a rhythm).
+        HeroBackdropPreloader.dropWaiting()
         // Task 5.2: no token = nothing to show (option off, or this card is shown already): prefetch only.
         let token = follow.focus(m.id, follows: followsBackdrop)
         let restMs: Int = rest.moved(at: landed, wantsSwap: token != nil)
@@ -74,7 +76,8 @@ final class HomeFocus {
                 let early: Int = min(wait, preloadWait ?? wait)
                 try? await Task.sleep(for: .milliseconds(early))
                 guard !Task.isCancelled else { return }
-                HeroBackdropPreloader.preload(m.heroPicture)
+                // Fix 2: capped at the whole rest, the swap loads it in the same tick; no preload to count.
+                if early < wait { HeroBackdropPreloader.preload(m.heroPicture) }
                 try? await Task.sleep(for: .milliseconds(wait - early))
                 guard !Task.isCancelled, let self else { return }
                 if self.follow.rested(token) != nil {
@@ -121,6 +124,10 @@ final class HomeFocus {
         suspended = true
         outside?.cancel()
         outside = nil
+        // W4 task 2 fix 4: no preload starts behind a detail page or after playback cleared the memory cache.
+        pending?.cancel()
+        pending = nil
+        HeroBackdropPreloader.dropWaiting()
     }
 
     /// P2 fix round: the home page is visible again; rows that still hold the focus report it on appear and
@@ -323,6 +330,7 @@ struct HeroScrim: View {
 
     /// The backdrop followed the focus to `picture`; `inMemory`: its bitmap was decoded already at the swap.
     static func swapped(_ picture: String, inMemory: Bool) {
+        slot.dropWaiting(picture)   // fix 3: the backdrop loads it itself, it never counts as `vorgeladen`
         guard let i = loaded.firstIndex(of: picture) else { return }
         loaded.remove(at: i)
         tally.shown(preloaded: inMemory)

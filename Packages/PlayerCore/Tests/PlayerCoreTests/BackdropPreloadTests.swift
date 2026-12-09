@@ -69,3 +69,26 @@ import Testing
     #expect(MetaPreview(id: "tt0000001", type: "movie", name: "", poster: "p").heroPicture == "p")
     #expect(MetaPreview(id: "tt0000001", type: "movie", name: "").heroPicture == nil)
 }
+
+// Fix round 1: a focus move drops the waiting request (no 7.9 MB load for a card the user passed long ago), and a
+// swap to the waiting picture drops it too (the backdrop loads it itself).
+
+@Test func preloadSlotFocusMoveDropsTheWaitingOne() {
+    var s = BackdropPreloadSlot()
+    #expect(s.request("a") == "a")
+    #expect(s.request("b") == nil)
+    s.dropWaiting()   // the focus moved on
+    #expect(s.finished() == nil)
+}
+
+@Test func preloadSlotDropsOnlyTheMatchingWaitingOne() {
+    var s = BackdropPreloadSlot()
+    #expect(s.request("a") == "a")
+    #expect(s.request("b") == nil)
+    s.dropWaiting("c")
+    s.dropWaiting("a")   // the running one is not waiting
+    #expect(s.finished() == "b")
+    #expect(s.request("c") == nil)
+    s.dropWaiting("c")
+    #expect(s.finished() == nil)
+}
