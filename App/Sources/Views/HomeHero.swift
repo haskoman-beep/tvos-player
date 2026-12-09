@@ -46,6 +46,20 @@ final class HomeFocus {
     /// Build 5 (b5r): rest before the backdrop follows (800 ms, longer while the user presses in a rhythm).
     @ObservationIgnored private var rest = BackdropRest()
 
+    /// W4 task 3 (4.3): base rest of the diagnosis switch „Hintergrund-Ruhe (Test)“ (`BackdropRestTest`, set by
+    /// `HomeView`). The preload wait, the swap stamp (`hero.backdrop`) and the `ruckler` tag follow it. Logged when it
+    /// changes; at the start only when it is not the standard 800 ms.
+    var restBase: Int {
+        get { rest.base }
+        set {
+            let base = BackdropRestTest.base(stored: newValue)
+            guard base != rest.base else { return }
+            rest = BackdropRest(base: base)
+            FrameMeter.restBase = base
+            RemoteLog.info("hero", "Test Hintergrund-Ruhe \(base) ms")
+        }
+    }
+
     /// Kachel hat den Fokus: Diashow sofort anhalten, Hintergrund erst nach der Ruhe von `BackdropRest` wechseln
     /// (b5r, device test 2: with 350 ms it swapped every 1–1.5 s while the user kept pressing right).
     /// Ein neuer Fokus bricht die Wartezeit ab; pro Ruhepause höchstens eine Log-Zeile.
@@ -85,7 +99,7 @@ final class HomeFocus {
                     // W4-1: stamp for `HeroPicture`, which logs `hero.backdrop` when the crossfade begins.
                     if let pic = m.heroPicture, let picURL = URL(string: pic) {
                         let cached = ImagePipeline.shared.cachedImage(picURL, target: .heroBackdrop, count: false) != nil
-                        BackdropSwapStamp.last = (pic, landed, cached, BackdropRest.baseMilliseconds)
+                        BackdropSwapStamp.last = (pic, landed, cached, self.rest.base)
                         HeroBackdropPreloader.swapped(pic, inMemory: cached)
                     }
                     self.item = m

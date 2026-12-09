@@ -31,6 +31,8 @@ struct HomeView: View {
     /// Integration build 5 (review b5a1 I1): diagnosis switch „alte Karte“ (Build 4 cards); the list bands and the
     /// collapsed list top measure the rows as `HomeRowView` draws them.
     @AppStorage(CardDiagnostics.oldCardKey) private var oldCard = false
+    /// W4 task 3 (4.3): diagnosis switch „Hintergrund-Ruhe (Test)“ (800 / 600 / 400 ms, device A/B).
+    @AppStorage(BackdropRestTest.key) private var restTest = BackdropRest.baseMilliseconds
 
     var body: some View {
         let layout = model.profile.home
@@ -86,6 +88,8 @@ struct HomeView: View {
             focus.followsBackdrop = k.follows
             RemoteLog.info("hero", k.line)
         }
+        // W4 task 3: the backdrop rest variant of the diagnosis switch (logged by `HomeFocus.restBase`).
+        .onChange(of: restTest, initial: true) { _, ms in focus.restBase = ms }
         // Integration build 5 (review b5a2 R5): the navigation of the look (Task 5.6), as the tab view draws it.
         .onChange(of: "\(edge.rawValue)|\(theme.chrome.navigation.rawValue)", initial: true) {
             topWatch.configure(edge: edge, navigation: theme.chrome.navigationStyle)

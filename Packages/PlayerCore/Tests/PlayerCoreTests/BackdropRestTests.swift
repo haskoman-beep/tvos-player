@@ -147,3 +147,27 @@ import Testing
     }
     #expect(BackdropRest().preloadWait(rest: 400) <= 400)
 }
+
+// W4 task 3 (4.3): the diagnosis switch picks the base rest for the device A/B (800 / 600 / 400 ms).
+@Test func restBaseFollowsTheTestVariant() {
+    var r = BackdropRest(base: 400)
+    #expect(r.moved(at: 0) == 400)
+    #expect(r.moved(at: 0.3) == 600)   // gap 300 + margin 300 is above the 400 base
+    var c = BackdropRest(base: 400)
+    _ = c.moved(at: 0)
+    #expect(c.moved(at: 1.45) == 1500)   // the cap is unchanged
+}
+
+@Test func restTestUnknownValuesMeanStandard() {
+    #expect(BackdropRestTest.key == "diagnose.hintergrundRuhe")
+    #expect(BackdropRestTest.options == [800, 600, 400])
+    #expect(BackdropRestTest.base(stored: 0) == 800)
+    #expect(BackdropRestTest.base(stored: 500) == 800)
+    #expect(BackdropRestTest.base(stored: 600) == 600)
+    #expect(BackdropRestTest.base(stored: 400) == 400)
+    #expect(BackdropRest(base: 100).base == 800)
+    #expect(BackdropRest().base == 800)
+    #expect(BackdropRestTest.label(800) == "Standard (800 ms)")
+    #expect(BackdropRestTest.label(600) == "600 ms")
+    #expect(BackdropRestTest.label(400) == "400 ms")
+}

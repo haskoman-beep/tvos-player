@@ -27,24 +27,30 @@ public struct BackdropRest: Sendable, Equatable {
     /// The preload waits this much longer than the latest gap between two presses.
     public static let preloadMarginMilliseconds = 100
 
+    /// W4 task 3 (4.3): the shortest rest, `baseMilliseconds` unless the diagnosis switch picked a test variant
+    /// (`BackdropRestTest`). Only the floor changes; the rhythm rule and the cap stay.
+    public private(set) var base: Int
     private var lastMove: TimeInterval?
     private var gaps: [Int] = []
     private var movesSinceSwap = 0
 
-    public init() {}
+    /// `base` outside `BackdropRestTest.options` means the standard 800 ms.
+    public init(base: Int = baseMilliseconds) {
+        self.base = BackdropRestTest.base(stored: base)
+    }
 
     /// The focus moved at `now`; returns the rest in ms before the backdrop may follow this card. `wantsSwap` false
     /// (card shown already, backdrop follow off): the move still shapes the rhythm, but is not counted as skipped.
     public mutating func moved(at now: TimeInterval, wantsSwap: Bool = true) -> Int {
         defer { lastMove = now }
         if wantsSwap { movesSinceSwap += 1 }
-        guard let last = lastMove else { gaps = []; return Self.baseMilliseconds }
+        guard let last = lastMove else { gaps = []; return base }
         let gap = Int(((now - last) * 1000).rounded())
-        guard gap >= 0, gap <= Self.burstGapMilliseconds else { gaps = []; return Self.baseMilliseconds }
+        guard gap >= 0, gap <= Self.burstGapMilliseconds else { gaps = []; return base }
         gaps.append(gap)
         if gaps.count > Self.historyCount { gaps.removeFirst(gaps.count - Self.historyCount) }
         let longest = gaps.max() ?? 0
-        return min(Self.maxMilliseconds, max(Self.baseMilliseconds, longest + Self.marginMilliseconds))
+        return min(Self.maxMilliseconds, max(base, longest + Self.marginMilliseconds))
     }
 
     /// W4 task 2 (4.1): ms after the stop before the focused card's backdrop is preloaded. Only once the user has
@@ -65,6 +71,23 @@ public struct BackdropRest: Sendable, Equatable {
         lastMove = nil
         gaps = []
         movesSinceSwap = 0
+    }
+}
+
+/// W4 task 3 (4.3, W4-3): hidden diagnosis switch „Hintergrund-Ruhe (Test)“ for the on-device A/B of the backdrop
+/// rest. Stored as a new `UserDefaults` key (older builds ignore it); the winner is fixed later, the default stays 800.
+public enum BackdropRestTest {
+    public static let key = "diagnose.hintergrundRuhe"
+    public static let options = [800, 600, 400]
+
+    /// The base rest for a stored value: 0 (never set) or anything not in `options` means 800.
+    public static func base(stored: Int) -> Int {
+        options.contains(stored) ? stored : BackdropRest.baseMilliseconds
+    }
+
+    /// Settings row text of a variant.
+    public static func label(_ ms: Int) -> String {
+        ms == BackdropRest.baseMilliseconds ? "Standard (\(ms) ms)" : "\(ms) ms"
     }
 }
 

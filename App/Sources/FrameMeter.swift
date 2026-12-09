@@ -14,7 +14,9 @@ enum FrameMeter {
     private static var link: CADisplayLink?
     private static var isHomeVisible = false
     /// W4-1: the home windows say which backdrop rest variant they ran with (`log_stats` splits by it).
-    private static var restTag: String { "ruhe \(BackdropRest.baseMilliseconds)" }
+    /// W4 task 3: the variant of the diagnosis switch (`HomeFocus.restBase` sets it).
+    static var restBase = BackdropRest.baseMilliseconds
+    private static var restTag: String { "ruhe \(restBase)" }
 
     /// Home page appeared / disappeared (`HomeView`). Leaving ends the window with its line.
     static func homeVisible(_ visible: Bool) {
