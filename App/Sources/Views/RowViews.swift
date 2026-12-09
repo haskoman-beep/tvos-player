@@ -199,6 +199,8 @@ struct HomeRowView: View {
         focusMemory?.state.record(row: row.id.uuidString, item: r.heroPreview.id)
         MainThreadWatchdog.note("Fokus \(r.heroPreview.id)")
         if focusMemory != nil { FrameMeter.focusMoved() }   // S1: home rows only (the meter checks the page too)
+        // W4 (4.2): home only; the prefetcher takes poster and Top-10 rows (any home focus step drops its row-below wait).
+        if focusMemory != nil { HomePosterPrefetcher.shared.focused(r.heroPreview, in: row, items: displayed, model: model) }
         if let homeFocus {
             homeFocus.set(r.heroPreview) { StreamPrefetcher.shared.request(r, model: model) }
         } else {

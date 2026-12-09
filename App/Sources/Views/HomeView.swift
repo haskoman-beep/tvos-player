@@ -129,6 +129,8 @@ struct HomeView: View {
         // Welle F-f: alle Listen vorladen (oben zuerst, begrenzt); sichtbare Reihen laden zusätzlich sofort selbst.
         // Neue Reihen ändern den Schlüssel und laden damit gleich.
         .task(id: rows.map(\.content.key)) { await model.preloadHomeRows(rows) }
+        // W4 (4.2): the poster prefetch finds the row underneath a focused row here.
+        .onChange(of: rows, initial: true) { _, r in HomePosterPrefetcher.shared.setRows(r) }
         .navigationDestination(item: $manager) { t in HomeManagerView(focusRow: t.row, openBrowser: t.openBrowser) }
         // Task 4.1a (F-A-8): back from the manager (outside the path, no depth change): a new visit with a check.
         .onChange(of: manager) { old, new in if old != nil, new == nil { TabBarGuard.shared.check(.popped) } }

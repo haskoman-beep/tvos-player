@@ -258,8 +258,9 @@ extension AppModel {
     /// titles now, without the tiles' 300 ms rest, behind the visible tiles (low urgency). The poster pictures go to
     /// the image disk cache detached (review: the `poster` line and `warmPending` count the addon answers only).
     /// `decodeScaleCap`: the scale cap of the page's posters (grid: `GridImageScale`), so the warmed size variant is
-    /// the one the tile asks for.
-    func warmTilePosters(_ items: [MetaPreview], decodeScaleCap: CGFloat? = nil) {
+    /// the one the tile asks for. W4 (4.2): `report` gets the tally instead of the `poster` line (home prefetch).
+    func warmTilePosters(_ items: [MetaPreview], decodeScaleCap: CGFloat? = nil,
+                         report: ((OverlayWarmTally) -> Void)? = nil) {
         guard profile.appearance.titles.addonImages, !items.isEmpty else { return }
         let ids = OverlayWarmPlan.pick(items.map(\.id), pending: AddonMetaCache.warmPending)
         guard !ids.isEmpty else { return }
@@ -283,6 +284,7 @@ extension AppModel {
                 }
             }
             guard profile.id == profileID else { return }
+            if let report { report(tally); return }
             RemoteLog.info("poster", tally.line(ms: Metric.ms(t0.duration(to: ContinuousClock.now))))
         }
     }
@@ -415,7 +417,7 @@ extension AppModel {
             if limited {
                 await tiles.release()
                 if case .meta = outcome { backoff.noteSuccess() }
-                if case .failed = outcome { backoff.noteFailure() }
+                if case .failed = outcome, let line = backoff.noteFailurePauseLine() { RemoteLog.info("poster", line) }
             }
             if inFlight[key]?.id == id { inFlight[key] = nil }
             switch outcome {

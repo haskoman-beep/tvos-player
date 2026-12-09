@@ -480,7 +480,7 @@ final class AppModel {
     func addonSetChanged() {
         scopes.bump()
         resetStreamState()
-        HeroDetailsCache.all.removeAll(); AddonMetaCache.reset()
+        HeroDetailsCache.all.removeAll(); AddonMetaCache.reset(); HomePosterPrefetcher.shared.reset()
         RemoteLog.info("profil", "Addon-Satz geändert · Quellen und Metadaten verworfen")
     }
 
@@ -769,7 +769,7 @@ final class AppModel {
         scopes.advance(to: id)
         resetStreamState()
         // Welle E-a (I3): Addon-Bilder/-Bewertungen des alten Profils nicht weiter zeigen.
-        HeroDetailsCache.all.removeAll(); AddonMetaCache.reset()
+        HeroDetailsCache.all.removeAll(); AddonMetaCache.reset(); HomePosterPrefetcher.shared.reset()
         restoreCatalogSnapshot()
         progress = loadProgress(id)
         Task { await syncRemoteProgress() }
@@ -1275,7 +1275,7 @@ final class AppModel {
         clearCatalogCache()
         if scopes.current.profile == profile.id { scopes.bump() } else { scopes.advance(to: profile.id) }
         resetStreamState()
-        HeroDetailsCache.all.removeAll(); AddonMetaCache.reset()
+        HeroDetailsCache.all.removeAll(); AddonMetaCache.reset(); HomePosterPrefetcher.shared.reset()
         traktRefresh.reset()
         FusionKitStore.shared.profileScopeChanged()
         CollectionLinkStore.shared.profileScopeChanged(self)
