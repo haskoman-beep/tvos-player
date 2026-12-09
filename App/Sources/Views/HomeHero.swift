@@ -77,7 +77,8 @@ final class HomeFocus {
                 try? await Task.sleep(for: .milliseconds(early))
                 guard !Task.isCancelled else { return }
                 // Fix 2: capped at the whole rest, the swap loads it in the same tick; no preload to count.
-                if early < wait { HeroBackdropPreloader.preload(m.heroPicture) }
+                // Review 2: not while the page is covered (`suspend`).
+                if early < wait, self?.suspended == false { HeroBackdropPreloader.preload(m.heroPicture) }
                 try? await Task.sleep(for: .milliseconds(wait - early))
                 guard !Task.isCancelled, let self else { return }
                 if self.follow.rested(token) != nil {
@@ -124,9 +125,8 @@ final class HomeFocus {
         suspended = true
         outside?.cancel()
         outside = nil
-        // W4 task 2 fix 4: no preload starts behind a detail page or after playback cleared the memory cache.
-        pending?.cancel()
-        pending = nil
+        // W4 task 2 fix 4: no preload starts behind a detail page or after playback cleared the memory cache. The
+        // pending swap and source prefetch keep running (review 2: the hero must match the card on return).
         HeroBackdropPreloader.dropWaiting()
     }
 
