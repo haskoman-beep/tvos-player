@@ -243,3 +243,8 @@ public struct HeroBackdropFollow: Sendable {
         waiting = nil
     }
 }
+
+extension MetaPreview {
+    /// W4 task 2: the picture the hero shows for this item, its backdrop, else its poster.
+    public var heroPicture: String? { background ?? poster }
+}

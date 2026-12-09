@@ -66,15 +66,23 @@ final class HomeFocus {
         let stop = FocusRest.stop(alreadyShown: token == nil, backdropRest: restMs,
                                   fadeMilliseconds: HeroMetrics.backdropFadeMilliseconds)
         guard stop.backdropWait != nil || onRest != nil else { return }
+        // W4 task 2 (4.1): the backdrop is preloaded part way into the rest, once the user stood longer than between
+        // the last two presses (never during a press rhythm; at most the whole rest).
+        let preloadWait: Int? = stop.backdropWait.map { rest.preloadWait(rest: $0) }
         pending = Task { [weak self] in
             if let wait = stop.backdropWait, let token {
-                try? await Task.sleep(for: .milliseconds(wait))
+                let early: Int = min(wait, preloadWait ?? wait)
+                try? await Task.sleep(for: .milliseconds(early))
+                guard !Task.isCancelled else { return }
+                HeroBackdropPreloader.preload(m.heroPicture)
+                try? await Task.sleep(for: .milliseconds(wait - early))
                 guard !Task.isCancelled, let self else { return }
                 if self.follow.rested(token) != nil {
                     // W4-1: stamp for `HeroPicture`, which logs `hero.backdrop` when the crossfade begins.
-                    if let pic = m.background ?? m.poster, let picURL = URL(string: pic) {
+                    if let pic = m.heroPicture, let picURL = URL(string: pic) {
                         let cached = ImagePipeline.shared.cachedImage(picURL, target: .heroBackdrop, count: false) != nil
                         BackdropSwapStamp.last = (pic, landed, cached, BackdropRest.baseMilliseconds)
+                        HeroBackdropPreloader.swapped(pic, inMemory: cached)
                     }
                     self.item = m
                     // b5r: rest waited and how many cards of the burst got no swap (next device test).
@@ -138,6 +146,7 @@ final class HomeFocus {
     func leaveRows() {
         pending?.cancel()
         pending = nil
+        HeroBackdropPreloader.dropWaiting()   // W4 task 2: a running preload ends on its own
         follow.leave()
         rest.reset()
         if inRows { inRows = false }
@@ -279,6 +288,72 @@ struct HeroScrim: View {
             LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black.opacity(0.6), location: 0.6),
                                    .init(color: .black.opacity(0.95), location: 1)],
                            startPoint: .top, endPoint: .bottom)
+        }
+    }
+}
+
+/// W4 task 2 (4.1, user decision W4-6): preloads the resting card's backdrop (`ImageTarget.heroBackdrop`, TMDB
+/// `original`, ≈ 7.9 MB in the memory cache) so the swap after the rest finds it decoded. One preload at a time
+/// (PlayerCore `BackdropPreloadSlot`, only the newest request waits), and only from `HomeFocus.set` after
+/// `BackdropRest.preloadWait`, so a press rhythm preloads nothing and the cache does not evict more. Every 30 s
+/// window with activity logs one `bilder` line (`BackdropPreloadTally`).
+@MainActor enum HeroBackdropPreloader {
+    private static var slot = BackdropPreloadSlot()
+    private static var tally = BackdropPreloadTally()
+    private static var window: Task<Void, Never>?
+    /// Pictures this preloader loaded lately (newest last), so a swap that uses one counts as `genutzt`.
+    private static var loaded: [String] = []
+    private static let windowSeconds = 30
+    private static let loadedLimit = 4
+
+    /// Preloads `picture` unless it is in memory already (`schon da`) or is the running or waiting one.
+    static func preload(_ picture: String?) {
+        guard let picture, let u = URL(string: picture) else { return }
+        if ImagePipeline.shared.cachedImage(u, target: .heroBackdrop, count: false) != nil {
+            tally.alreadyThere()
+            openWindow()
+            return
+        }
+        guard let start = slot.request(picture) else { return }
+        run(start)
+    }
+
+    /// The focus left the rows: the waiting request is dropped (a running one ends on its own).
+    static func dropWaiting() { slot.dropWaiting() }
+
+    /// The backdrop followed the focus to `picture`; `inMemory`: its bitmap was decoded already at the swap.
+    static func swapped(_ picture: String, inMemory: Bool) {
+        guard let i = loaded.firstIndex(of: picture) else { return }
+        loaded.remove(at: i)
+        tally.shown(preloaded: inMemory)
+        if inMemory { openWindow() }
+    }
+
+    private static func run(_ picture: String) {
+        guard let u = URL(string: picture),
+              ImagePipeline.shared.cachedImage(u, target: .heroBackdrop, count: false) == nil else {
+            // A waiting one may have been loaded by the backdrop itself meanwhile.
+            if let next = slot.finished() { run(next) }
+            return
+        }
+        tally.started()
+        openWindow()
+        loaded.append(picture)
+        if loaded.count > loadedLimit { loaded.removeFirst(loaded.count - loadedLimit) }
+        Task {
+            // Awaits the load (`prefetch` returns at once), so the slot is busy until the bitmap is decoded. A
+            // `HeroPicture` load of the same address joins this one (`inFlight`).
+            _ = await ImagePipeline.shared.image(u, target: .heroBackdrop)
+            if let next = slot.finished() { run(next) }
+        }
+    }
+
+    private static func openWindow() {
+        guard window == nil else { return }
+        window = Task {
+            try? await Task.sleep(for: .seconds(windowSeconds))
+            window = nil
+            if let line = tally.take() { RemoteLog.info("bilder", line) }
         }
     }
 }

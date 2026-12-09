@@ -22,6 +22,10 @@ public struct BackdropRest: Sendable, Equatable {
     /// prefetch (`VisiblePrefetchPlan`) may run: the longest rest plus the crossfade (2.1 s), so neither lands in a
     /// backdrop swap. Replaces P3's 1 s (350 ms rest + 0.6 s fade) on the home page.
     public static let homeFocusQuiet: TimeInterval = Double(maxMilliseconds + fadeMilliseconds) / 1000
+    /// W4 task 2 (4.1): the backdrop preload waits at least this long after a focus stop.
+    public static let preloadMinMilliseconds = 250
+    /// The preload waits this much longer than the latest gap between two presses.
+    public static let preloadMarginMilliseconds = 100
 
     private var lastMove: TimeInterval?
     private var gaps: [Int] = []
@@ -41,6 +45,13 @@ public struct BackdropRest: Sendable, Equatable {
         if gaps.count > Self.historyCount { gaps.removeFirst(gaps.count - Self.historyCount) }
         let longest = gaps.max() ?? 0
         return min(Self.maxMilliseconds, max(Self.baseMilliseconds, longest + Self.marginMilliseconds))
+    }
+
+    /// W4 task 2 (4.1): ms after the stop before the focused card's backdrop is preloaded. Only once the user has
+    /// stood longer than between their last two presses (each preloaded backdrop is ~7.9 MB in the memory cache, so
+    /// none per press while pressing in a rhythm); never later than the swap itself (`rest`). Call after `moved`.
+    public func preloadWait(rest: Int) -> Int {
+        min(rest, max(Self.preloadMinMilliseconds, (gaps.last ?? 0) + Self.preloadMarginMilliseconds))
     }
 
     /// The backdrop followed the latest card: how many earlier moves since the last swap got none (log line).
@@ -68,6 +79,33 @@ extension FocusRest {
         let rest = max(0, backdropRest)
         return Stop(backdropWait: rest, prefetchWait: max(prefetchMilliseconds - rest, max(0, fadeMilliseconds)))
     }
+}
+
+/// W4 task 2 (4.1, W4-6): one backdrop preload at a time. While one runs, only the newest request waits (an older
+/// waiting one falls away); a request for the address running or waiting already is ignored.
+public struct BackdropPreloadSlot: Sendable, Equatable {
+    private var running: String?
+    private var waiting: String?
+
+    public init() {}
+
+    /// The address to start now, or nil (the slot is busy: `url` waits as the newest request, or it is a repeat).
+    public mutating func request(_ url: String) -> String? {
+        guard url != running, url != waiting else { return nil }
+        guard running == nil else { waiting = url; return nil }
+        running = url
+        return url
+    }
+
+    /// The running preload ended: the waiting address to start next, or nil (the slot is free).
+    public mutating func finished() -> String? {
+        running = waiting
+        waiting = nil
+        return running
+    }
+
+    /// The focus left the rows: the waiting request is dropped, a running one ends on its own.
+    public mutating func dropWaiting() { waiting = nil }
 }
 
 /// W4-1: time from the home focus landing on a card to the start of its backdrop crossfade (`hero.backdrop`).

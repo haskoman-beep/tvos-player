@@ -48,7 +48,7 @@ struct HeroLayout: View {
             .onChange(of: slides.index, initial: true) {
                 // Nächste Folie schon laden, damit die Überblendung ohne Lücke läuft (Karussell: der angeschnittene
                 // Nachbartitel ist dieselbe Folie).
-                guard let n = slides.next, let s = n.background ?? n.poster, let u = URL(string: s) else { return }
+                guard let s = slides.next?.heroPicture, let u = URL(string: s) else { return }
                 // P3 device test 1: same target as `HeroPicture` (1920×1080), so the swap hits the prefetched bitmap.
                 Task { await ImagePipeline.shared.prefetch([u], target: .heroBackdrop) }
             }
@@ -74,7 +74,7 @@ struct HeroLayout: View {
 
     private func makeContent() -> HeroContent {
         let item = shown
-        let picture = item.flatMap { $0.background ?? $0.poster }
+        let picture = item?.heroPicture
         let status = item == nil ? slides.phase.statusText(empty: HeroSlides.emptyText) : nil
         return HeroContent(item: item, picture: picture, status: status, info: infoStyle(),
                            collapsed: collapse.collapsed)

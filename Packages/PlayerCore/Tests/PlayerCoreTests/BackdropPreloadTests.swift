@@ -40,3 +40,32 @@ import Testing
     #expect(t.take() == "Vorladen Startseite 14 Kacheln · Bilder 9 · Overlays 5/6 (Cache 1, Netz 5)")
     #expect(t.take() == nil)
 }
+
+// W4 task 2 (4.1): one backdrop preload at a time; while it runs only the newest request waits.
+
+@Test func preloadSlotRunsOneAndKeepsOnlyTheNewest() {
+    var s = BackdropPreloadSlot()
+    #expect(s.request("a") == "a")
+    #expect(s.request("b") == nil)
+    #expect(s.request("c") == nil)
+    #expect(s.finished() == "c")
+    #expect(s.finished() == nil)
+}
+
+@Test func preloadSlotIgnoresTheSameURLAndDropsWaiting() {
+    var s = BackdropPreloadSlot()
+    #expect(s.request("a") == "a")
+    #expect(s.request("a") == nil)
+    #expect(s.request("b") == nil)
+    #expect(s.request("b") == nil)   // the same as waiting
+    s.dropWaiting()
+    #expect(s.finished() == nil)
+    // The slot is free again after the drop and the end.
+    #expect(s.request("a") == "a")
+}
+
+@Test func heroPictureIsBackgroundElsePoster() {
+    #expect(MetaPreview(id: "tt0000001", type: "movie", name: "", poster: "p", background: "b").heroPicture == "b")
+    #expect(MetaPreview(id: "tt0000001", type: "movie", name: "", poster: "p").heroPicture == "p")
+    #expect(MetaPreview(id: "tt0000001", type: "movie", name: "").heroPicture == nil)
+}

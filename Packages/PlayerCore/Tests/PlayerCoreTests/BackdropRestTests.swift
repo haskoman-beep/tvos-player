@@ -108,3 +108,42 @@ import Testing
     #expect(FocusRest.stop(alreadyShown: true, backdropRest: 1500, fadeMilliseconds: 600)
             == FocusRest.Stop(backdropWait: nil, prefetchWait: 1000))
 }
+
+// W4 task 2 (4.1): the focused card's backdrop is preloaded during the rest, but only once the user has stood longer
+// than between their last two presses (no 7.9 MB bitmap per press while pressing in a rhythm).
+
+@Test func preloadStartsEarlyOnASingleStop() {
+    var r = BackdropRest()
+    #expect(BackdropRest.preloadMinMilliseconds == 250)
+    #expect(BackdropRest.preloadMarginMilliseconds == 100)
+    let rest = r.moved(at: 10)
+    #expect(rest == 800)
+    #expect(r.preloadWait(rest: rest) == 250)
+}
+
+@Test func preloadWaitsLongerThanTheLatestGap() {
+    var r = BackdropRest()
+    _ = r.moved(at: 0)
+    _ = r.moved(at: 1.0)
+    let rest = r.moved(at: 1.4)
+    // Latest gap 400 ms: 400 + 100.
+    #expect(rest == 1300)
+    #expect(r.preloadWait(rest: rest) == 500)
+
+    var s = BackdropRest()
+    _ = s.moved(at: 0)
+    let capped = s.moved(at: 1.45)
+    // Latest gap 1.45 s: 1550 would come after the swap, the rest caps it.
+    #expect(capped == 1500)
+    #expect(s.preloadWait(rest: capped) == min(1500, 1550))
+}
+
+@Test func preloadNeverAfterTheSwap() {
+    for gap in stride(from: 0.0, through: 3.0, by: 0.05) {
+        var r = BackdropRest()
+        _ = r.moved(at: 10)
+        _ = r.moved(at: 10 + gap)
+        #expect(r.preloadWait(rest: 400) <= 400)
+    }
+    #expect(BackdropRest().preloadWait(rest: 400) <= 400)
+}
