@@ -132,6 +132,9 @@ public struct BackdropPreloadSlot: Sendable, Equatable {
 
     /// Drops the waiting request only when it is `url` (the backdrop swapped to it and loads it itself).
     public mutating func dropWaiting(_ url: String) { if waiting == url { waiting = nil } }
+
+    /// Final review F2: whether the preload of `url` is the one running now (a swap to it joins that load).
+    public func isRunning(_ url: String) -> Bool { running == url }
 }
 
 /// W4-1: time from the home focus landing on a card to the start of its backdrop crossfade (`hero.backdrop`).

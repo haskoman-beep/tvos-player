@@ -319,7 +319,7 @@ struct HeroScrim: View {
 /// `original`, ≈ 7.9 MB in the memory cache) so the swap after the rest finds it decoded. One preload at a time
 /// (PlayerCore `BackdropPreloadSlot`, only the newest request waits), and only from `HomeFocus.set` after
 /// `BackdropRest.preloadWait`, so a press rhythm preloads nothing and the cache does not evict more. Every 30 s
-/// window with activity logs one `bilder` line (`BackdropPreloadTally`).
+/// window with activity logs one `bilder` line (`BackdropPreloadTally`: vorgeladen · genutzt · unterwegs · schon da).
 @MainActor enum HeroBackdropPreloader {
     private static var slot = BackdropPreloadSlot()
     private static var tally = BackdropPreloadTally()
@@ -345,12 +345,19 @@ struct HeroScrim: View {
     static func dropWaiting() { slot.dropWaiting() }
 
     /// The backdrop followed the focus to `picture`; `inMemory`: its bitmap was decoded already at the swap.
+    /// Final review F2: a preload of `picture` still running at the swap counts as `unterwegs` (`HeroPicture` joins
+    /// that load, `inFlight`), not as unused.
     static func swapped(_ picture: String, inMemory: Bool) {
         slot.dropWaiting(picture)   // fix 3: the backdrop loads it itself, it never counts as `vorgeladen`
         guard let i = loaded.firstIndex(of: picture) else { return }
         loaded.remove(at: i)
-        tally.shown(preloaded: inMemory)
-        if inMemory { openWindow() }
+        if inMemory {
+            tally.shown(preloaded: true)
+            openWindow()
+        } else if slot.isRunning(picture) {
+            tally.joinedInFlight()
+            openWindow()
+        }
     }
 
     private static func run(_ picture: String) {

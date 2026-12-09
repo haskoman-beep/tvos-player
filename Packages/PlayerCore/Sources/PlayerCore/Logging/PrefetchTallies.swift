@@ -1,23 +1,53 @@
 import Foundation
 
-/// W4-1: counts of the hero backdrop preload for one log window („Hintergrund vorgeladen 5 · genutzt 3 · schon da 2“).
+/// W4-1: counts of the hero backdrop preload for one log window
+/// („Hintergrund vorgeladen 5 · genutzt 3 · unterwegs 1 · schon da 2“).
 /// `started`: a preload began, `alreadyThere`: the bitmap was in memory already, `shown(preloaded:)`: a swap used a
-/// bitmap that a preload had put there. `take()` returns the line and clears the window; nil without activity.
+/// bitmap that a preload had put there, `joinedInFlight`: the preload of the swapped-to picture was still running at
+/// the swap (the backdrop joins that load; final review F2). `take()` returns the line and clears the window; nil
+/// without activity.
 public struct BackdropPreloadTally: Sendable, Equatable {
     private var startedCount = 0
     private var there = 0
     private var used = 0
+    private var inFlight = 0
 
     public init() {}
 
     public mutating func started() { startedCount += 1 }
     public mutating func alreadyThere() { there += 1 }
     public mutating func shown(preloaded: Bool) { if preloaded { used += 1 } }
+    public mutating func joinedInFlight() { inFlight += 1 }
 
     public mutating func take() -> String? {
         defer { self = BackdropPreloadTally() }
-        guard startedCount > 0 || there > 0 || used > 0 else { return nil }
-        return "Hintergrund vorgeladen \(startedCount) · genutzt \(used) · schon da \(there)"
+        guard startedCount > 0 || there > 0 || used > 0 || inFlight > 0 else { return nil }
+        return "Hintergrund vorgeladen \(startedCount) · genutzt \(used) · unterwegs \(inFlight) · schon da \(there)"
+    }
+}
+
+/// Final review F3: the background renewals of stale addon poster addresses in one log window
+/// („Erneuert 5 (neu 2, gleich 1, ohne Antwort 2)“). `neu`: the answer stored another address, `gleich`: the same
+/// address, `ohne Antwort`: the request failed, was cancelled or the answer had no poster. `take()` clears the window;
+/// nil without activity.
+public struct PosterRenewalTally: Sendable, Equatable {
+    private var new = 0
+    private var same = 0
+    private var none = 0
+
+    public init() {}
+
+    /// `previous`: the stale address before the request; `renewed`: the answer's poster (nil: no usable answer).
+    public mutating func record(previous: String?, renewed: String?) {
+        guard let renewed, !renewed.isEmpty else { none += 1; return }
+        if renewed == previous { same += 1 } else { new += 1 }
+    }
+
+    public mutating func take() -> String? {
+        defer { self = PosterRenewalTally() }
+        let total = new + same + none
+        guard total > 0 else { return nil }
+        return "Erneuert \(total) (neu \(new), gleich \(same), ohne Antwort \(none))"
     }
 }
 

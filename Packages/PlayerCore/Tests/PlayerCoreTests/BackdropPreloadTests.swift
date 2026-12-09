@@ -24,7 +24,7 @@ import Testing
     t.alreadyThere()
     t.shown(preloaded: true)
     t.shown(preloaded: false)   // not preloaded: does not count as used
-    #expect(t.take() == "Hintergrund vorgeladen 2 · genutzt 1 · schon da 1")
+    #expect(t.take() == "Hintergrund vorgeladen 2 · genutzt 1 · unterwegs 0 · schon da 1")
     #expect(t.take() == nil)
 }
 
@@ -91,4 +91,34 @@ import Testing
     #expect(s.request("c") == nil)
     s.dropWaiting("c")
     #expect(s.finished() == nil)
+}
+
+// Final review F2: a preload still running when the backdrop swaps to its picture is joined by `HeroPicture`
+// (same in-flight load); it counts as `unterwegs`, not as unused.
+
+@Test func preloadTallyCountsJoinedInFlight() {
+    var t = BackdropPreloadTally()
+    t.started(); t.started(); t.started()
+    t.shown(preloaded: true)
+    t.joinedInFlight()
+    t.alreadyThere()
+    #expect(t.take() == "Hintergrund vorgeladen 3 · genutzt 1 · unterwegs 1 · schon da 1")
+    // A window with only a joined preload is activity too.
+    t.joinedInFlight()
+    #expect(t.take() == "Hintergrund vorgeladen 0 · genutzt 0 · unterwegs 1 · schon da 0")
+    #expect(t.take() == nil)
+}
+
+@Test func preloadSlotKnowsTheRunningOne() {
+    var s = BackdropPreloadSlot()
+    #expect(!s.isRunning("a"))
+    #expect(s.request("a") == "a")
+    #expect(s.request("b") == nil)
+    #expect(s.isRunning("a"))
+    #expect(!s.isRunning("b"))   // waiting, not running
+    #expect(s.finished() == "b")
+    #expect(!s.isRunning("a"))
+    #expect(s.isRunning("b"))
+    #expect(s.finished() == nil)
+    #expect(!s.isRunning("b"))
 }

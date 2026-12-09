@@ -491,10 +491,27 @@ extension AppModel {
                 if budgetWait > 0 { try? await Task.sleep(for: .seconds(budgetWait)); continue }
                 let next = renewalQueue.removeFirst()
                 guard posters.takeRenewal(next.key), renewalBudget.take(now: Date()) else { continue }
+                var previous: String?
+                if case .poster(let url) = posters.peek(next.key) { previous = url }
                 let flight = join(next.key, waiter: .warm, start: next.start)
-                _ = await flight.task.value
+                let answer = await flight.task.value
+                renewalTally.record(previous: previous, renewed: answer?.poster)
+                openRenewalWindow()
             }
             renewalWorker = nil
+        }
+    }
+
+    /// Final review F3: one `poster` line per 30 s window with renewals („Erneuert N (neu M, gleich K, ohne Antwort F)“).
+    private static var renewalTally = PosterRenewalTally()
+    private static var renewalWindow: Task<Void, Never>?
+
+    private static func openRenewalWindow() {
+        guard renewalWindow == nil else { return }
+        renewalWindow = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(30))
+            renewalWindow = nil
+            if let line = renewalTally.take() { RemoteLog.info("poster", line) }
         }
     }
 
