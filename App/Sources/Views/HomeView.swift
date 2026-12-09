@@ -46,6 +46,15 @@ struct HomeView: View {
         let showsHero = HomeTopEdge.showsHero(look.heroStyle, hasHeroSource: hero != nil)
         let edge = HomeTopEdge.topmost(heroStyle: look.heroStyle, hasHeroSource: hero != nil, rowCount: rows.count,
                                        layoutEmpty: layout.rows.isEmpty)
+        // CI (Xcode 26.3) could not type-check the whole chain in one expression: content, page lifecycle, data and
+        // confirmations are separate steps (same modifiers, same order).
+        let page = pageLifecycle(pageContent(rows, showsHero: showsHero, look: look),
+                                 showsHero: showsHero, look: look, edge: edge)
+        return pageConfirmations(pageData(page, hero: hero, rows: rows))
+    }
+
+    /// With hero: the hero page; without: the row list alone.
+    private func pageContent(_ rows: [HomeRow], showsHero: Bool, look: LookHome) -> some View {
         Group {
             if showsHero {
                 heroHome(rows, look: look)
@@ -78,74 +87,89 @@ struct HomeView: View {
                 .task { await claimLaunchFocusWithoutHero(rows) }
             }
         }
-        .environment(\.homeRowFocusMemory, rowFocus)
-        .background { HomeTabBarRequest(watch: topWatch) }
-        // Task 1.8: start page without hero (none configured or no slides): usable as soon as it shows; with a hero
-        // the button row reports `start.usable` (`LaunchFocus`).
-        .onChange(of: showsHero, initial: true) { _, hero in if !hero { RemoteLog.startUsable("ohneHero") } }
-        // Task 5.2: the hero variant in use (once per change) and whether the backdrop follows the focus.
-        .onChange(of: HeroStyleKey(look), initial: true) { _, k in
-            focus.followsBackdrop = k.follows
-            RemoteLog.info("hero", k.line)
-        }
-        // W4 task 3: the backdrop rest variant of the diagnosis switch (logged by `HomeFocus.restBase`).
-        .onChange(of: restTest, initial: true) { _, ms in focus.restBase = ms }
-        // Integration build 5 (review b5a2 R5): the navigation of the look (Task 5.6), as the tab view draws it.
-        .onChange(of: "\(edge.rawValue)|\(theme.chrome.navigation.rawValue)", initial: true) {
-            topWatch.configure(edge: edge, navigation: theme.chrome.navigationStyle)
-        }
-        .onAppear {
-            rowFocus.state.covered = false
-            focus.resume()   // P2 fix round: the F-A-12 rest check runs again
-            HomePosterPrefetcher.shared.resume()   // W4 (4.2)
-            topWatch.start()
-            topWatch.onFailedMove = { up, row in rescueFailedMove(up: up, from: row) }
-            // Phase 0a.1: row titles for the row jump diagnosis (log lines only).
-            topWatch.rowTitle = { id in
-                model.profile.home.rows.first { $0.id == id }.map { model.homeRowTitle($0.content) } ?? "?"
+    }
+
+    /// Row focus memory, tab bar request, start/hero/rest/navigation logs and the appear/disappear bookkeeping.
+    private func pageLifecycle(_ content: some View, showsHero: Bool, look: LookHome, edge: HomeTopEdge) -> some View {
+        content
+            .environment(\.homeRowFocusMemory, rowFocus)
+            .background { HomeTabBarRequest(watch: topWatch) }
+            // Task 1.8: start page without hero (none configured or no slides): usable as soon as it shows; with a hero
+            // the button row reports `start.usable` (`LaunchFocus`).
+            .onChange(of: showsHero, initial: true) { _, hero in if !hero { RemoteLog.startUsable("ohneHero") } }
+            // Task 5.2: the hero variant in use (once per change) and whether the backdrop follows the focus.
+            .onChange(of: HeroStyleKey(look), initial: true) { _, k in
+                focus.followsBackdrop = k.follows
+                RemoteLog.info("hero", k.line)
             }
-            FrameMeter.homeVisible(true)   // S1: frame meter while focus moves on this page
-        }
-        .onDisappear {
-            VisiblePage.covered()   // F-A-1: the manager is outside the path; a late hero jump is dropped too
-            rowFocus.state.covered = true
-            focus.suspend()   // P2 fix round: no expand of the hero info behind the detail page
-            HomePosterPrefetcher.shared.suspend()   // W4 (4.2): no poster prefetch behind a covering page
-            topWatch.stop()
-            topWatch.onFailedMove = nil   // review N5
-            topWatch.rowTitle = nil
-            FrameMeter.homeVisible(false)
-            focusTarget.drop("verworfen, Startseite verlassen")   // review I1
-        }
-        // Task 4.1a (F-A-4, A-B-6): the catalog stamp of the source is part of the key, so the slides follow a
-        // background refresh and a failed source tries again at the next `catalogWake`; `retry` is the status tile.
-        .task(id: hero.map { "\($0.id)|\($0.content.key)\(model.catalogStamp($0.content))|h\(slides.retry)" } ?? "-") {
-            guard let hero else { return }
-            guard case .list(let s) = hero.content else { slides.set([]); return }
-            let r = await model.homeRowItems(s)   // same shared load as the row (heroItems without the failure)
-            // Abgebrochene Ladung (Neuaufbau beim Start, Katalog -999) liefert []: nicht als „kein Hero“ werten.
-            guard !Task.isCancelled else { return }
-            slides.set(Array(RowItems.deduped(r.items).prefix(8)), failed: r.failed)
-            RemoteLog.info("hero", "\(slides.items.count) Folien\(slides.phase == .failed ? " (Laden fehlgeschlagen)" : "")")
-        }
-        // Welle F-f: alle Listen vorladen (oben zuerst, begrenzt); sichtbare Reihen laden zusätzlich sofort selbst.
-        // Neue Reihen ändern den Schlüssel und laden damit gleich.
-        .task(id: rows.map(\.content.key)) { await model.preloadHomeRows(rows) }
-        // W4 (4.2): the poster prefetch finds the row underneath a focused row here.
-        .onChange(of: rows, initial: true) { _, r in HomePosterPrefetcher.shared.setRows(r) }
-        .navigationDestination(item: $manager) { t in HomeManagerView(focusRow: t.row, openBrowser: t.openBrowser) }
-        // Task 4.1a (F-A-8): back from the manager (outside the path, no depth change): a new visit with a check.
-        .onChange(of: manager) { old, new in if old != nil, new == nil { TabBarGuard.shared.check(.popped) } }
-        // Eigene Rückfrage (F-a SettingsConfirmationView): „Behalten“ oben mit sicherem Standardfokus (§2.4).
-        .settingsConfirmation(item: $hideCandidate, title: { "„\(model.homeRowTitle($0.content))“ ausblenden?" },
-                              message: { _ in "Die Reihe verschwindet von der Startseite. In „Reihen & Collections“ lässt sie sich wieder einblenden." },
-                              verb: "Ausblenden", symbol: "eye.slash") { row in
-            quick { $0.hide(row.id) }
-        }
-        .settingsConfirmation(item: $deleteCandidate, title: { "„\(model.homeRowTitle($0.content))“ löschen?" },
-                              message: { HomeView.deleteMessage($0) }, verb: "Löschen", symbol: "trash") { row in
-            quick { $0.delete(row.id) }
-        }
+            // W4 task 3: the backdrop rest variant of the diagnosis switch (logged by `HomeFocus.restBase`).
+            .onChange(of: restTest, initial: true) { _, ms in focus.restBase = ms }
+            // Integration build 5 (review b5a2 R5): the navigation of the look (Task 5.6), as the tab view draws it.
+            .onChange(of: "\(edge.rawValue)|\(theme.chrome.navigation.rawValue)", initial: true) {
+                topWatch.configure(edge: edge, navigation: theme.chrome.navigationStyle)
+            }
+            .onAppear {
+                rowFocus.state.covered = false
+                focus.resume()   // P2 fix round: the F-A-12 rest check runs again
+                HomePosterPrefetcher.shared.resume()   // W4 (4.2)
+                topWatch.start()
+                topWatch.onFailedMove = { up, row in rescueFailedMove(up: up, from: row) }
+                // Phase 0a.1: row titles for the row jump diagnosis (log lines only).
+                topWatch.rowTitle = { id in
+                    model.profile.home.rows.first { $0.id == id }.map { model.homeRowTitle($0.content) } ?? "?"
+                }
+                FrameMeter.homeVisible(true)   // S1: frame meter while focus moves on this page
+            }
+            .onDisappear {
+                VisiblePage.covered()   // F-A-1: the manager is outside the path; a late hero jump is dropped too
+                rowFocus.state.covered = true
+                focus.suspend()   // P2 fix round: no expand of the hero info behind the detail page
+                HomePosterPrefetcher.shared.suspend()   // W4 (4.2): no poster prefetch behind a covering page
+                topWatch.stop()
+                topWatch.onFailedMove = nil   // review N5
+                topWatch.rowTitle = nil
+                FrameMeter.homeVisible(false)
+                focusTarget.drop("verworfen, Startseite verlassen")   // review I1
+            }
+    }
+
+    /// Hero slides, row preload, prefetch rows and the manager.
+    private func pageData(_ page: some View, hero: HomeRow?, rows: [HomeRow]) -> some View {
+        page
+            // Task 4.1a (F-A-4, A-B-6): the catalog stamp of the source is part of the key, so the slides follow a
+            // background refresh and a failed source tries again at the next `catalogWake`; `retry` is the status tile.
+            .task(id: hero.map { "\($0.id)|\($0.content.key)\(model.catalogStamp($0.content))|h\(slides.retry)" } ?? "-") {
+                guard let hero else { return }
+                guard case .list(let s) = hero.content else { slides.set([]); return }
+                let r = await model.homeRowItems(s)   // same shared load as the row (heroItems without the failure)
+                // Abgebrochene Ladung (Neuaufbau beim Start, Katalog -999) liefert []: nicht als „kein Hero“ werten.
+                guard !Task.isCancelled else { return }
+                slides.set(Array(RowItems.deduped(r.items).prefix(8)), failed: r.failed)
+                RemoteLog.info("hero", "\(slides.items.count) Folien\(slides.phase == .failed ? " (Laden fehlgeschlagen)" : "")")
+            }
+            // Welle F-f: alle Listen vorladen (oben zuerst, begrenzt); sichtbare Reihen laden zusätzlich sofort selbst.
+            // Neue Reihen ändern den Schlüssel und laden damit gleich.
+            .task(id: rows.map(\.content.key)) { await model.preloadHomeRows(rows) }
+            // W4 (4.2): the poster prefetch finds the row underneath a focused row here.
+            .onChange(of: rows, initial: true) { _, r in HomePosterPrefetcher.shared.setRows(r) }
+            .navigationDestination(item: $manager) { t in HomeManagerView(focusRow: t.row, openBrowser: t.openBrowser) }
+            // Task 4.1a (F-A-8): back from the manager (outside the path, no depth change): a new visit with a check.
+            .onChange(of: manager) { old, new in if old != nil, new == nil { TabBarGuard.shared.check(.popped) } }
+    }
+
+    /// Hide/delete confirmations of the context menu (split from `pageData` for the type checker).
+    private func pageConfirmations(_ page: some View) -> some View {
+        page
+            // Eigene Rückfrage (F-a SettingsConfirmationView): „Behalten“ oben mit sicherem Standardfokus (§2.4).
+            .settingsConfirmation(item: $hideCandidate, title: { "„\(model.homeRowTitle($0.content))“ ausblenden?" },
+                                  message: { _ in "Die Reihe verschwindet von der Startseite. In „Reihen & Collections“ lässt sie sich wieder einblenden." },
+                                  verb: "Ausblenden", symbol: "eye.slash") { row in
+                quick { $0.hide(row.id) }
+            }
+            .settingsConfirmation(item: $deleteCandidate, title: { "„\(model.homeRowTitle($0.content))“ löschen?" },
+                                  message: { HomeView.deleteMessage($0) }, verb: "Löschen", symbol: "trash") { row in
+                quick { $0.delete(row.id) }
+            }
     }
 
     /// Folge des Löschens (Startseite und Verwalter gleich).
