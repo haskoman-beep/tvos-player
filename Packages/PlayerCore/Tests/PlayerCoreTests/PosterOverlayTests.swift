@@ -115,17 +115,66 @@ private actor Order {
     let r4 = m.lookup("x", now: t0)
 
     #expect(r4 == nil)
-    // "No poster" ages after 1 day, a poster after 7 days.
+    // "No poster" ages after 1 day, a poster is kept 30 days (stale after 7, still shown).
     let day2 = t0.addingTimeInterval(PosterURLMap.noPosterTTL + 1)
     #expect(m.peek("b", now: day2) == nil)
     let r5 = m.lookup("a", now: day2)
 
     #expect(r5 != nil)
-    let day8 = t0.addingTimeInterval(PosterURLMap.posterTTL + 1)
+    let day8 = t0.addingTimeInterval(8 * 24 * 3600)
     let r6 = m.lookup("a", now: day8)
 
-    #expect(r6 == nil)
+    #expect(r6 == .poster("https://example.invalid/a.jpg"))
+    let gone = t0.addingTimeInterval(PosterURLMap.keepTTL + 1)
+    let r7 = m.lookup("a", now: gone)
+
+    #expect(r7 == nil)
     #expect(m.peek("a", now: t0) == nil)   // dropped on the aged lookup
+}
+
+@Test func posterMapServesStaleAndAsksRenewalOnce() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let d8 = t0.addingTimeInterval(8 * 24 * 3600)
+    var m = PosterURLMap(limit: 10)
+    m.store("a", poster: "https://example.invalid/a.jpg", now: t0)
+    let rl = m.lookup("a", now: d8)
+    #expect(rl == .poster("https://example.invalid/a.jpg"))
+    let rn1 = m.takeRenewal("a", now: d8)
+    #expect(rn1)
+    let rn2 = m.takeRenewal("a", now: d8)
+    #expect(!rn2)
+    let rg = m.lookup("a", now: t0.addingTimeInterval(31 * 24 * 3600))
+    #expect(rg == nil)
+}
+
+@Test func posterMapFreshEntryNeedsNoRenewal() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let d8 = t0.addingTimeInterval(8 * 24 * 3600)
+    var m = PosterURLMap(limit: 10)
+    m.store("a", poster: "https://example.invalid/a.jpg", now: t0)
+    let rn3 = m.takeRenewal("a", now: d8)
+    #expect(rn3)
+    m.store("a", poster: "https://example.invalid/a2.jpg", now: d8)
+    let rn4 = m.takeRenewal("a", now: d8)
+    #expect(!rn4)
+    m.store("n", poster: nil, now: d8)
+    let rn5 = m.takeRenewal("n", now: d8.addingTimeInterval(3600))
+    #expect(!rn5)
+}
+
+@Test func posterMapFileStaysVersionOne() throws {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var m = PosterURLMap(limit: 10)
+    m.store("a", poster: "https://example.invalid/a.jpg", now: t0)
+    _ = m.takeRenewal("a", now: t0.addingTimeInterval(8 * 24 * 3600))
+    let d10 = t0.addingTimeInterval(10 * 24 * 3600)
+    let data = try #require(m.encoded(now: d10))
+    let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(obj["version"] as? Int == 1)
+    let entries = try #require(obj["entries"] as? [String: [String: Any]])
+    #expect(Set(try #require(entries["a"]).keys) == ["url", "at", "used"])
+    let back = try #require(PosterURLMap.decode(data, limit: 10, now: d10))
+    #expect(back.peek("a", now: d10) == .poster("https://example.invalid/a.jpg"))
 }
 
 @Test func posterMapDropsLeastRecentlyUsed() {
@@ -146,7 +195,7 @@ private actor Order {
 @Test func posterMapDiskRoundTripAndMerge() throws {
     let t0 = Date(timeIntervalSince1970: 3_000_000)
     var m = PosterURLMap(limit: 100)
-    m.store("old", poster: "p-old", now: t0.addingTimeInterval(-PosterURLMap.posterTTL - 5))
+    m.store("old", poster: "p-old", now: t0.addingTimeInterval(-PosterURLMap.keepTTL - 5))
     m.store("a", poster: "p-a", now: t0)
     m.store("none", poster: nil, now: t0)
     #expect(m.dirty)

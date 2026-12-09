@@ -215,7 +215,14 @@ extension AppModel {
     func loadTilePoster(for m: MetaPreview) async -> String? {
         guard tileAddonURL(for: m) != nil else { return nil }
         if let t = tileTarget(m, imdb: cachedIMDbID(for: m)), let hit = AddonMetaCache.tileHit(t.key) {
-            if case .poster(let url) = hit { return url }
+            if case .poster(let url) = hit {
+                // Stale (older than 7 days) but still shown: renew once per app run in the background. The open tile
+                // does not swap again; the new address counts from the next show.
+                if AddonMetaCache.posters.takeRenewal(t.key) {
+                    _ = AddonMetaCache.join(t.key, waiter: .warm, start: addonMetaRequest(t.addon, type: m.type, id: t.id))
+                }
+                return url
+            }
             return nil
         }
         let queued = tileTarget(m, imdb: cachedIMDbID(for: m)).map { AddonMetaCache.inFlight[$0.key] != nil } ?? false

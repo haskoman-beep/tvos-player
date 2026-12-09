@@ -2,11 +2,15 @@ import Foundation
 
 /// Build 8 (poster): the metadata addon's poster address per tile (key = addon | type | id, as `AddonMetaCache`),
 /// kept on disk so a second visit of a studio or genre page shows the rating posters at once instead of asking the
-/// addon for every title again. Bounded (least recently used goes first) and aged: a poster 7 days, "the addon has
-/// no poster" 1 day. Failed or cancelled requests are never stored here.
+/// addon for every title again. Bounded (least recently used goes first) and aged: a poster is stale after 7 days
+/// (still shown, renewed once per app run in the background) and dropped after 30 days, "the addon has no poster"
+/// after 1 day. Failed or cancelled requests are never stored here.
 public struct PosterURLMap: Sendable, Equatable {
     public static let defaultLimit = 5000
+    /// A poster entry older than this is stale: still served, but worth renewing (`takeRenewal`).
     public static let posterTTL: TimeInterval = 7 * 24 * 3600
+    /// A poster entry older than this is dropped.
+    public static let keepTTL: TimeInterval = 30 * 24 * 3600
     public static let noPosterTTL: TimeInterval = 24 * 3600
     static let version = 1
 
@@ -27,6 +31,8 @@ public struct PosterURLMap: Sendable, Equatable {
     public let limit: Int
     private(set) var entries: [String: Entry] = [:]
     private var clock: UInt64 = 0
+    /// Keys whose renewal was already asked in this app run (not encoded).
+    private var renewalAsked: Set<String> = []
     /// Changed since the last `encoded()` (the app writes only then).
     public private(set) var dirty = false
 
@@ -50,11 +56,20 @@ public struct PosterURLMap: Sendable, Equatable {
         return e.url.map(Hit.poster) ?? .noPoster
     }
 
+    /// True once per key and app run when `key` holds a poster entry older than `posterTTL`; `store` (the renewed
+    /// answer) makes the entry young again.
+    public mutating func takeRenewal(_ key: String, now: Date = Date()) -> Bool {
+        guard let e = entries[key], e.url != nil, Self.isFresh(e, now: now),
+              now.timeIntervalSince(e.at) > Self.posterTTL else { return false }
+        return renewalAsked.insert(key).inserted
+    }
+
     /// The addon's answer for `key`: its poster address, or nil when it has none. An empty address counts as none.
     public mutating func store(_ key: String, poster: String?, now: Date = Date()) {
         clock += 1
         let url = poster.flatMap { $0.isEmpty ? nil : $0 }
         entries[key] = Entry(url: url, at: now, used: clock)
+        renewalAsked.remove(key)
         dirty = true
         if entries.count > limit { evict() }
     }
@@ -70,7 +85,7 @@ public struct PosterURLMap: Sendable, Equatable {
 
     static func isFresh(_ e: Entry, now: Date) -> Bool {
         let age = now.timeIntervalSince(e.at)
-        return age >= 0 && age < (e.url == nil ? noPosterTTL : posterTTL)
+        return age >= 0 && age < (e.url == nil ? noPosterTTL : keepTTL)
     }
 
     // MARK: Disk
