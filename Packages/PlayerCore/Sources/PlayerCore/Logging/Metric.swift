@@ -44,6 +44,9 @@ public enum Metric: String, CaseIterable, Sendable, Hashable {
     /// W3-1: detail page appeared until „complete“ (IMDb ID, TMDB texts, Cinemeta, ratings); fields `art`, `cache`
     /// (ja/nein).
     case detailComplete = "detail.complete"
+    /// W4-1: the home focus landed on a card until its backdrop crossfade begins; fields `cache` (ja/nein: the
+    /// bitmap was in memory at the switch) and `ruhe` (base rest of the variant in ms).
+    case heroBackdrop = "hero.backdrop"
 
     /// Log category of all measuring points.
     public static let category = "metric"

@@ -140,3 +140,24 @@ private func smooth(_ p: inout FramePacing, from start: TimeInterval, count: Int
     #expect(FramePacing.Event.sources.note == "Quellen abgelegt")
     #expect(FramePacing.Event.poster.note == "Poster angekommen")
 }
+
+@Test func framePacingTextCarriesTheRestTag() {
+    var e = FramePacing.EventTally()
+    e.counted(.backdrop)
+    e.missed(near: [.backdrop])
+    let r = FramePacing.Report(frames: 296, missed: 1, dropped: 2, longestMs: 48, hz: 60, tenths: 50,
+                               note: "Hintergrund gewechselt", events: e)
+    let tagged = FramePacing.text(r, tag: "ruhe 600")
+    #expect(tagged.contains(" · ruhe 600"))
+    let tagAt = tagged.range(of: " · ruhe 600")!.lowerBound
+    let lastAt = tagged.range(of: " · zuletzt:")!.lowerBound
+    #expect(tagAt < lastAt)
+    #expect(tagged.range(of: " · verpasst bei: Hintergrund 1")!.lowerBound < tagAt)
+    // Without a tag the line is unchanged.
+    #expect(FramePacing.text(r, tag: nil) == FramePacing.text(r))
+    #expect(!FramePacing.text(r).contains("ruhe"))
+    // Also on the quiet line without „zuletzt“.
+    let quiet = FramePacing.Report(frames: 120, missed: 0, dropped: 0, longestMs: 17, hz: 60, tenths: 21, note: nil)
+    #expect(FramePacing.text(quiet, tag: "ruhe 600")
+            == "Startseite 2,1 s: 120 Bilder (60 Hz) · 0 verpasst · ≈0 Bilder fehlen · längstes 17 ms · ruhe 600")
+}

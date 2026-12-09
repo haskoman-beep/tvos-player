@@ -265,12 +265,13 @@ public struct FramePacing: Sendable {
     }
 
     /// Log text of a report (category `ruckler`). `place`: where it was measured (home page, or „Spur-Panel“ for the
-    /// track panel over the running video).
-    public static func text(_ r: Report, place: String = "Startseite") -> String {
+    /// track panel over the running video). W4-1: `tag` (e.g. „ruhe 600“) goes before „zuletzt“.
+    public static func text(_ r: Report, place: String = "Startseite", tag: String? = nil) -> String {
         var s = "\(place) \(r.tenths / 10),\(r.tenths % 10) s: \(r.frames) Bilder (\(r.hz) Hz)"
         s += " · \(r.missed) verpasst · ≈\(r.dropped) Bilder fehlen · längstes \(r.longestMs) ms"
         if let e = r.events.countsText { s += " · Ereignisse: \(e)" }
         if r.missed > 0, let m = r.events.nearText { s += " · verpasst bei: \(m)" }
+        if let tag, !tag.isEmpty { s += " · \(tag)" }
         if let n = r.note, !n.isEmpty { s += " · zuletzt: \(n)" }
         return s
     }

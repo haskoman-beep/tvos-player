@@ -8,10 +8,13 @@ Exit 2 without arguments or when a file is missing.
 Sections (each only when the log has such lines):
   builds    distinct build labels of `start: App <version> (<label>)`; a start line without one counts as `unbekannt`
   metric    every `metric: <name> <ms>` line: n, median, p95, max; below each, the same split by the fields
-            `cache`, `bewertung` and `art` when present (e.g. `detail.complete [cache=nein]`)
+            `cache`, `bewertung`, `art` and `ruhe` when present (e.g. `detail.complete [cache=nein]`)
   pictures  `bilder: Erste Poster / Hintergrund / Logos` windows
   cache     `bilder: Cache Treffer …` lines
-  frames    `ruckler: Startseite …` windows (other places go to `metric ruckler.<place>`, longest frame)
+  frames    `ruckler: Startseite …` windows (other places go to `metric ruckler.<place>`, longest frame); windows
+            tagged ` · ruhe N` are also summed per rest variant (`frames Startseite [ruhe=N]`)
+  backdrop preload / home prefetch / poster pauses
+            `Hintergrund vorgeladen …`, `Vorladen Startseite …` and `Addon-Poster pausiert …` lines summed
   backdrop rest, tile swaps, overlays, detail load times (`detail: Ladezeiten …`, with `detail Vollständig fehlt: N`
             for the lines with `Vollständig –`)
   host      `bilder: Netz <host> …` lines summed per host
@@ -31,7 +34,7 @@ DETAIL_PARTS = ("ID", "TMDB", "Basis", "Meta", "Poster", "Technik", "Bewertung",
 PICTURE_KINDS = ("Erste Poster", "Hintergrund", "Logos")
 
 RE_METRIC = re.compile(r" metric: (\S+) (\d+)")
-METRIC_SPLIT_FIELDS = ("cache", "bewertung", "art")
+METRIC_SPLIT_FIELDS = ("cache", "bewertung", "art", "ruhe")
 RE_METRIC_FIELD = re.compile(r" · (" + "|".join(METRIC_SPLIT_FIELDS) + r") (\S+)")
 # The label may hold one level of parentheses (local builds: `1 (ohne CI)`); the version may be empty.
 RE_START = re.compile(r" start: App (\S*)(?: \(((?:[^()]|\([^()]*\))*)\))?")
@@ -50,6 +53,10 @@ CACHE_KEYS = ("hit", "miss", "neu", "size", "evict", "join", "loads", "local", "
 RE_FREED = re.compile(r"freigegeben (\d+) \(([\d,]+) MB")
 RE_FRAMES = re.compile(r"ruckler: (\S+) ([\d,]+) s: (\d+) Bilder \((\d+) Hz\) · (\d+) verpasst · ≈(\d+) Bilder fehlen"
                        r" · längstes (\d+) ms")
+RE_FRAMES_RUHE = re.compile(r" · ruhe (\d+)")
+RE_PRELOAD = re.compile(r"Hintergrund vorgeladen (\d+) · genutzt (\d+) · schon da (\d+)")
+RE_HOME_PREFETCH = re.compile(r"Vorladen Startseite (\d+) Kacheln · Bilder (\d+) · Overlays (\d+)/(\d+) \(Cache (\d+), Netz (\d+)\)")
+RE_POSTER_PAUSE = re.compile(r"poster: Addon-Poster pausiert (\d+) s")
 RE_NEAR = re.compile(r"verpasst bei: ([^·]+)")
 RE_REST = re.compile(r"Fokus-Hintergrund \S+ nach (\d+) ms Ruhe")
 RE_HANG = re.compile(r"ruckler: (.*(?:Hänger|hing|blockiert).*)")
@@ -115,6 +122,10 @@ def parse(lines):
         "dec_long": [], "dec_avg": [],
         "frames": {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0},
         "near": collections.Counter(),
+        "frames_ruhe": {},
+        "preload": {"lines": 0, "started": 0, "used": 0, "there": 0},
+        "home_prefetch": {"lines": 0, "tiles": 0, "pictures": 0, "found": 0, "total": 0, "net": 0},
+        "poster_pauses": 0,
         "rest": [], "hangs": [],
         "last_run_hangs": {"n": 0, "longest": None, "notes": collections.Counter()},
         "swaps": {"n": 0, "gap": 0, "wait": []},
@@ -164,6 +175,14 @@ def parse(lines):
             fr["lost"] += int(m.group(6)); fr["longest"].append(int(m.group(7)))
             if int(m.group(5)) == 0:
                 fr["clean"] += 1
+            rm = RE_FRAMES_RUHE.search(line, m.end())
+            if rm:
+                fr2 = s["frames_ruhe"].setdefault(
+                    rm.group(1), {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0})
+                fr2["win"] += 1; fr2["frames"] += int(m.group(3)); fr2["missed"] += int(m.group(5))
+                fr2["lost"] += int(m.group(6)); fr2["longest"].append(int(m.group(7)))
+                if int(m.group(5)) == 0:
+                    fr2["clean"] += 1
             n = RE_NEAR.search(line)
             if n:
                 for part in n.group(1).split(","):
@@ -172,6 +191,17 @@ def parse(lines):
                         s["near"][p[0]] += int(p[1])
         elif m:
             s["metrics"]["ruckler." + m.group(1)].append(int(m.group(7)))
+        m = RE_PRELOAD.search(line)
+        if m:
+            pl = s["preload"]
+            pl["lines"] += 1; pl["started"] += int(m.group(1)); pl["used"] += int(m.group(2)); pl["there"] += int(m.group(3))
+        m = RE_HOME_PREFETCH.search(line)
+        if m:
+            hp = s["home_prefetch"]
+            hp["lines"] += 1; hp["tiles"] += int(m.group(1)); hp["pictures"] += int(m.group(2))
+            hp["found"] += int(m.group(3)); hp["total"] += int(m.group(4)); hp["net"] += int(m.group(6))
+        if RE_POSTER_PAUSE.search(line):
+            s["poster_pauses"] += 1
         m = RE_REST.search(line)
         if m:
             s["rest"].append(int(m.group(1)))
@@ -297,11 +327,26 @@ def report(s):
                    f" missed={fr['missed']} lost={fr['lost']}"
                    f" lostRate={round(100 * fr['lost'] / max(1, fr['frames'] + fr['lost']), 2)}%"
                    f" longest[{desc(fr['longest'])}] near={dict(s['near'])}")
+    for ruhe in sorted(s["frames_ruhe"], key=int):
+        f2 = s["frames_ruhe"][ruhe]
+        out.append(f"  frames Startseite [ruhe={ruhe}]: windows={f2['win']} clean={f2['clean']} frames={f2['frames']}"
+                   f" missed={f2['missed']} lost={f2['lost']}"
+                   f" lostRate={round(100 * f2['lost'] / max(1, f2['frames'] + f2['lost']), 2)}%"
+                   f" longest[{desc(f2['longest'])}]")
     if s["rest"]:
         out.append(f"  backdrop rest: {desc(s['rest'])}")
     sw = s["swaps"]
     if sw["n"]:
         out.append(f"  tile swaps: n={sw['n']} gap={sw['gap']} waitLongest[{desc(sw['wait'])}]")
+    pl = s["preload"]
+    if pl["lines"]:
+        out.append(f"  backdrop preload: started={pl['started']} used={pl['used']} there={pl['there']}")
+    hp = s["home_prefetch"]
+    if hp["lines"]:
+        out.append(f"  home prefetch: tiles={hp['tiles']} pictures={hp['pictures']}"
+                   f" overlays={hp['found']}/{hp['total']} net={hp['net']}")
+    if s["poster_pauses"]:
+        out.append(f"  poster pauses: n={s['poster_pauses']}")
     if s["overlays"]:
         out.append(f"  overlays warm blocks: {desc(s['overlays'])}")
     d = s["detail"]

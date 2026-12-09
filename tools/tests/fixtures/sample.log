@@ -28,3 +28,8 @@
 2026-12-05T11:01:10.000Z [BBBB0002] WARN  app: Speicherwarnung
 2026-12-05T11:01:10.001Z [BBBB0002] INFO  speicher: RAM 350 MB · frei 120 MB · Spitze 360 MB (Speicherwarnung)
 2026-12-05T11:02:00.000Z [BBBB0002] INFO  speicher: RAM ? · frei unbekannt · Spitze 360 MB (Hintergrund)
+2026-12-05T11:05:00.000Z [BBBB0002] INFO  metric: hero.backdrop 870 · cache nein · ruhe 600
+2026-12-05T11:05:05.000Z [BBBB0002] INFO  ruckler: Startseite 5,0 s: 300 Bilder (60 Hz) · 1 verpasst · ≈2 Bilder fehlen · längstes 40 ms · verpasst bei: Hintergrund 1 · ruhe 600 · zuletzt: Hintergrund gewechselt
+2026-12-05T11:05:06.000Z [BBBB0002] INFO  bilder: Hintergrund vorgeladen 5 · genutzt 3 · schon da 2
+2026-12-05T11:05:07.000Z [BBBB0002] INFO  poster: Vorladen Startseite 14 Kacheln · Bilder 9 · Overlays 5/6 (Cache 1, Netz 5)
+2026-12-05T11:05:08.000Z [BBBB0002] INFO  poster: Addon-Poster pausiert 15 s (Fehler 1)

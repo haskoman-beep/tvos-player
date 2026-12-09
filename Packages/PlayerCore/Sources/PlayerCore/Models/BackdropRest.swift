@@ -69,3 +69,18 @@ extension FocusRest {
         return Stop(backdropWait: rest, prefetchWait: max(prefetchMilliseconds - rest, max(0, fadeMilliseconds)))
     }
 }
+
+/// W4-1: time from the home focus landing on a card to the start of its backdrop crossfade (`hero.backdrop`).
+public enum BackdropSwapTiming {
+    /// A landing stamp older than this (seconds) belongs to another focus stop.
+    public static let maxAge: TimeInterval = 5
+
+    /// Milliseconds from the landing to the crossfade; nil when the stamp is for another picture, missing, older than
+    /// `maxAge` or later than the showing.
+    public static func ms(stampedURL: String?, landedUptime: TimeInterval?, url: String, shownUptime: TimeInterval) -> Int? {
+        guard let stampedURL, let landedUptime, stampedURL == url else { return nil }
+        let d = shownUptime - landedUptime
+        guard d >= 0, d <= maxAge else { return nil }
+        return Int((d * 1000).rounded())
+    }
+}

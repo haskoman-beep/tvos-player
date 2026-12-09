@@ -57,6 +57,7 @@ final class HomeFocus {
     /// an entry that was prefetched already; harmless, do not skip the shown tile here.
     func set(_ m: MetaPreview, onRest: (() -> Void)? = nil) {
         if !inRows { inRows = true }
+        let landed = ProcessInfo.processInfo.systemUptime   // W4-1: focus landed (start of `hero.backdrop`)
         pending?.cancel()
         pending = nil
         // Task 5.2: no token = nothing to show (option off, or this card is shown already): prefetch only.
@@ -70,6 +71,11 @@ final class HomeFocus {
                 try? await Task.sleep(for: .milliseconds(wait))
                 guard !Task.isCancelled, let self else { return }
                 if self.follow.rested(token) != nil {
+                    // W4-1: stamp for `HeroPicture`, which logs `hero.backdrop` when the crossfade begins.
+                    if let pic = m.background ?? m.poster, let picURL = URL(string: pic) {
+                        let cached = ImagePipeline.shared.cachedImage(picURL, target: .heroBackdrop, count: false) != nil
+                        BackdropSwapStamp.last = (pic, landed, cached, BackdropRest.baseMilliseconds)
+                    }
                     self.item = m
                     // b5r: rest waited and how many cards of the burst got no swap (next device test).
                     let skipped: Int = self.rest.swapped()
@@ -277,6 +283,12 @@ struct HeroScrim: View {
     }
 }
 
+/// W4-1: the last focus-driven backdrop switch (picture, uptime the focus landed, bitmap in memory, base rest in ms);
+/// `HeroPicture` reads and clears it when the crossfade begins (`hero.backdrop`).
+@MainActor enum BackdropSwapStamp {
+    static var last: (url: String, landed: TimeInterval, cached: Bool, base: Int)?
+}
+
 /// Hero-Bild; das neue Bild wird erst geladen und dann übergeblendet (`motion.backdrop`, höchstens 0,6 s wie
 /// bisher; Bewegung aus: ohne Überblendung). Task 5.2: shared by full screen, banner, carousel card and the
 /// carousel's next title (`logs` false: no `bilder: Hintergrund` line for that one). Always `ImageTarget.heroBackdrop`
@@ -317,6 +329,15 @@ struct HeroPicture: View {
         .onDisappear { shown = nil }
     }
 
+    /// W4-1: `hero.backdrop` for a focus-driven switch to `s` (the stamp is used once; other pictures log nothing).
+    private func logBackdropSwap(_ s: String) {
+        let stamp = BackdropSwapStamp.last
+        guard let ms = BackdropSwapTiming.ms(stampedURL: stamp?.url, landedUptime: stamp?.landed, url: s,
+                                             shownUptime: ProcessInfo.processInfo.systemUptime), let stamp else { return }
+        BackdropSwapStamp.last = nil
+        RemoteLog.metric(.heroBackdrop, ms: ms, fields: ["cache": stamp.cached ? "ja" : "nein", "ruhe": String(stamp.base)])
+    }
+
     private func load() async {
         guard let s = url, let u = URL(string: s) else {
             withAnimation(fade) { shown = nil }
@@ -328,6 +349,7 @@ struct HeroPicture: View {
         // Speichercache-Treffer nach dem Freigeben (Rückkehr): sofort, ohne Überblendung.
         if shown == nil, let hit = ImagePipeline.shared.cachedImage(u, target: target) {
             shown = Shown(url: s, image: hit)
+            if logs { logBackdropSwap(s) }
             if logs { PictureArrivalLog.backdrop.note(hit, fromMemory: true, waitMs: 0, fades: false) }   // P3
             return
         }
@@ -336,6 +358,7 @@ struct HeroPicture: View {
         guard let img = await ImagePipeline.shared.image(u, target: target), !Task.isCancelled else { return }
         let waited = Metric.ms(started.duration(to: ContinuousClock.now))
         if logs { PictureArrivalLog.backdrop.note(img, fromMemory: inMemory, waitMs: waited, fades: true) }
+        if logs { logBackdropSwap(s) }
         withAnimation(fade) { shown = Shown(url: s, image: img) }
     }
 }

@@ -39,6 +39,12 @@ public struct OverlayWarmTally: Sendable, Equatable {
         if poster { found += 1 }
     }
 
+    /// W4-1: sums another tally into this one (home prefetch window).
+    public mutating func merge(_ other: OverlayWarmTally) {
+        total += other.total; found += other.found; cache += other.cache
+        network += other.network; failed += other.failed
+    }
+
     public func line(ms: Int) -> String {
         let miss = failed > 0 ? " · ohne Antwort \(failed)" : ""
         return "Overlays \(found)/\(total) in \(ms) ms (Cache \(cache), Netz \(network))\(miss)"

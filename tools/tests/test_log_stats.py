@@ -34,7 +34,7 @@ class SampleTests(unittest.TestCase):
         self.s = sample_stats()
 
     def test_line_count(self):
-        self.assertEqual(self.s["lines"], 30)
+        self.assertEqual(self.s["lines"], 35)
 
     def test_builds(self):
         self.assertEqual(dict(self.s["builds"]), {"unbekannt": 1, "342 · audit-w0 · abc1234": 1})
@@ -86,9 +86,9 @@ class SampleTests(unittest.TestCase):
         self.assertEqual(s["pictures"]["Hintergrund"]["big"], {"1920×1080": 1})
         self.assertEqual(s["cache"]["freed"], 2)
         self.assertEqual(s["dec_long"], [60])
-        self.assertEqual(s["frames"]["win"], 1)
-        self.assertEqual(s["frames"]["missed"], 2)
-        self.assertEqual(dict(s["near"]), {"Poster": 2})
+        self.assertEqual(s["frames"]["win"], 2)
+        self.assertEqual(s["frames"]["missed"], 3)
+        self.assertEqual(dict(s["near"]), {"Poster": 2, "Hintergrund": 1})
         self.assertEqual(s["rest"], [350])
         self.assertEqual(s["swaps"], {"n": 6, "gap": 1, "wait": [120]})
         self.assertEqual(s["overlays"], [90])
@@ -103,6 +103,33 @@ class SampleTests(unittest.TestCase):
         self.assertIn("detail Bedienbar:", r)
         self.assertIn("detail Vollständig:", r)
         self.assertIn("metric detail.complete:", r)
+
+
+class WaveFourSectionTests(unittest.TestCase):
+    """W4-1: backdrop switch time split by rest variant, preload and prefetch tallies, poster pauses."""
+
+    def setUp(self):
+        self.s = sample_stats()
+        self.r = log_stats.report(self.s)
+
+    def test_backdrop_metric_split_by_rest(self):
+        self.assertEqual(self.s["metric_splits"]["hero.backdrop [ruhe=600]"], [870])
+        self.assertEqual(self.s["metric_splits"]["hero.backdrop [cache=nein]"], [870])
+        self.assertIn("metric hero.backdrop [ruhe=600]:", self.r)
+
+    def test_frames_per_rest_variant(self):
+        self.assertEqual(self.s["frames_ruhe"]["600"]["win"], 1)
+        self.assertIn("frames Startseite [ruhe=600]:", self.r)
+
+    def test_preload_prefetch_and_pauses(self):
+        self.assertIn("backdrop preload: started=5 used=3 there=2", self.r)
+        self.assertIn("home prefetch: tiles=14 pictures=9 overlays=5/6 net=5", self.r)
+        self.assertIn("poster pauses: n=1", self.r)
+
+    def test_old_log_has_none_of_them(self):
+        r = log_stats.report(log_stats.parse(OLD_LINES))
+        for word in ("backdrop preload", "home prefetch", "poster pauses", "[ruhe="):
+            self.assertNotIn(word, r)
 
 
 class MetricSplitTests(unittest.TestCase):

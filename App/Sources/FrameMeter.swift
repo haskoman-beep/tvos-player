@@ -13,6 +13,8 @@ enum FrameMeter {
     private static var pacing = FramePacing()
     private static var link: CADisplayLink?
     private static var isHomeVisible = false
+    /// W4-1: the home windows say which backdrop rest variant they ran with (`log_stats` splits by it).
+    private static var restTag: String { "ruhe \(BackdropRest.baseMilliseconds)" }
 
     /// Home page appeared / disappeared (`HomeView`). Leaving ends the window with its line.
     static func homeVisible(_ visible: Bool) {
@@ -51,14 +53,14 @@ enum FrameMeter {
     }
 
     private static func stop() {
-        if let r = pacing.stop() { RemoteLog.info("ruckler", FramePacing.text(r)) }
+        if let r = pacing.stop() { RemoteLog.info("ruckler", FramePacing.text(r, tag: restTag)) }
         link?.invalidate()
         link = nil
     }
 
     fileprivate static func tick(timestamp: CFTimeInterval, target: CFTimeInterval) {
         let t = pacing.frame(at: timestamp, nominal: target - timestamp)
-        if let r = t.report { RemoteLog.info("ruckler", FramePacing.text(r)) }
+        if let r = t.report { RemoteLog.info("ruckler", FramePacing.text(r, tag: restTag)) }
         if !t.keepRunning {
             link?.invalidate()
             link = nil
