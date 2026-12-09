@@ -25,6 +25,7 @@ Sections (each only when the log has such lines):
 
 Standard library only; the files are read with errors="replace", so broken bytes never stop it."""
 import collections
+import datetime
 import os
 import re
 import sys
@@ -54,6 +55,7 @@ RE_FREED = re.compile(r"freigegeben (\d+) \(([\d,]+) MB")
 RE_FRAMES = re.compile(r"ruckler: (\S+) ([\d,]+) s: (\d+) Bilder \((\d+) Hz\) · (\d+) verpasst · ≈(\d+) Bilder fehlen"
                        r" · längstes (\d+) ms")
 RE_FRAMES_RUHE = re.compile(r" · ruhe (\d+)")
+RE_TIMESTAMP = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z")
 RE_PRELOAD = re.compile(r"Hintergrund vorgeladen (\d+) · genutzt (\d+) · schon da (\d+)")
 RE_HOME_PREFETCH = re.compile(r"Vorladen Startseite (\d+) Kacheln · Bilder (\d+) · Overlays (\d+)/(\d+) \(Cache (\d+), Netz (\d+)\)")
 RE_POSTER_PAUSE = re.compile(r"poster: Addon-Poster pausiert (\d+) s")
@@ -124,8 +126,8 @@ def parse(lines):
         "near": collections.Counter(),
         "frames_ruhe": {},
         "preload": {"lines": 0, "started": 0, "used": 0, "there": 0},
-        "home_prefetch": {"lines": 0, "tiles": 0, "pictures": 0, "found": 0, "total": 0, "net": 0},
-        "poster_pauses": 0,
+        "home_prefetch": {"lines": 0, "tiles": 0, "pictures": 0, "found": 0, "total": 0, "net": 0, "times": []},
+        "poster_pauses": [],
         "rest": [], "hangs": [],
         "last_run_hangs": {"n": 0, "longest": None, "notes": collections.Counter()},
         "swaps": {"n": 0, "gap": 0, "wait": []},
@@ -178,7 +180,8 @@ def parse(lines):
             rm = RE_FRAMES_RUHE.search(line, m.end())
             if rm:
                 fr2 = s["frames_ruhe"].setdefault(
-                    rm.group(1), {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0})
+                    rm.group(1), {"win": 0, "frames": 0, "missed": 0, "lost": 0, "longest": [], "clean": 0,
+                                  "near": collections.Counter()})
                 fr2["win"] += 1; fr2["frames"] += int(m.group(3)); fr2["missed"] += int(m.group(5))
                 fr2["lost"] += int(m.group(6)); fr2["longest"].append(int(m.group(7)))
                 if int(m.group(5)) == 0:
@@ -189,6 +192,8 @@ def parse(lines):
                     p = part.strip().rsplit(" ", 1)
                     if len(p) == 2 and p[1].isdigit():
                         s["near"][p[0]] += int(p[1])
+                        if rm:
+                            fr2["near"][p[0]] += int(p[1])
         elif m:
             s["metrics"]["ruckler." + m.group(1)].append(int(m.group(7)))
         m = RE_PRELOAD.search(line)
@@ -200,8 +205,12 @@ def parse(lines):
             hp = s["home_prefetch"]
             hp["lines"] += 1; hp["tiles"] += int(m.group(1)); hp["pictures"] += int(m.group(2))
             hp["found"] += int(m.group(3)); hp["total"] += int(m.group(4)); hp["net"] += int(m.group(6))
-        if RE_POSTER_PAUSE.search(line):
-            s["poster_pauses"] += 1
+            ts = RE_TIMESTAMP.match(line)
+            if ts:
+                hp["times"].append(datetime.datetime.strptime(ts.group(1), "%Y-%m-%dT%H:%M:%S.%f"))
+        m = RE_POSTER_PAUSE.search(line)
+        if m:
+            s["poster_pauses"].append(int(m.group(1)))
         m = RE_REST.search(line)
         if m:
             s["rest"].append(int(m.group(1)))
@@ -332,7 +341,7 @@ def report(s):
         out.append(f"  frames Startseite [ruhe={ruhe}]: windows={f2['win']} clean={f2['clean']} frames={f2['frames']}"
                    f" missed={f2['missed']} lost={f2['lost']}"
                    f" lostRate={round(100 * f2['lost'] / max(1, f2['frames'] + f2['lost']), 2)}%"
-                   f" longest[{desc(f2['longest'])}]")
+                   f" longest[{desc(f2['longest'])}] near={dict(f2['near'])}")
     if s["rest"]:
         out.append(f"  backdrop rest: {desc(s['rest'])}")
     sw = s["swaps"]
@@ -343,10 +352,14 @@ def report(s):
         out.append(f"  backdrop preload: started={pl['started']} used={pl['used']} there={pl['there']}")
     hp = s["home_prefetch"]
     if hp["lines"]:
+        # Acceptance „≤ 30 addon requests per minute“: net requests over the span of the lines (at least one minute,
+        # so a single line cannot inflate the rate).
+        span = round((max(hp["times"]) - min(hp["times"])).total_seconds()) if hp["times"] else 0
+        per_min = round(hp["net"] * 60 / max(span, 60), 1)
         out.append(f"  home prefetch: tiles={hp['tiles']} pictures={hp['pictures']}"
-                   f" overlays={hp['found']}/{hp['total']} net={hp['net']}")
+                   f" overlays={hp['found']}/{hp['total']} net={hp['net']} span={span}s perMin={per_min}")
     if s["poster_pauses"]:
-        out.append(f"  poster pauses: n={s['poster_pauses']}")
+        out.append(f"  poster pauses: n={len(s['poster_pauses'])} seconds[{desc(s['poster_pauses'])}]")
     if s["overlays"]:
         out.append(f"  overlays warm blocks: {desc(s['overlays'])}")
     d = s["detail"]

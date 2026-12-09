@@ -119,12 +119,14 @@ class WaveFourSectionTests(unittest.TestCase):
 
     def test_frames_per_rest_variant(self):
         self.assertEqual(self.s["frames_ruhe"]["600"]["win"], 1)
+        self.assertEqual(dict(self.s["frames_ruhe"]["600"]["near"]), {"Hintergrund": 1})
+        self.assertIn("near={'Hintergrund': 1}", self.r.split("frames Startseite [ruhe=600]:")[1].splitlines()[0])
         self.assertIn("frames Startseite [ruhe=600]:", self.r)
 
     def test_preload_prefetch_and_pauses(self):
         self.assertIn("backdrop preload: started=5 used=3 there=2", self.r)
-        self.assertIn("home prefetch: tiles=14 pictures=9 overlays=5/6 net=5", self.r)
-        self.assertIn("poster pauses: n=1", self.r)
+        self.assertIn("home prefetch: tiles=14 pictures=9 overlays=5/6 net=5 span=0s perMin=5.0", self.r)
+        self.assertIn("poster pauses: n=1 seconds[n=1 med=15", self.r)
 
     def test_old_log_has_none_of_them(self):
         r = log_stats.report(log_stats.parse(OLD_LINES))
