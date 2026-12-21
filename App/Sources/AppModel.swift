@@ -272,6 +272,8 @@ final class AppModel {
     private var loginHealth = SyncLoginHealth()
     @ObservationIgnored private var trackerGate = TrackerPullGate()
     @ObservationIgnored private var trackerPulled = false
+    /// Start of the last complete history pull per profile, this app run.
+    @ObservationIgnored private var historyPulled: [UUID: Date] = [:]
 
     var trakt: TraktClient? { traktClient(for: profile) }
 
@@ -450,6 +452,7 @@ final class AppModel {
             RemoteLog.info("sync", "\(s): \(remote?.count ?? 0) angefangene Titel geholt")
             if progressSaveHeld { RemoteLog.info("speicher", "Fortschritt nach Abgleich nicht gespeichert: Datei war unlesbar, wartet auf nächsten Fortschritt") }
             else { try saveProgressBook() }
+            if s == "trakt" { await pullTraktHistory(token: t, scope: scope) }
         } catch {
             trackerGate.failed(profile: owner)
             guard scopeStillCurrent(scope, "\(s) Abgleich") else { return }
@@ -767,6 +770,48 @@ final class AppModel {
         progressSaveHeld = true
         RemoteLog.error("speicher", "Fortschritt unlesbar, als .bak beiseitegelegt · leeres Buch bis zum nächsten Fortschritt")
         return ProgressBook()
+    }
+
+    /// What was finished on another device: open entries become watched, ticks appear. Runs after the playback pull;
+    /// a failure is only logged and the same time span is asked for at the next pull.
+    private func pullTraktHistory(token t: SyncToken, scope: ProfileScope) async {
+        guard let trakt else { return }
+        let owner = profile.id, started = Date()
+        let since = TraktHistoryWindow.start(book: progress, lastPull: historyPulled[owner], now: started)
+        do {
+            // A renewal during the playback pull left `t` behind.
+            let rows = try await trakt.history(since: since, token: profile.syncTokens["trakt"] ?? t)
+            guard scopeStillCurrent(scope, "trakt Verlauf") else { return }
+            let n = progress.merge(history: applySyncQueue(rows))
+            RemoteLog.info("sync", "trakt: \(rows.count) gesehene Titel seit \(Int(started.timeIntervalSince(since) / 86400)) Tagen geholt, \(n) neu")
+            if n > 0, !progressSaveHeld { try saveProgressBook() }
+            historyPulled[owner] = started
+            await noteNextEpisodes(scope: scope)
+        } catch {
+            trackerGate.failed(profile: owner)
+            RemoteLog.error("sync", "trakt Verlauf fehlgeschlagen: \(error)")
+        }
+    }
+
+    /// After a pull (Trakt or Nuvio): series whose episode was finished on another device get their next episode, so
+    /// they stay in "continue watching".
+    func noteNextEpisodes(scope: ProfileScope) async {
+        for waiting in progress.pendingNextEpisodes(now: Date()) {
+            let episodes = EpisodeRef.list(from: await meta(type: "series", imdb: waiting.item.id)?.videos ?? [])
+            guard scopeStillCurrent(scope, "nächste Folge") else { return }
+            // Judged again: played, removed, marked or noted by the other pull meanwhile.
+            guard let e = progress.pendingNextEpisodes(now: Date()).first(where: { $0.id == waiting.id }) else { continue }
+            guard !episodes.isEmpty else {
+                RemoteLog.info("sync", "nächste Folge offen: \(e.id), Folgenliste nicht geladen")
+                continue
+            }
+            var b = progress
+            b.recordNext(after: e, episodes: episodes)
+            progress = b
+            if !progressSaveHeld {
+                do { try saveProgressBook() } catch { RemoteLog.error("speicher", "Nächste Folge nicht gespeichert: \(error)") }
+            }
+        }
     }
 
     @discardableResult

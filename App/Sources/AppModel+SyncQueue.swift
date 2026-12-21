@@ -88,11 +88,12 @@ extension AppModel {
         // Canonical ID, as playback records it for Continue Watching and history: IMDb first, else the tile's own.
         var canonical = m
         canonical.id = imdb ?? m.id
+        let now = Date()   // one time for the book and the services, whose answer is compared with the book
         switch kind {
         case .markWatched:
             editProgress { b in
-                if canonical.id != m.id { _ = b.removeFromContinueWatching(itemID: m.id) }
-                b.markWatched(item: canonical, series: series)
+                if canonical.id != m.id { _ = b.removeFromContinueWatching(itemID: m.id, now: now) }
+                b.markWatched(item: canonical, series: series, now: now)
             }
             // plan_nuvio_konto A8: no length: runtime looked up first; a whole series: every aired episode (owner
             // decision 30 Nov 2026), only from here (`wholeSeries`), never from the stop at 80 %.
@@ -100,20 +101,19 @@ extension AppModel {
         case .markUnwatched:
             // A catalog tile may carry a TMDB ID while playback recorded the IMDb ID: clear both.
             editProgress { b in
-                b.markUnwatched(itemID: m.id)
-                if let imdb, imdb != m.id { b.markUnwatched(itemID: imdb) }
+                b.markUnwatched(itemID: m.id, now: now)
+                if let imdb, imdb != m.id { b.markUnwatched(itemID: imdb, now: now) }
             }
             nuvioTombstone([m.id] + (imdb.map { [$0] } ?? []), kind: .markedUnwatched)   // T9: pulls must not undo it
         case .removeFromContinue:
             editProgress { b in
-                _ = b.removeFromContinueWatching(itemID: canonical.id)
-                if canonical.id != m.id { _ = b.removeFromContinueWatching(itemID: m.id) }
+                _ = b.removeFromContinueWatching(itemID: canonical.id, now: now)
+                if canonical.id != m.id { _ = b.removeFromContinueWatching(itemID: m.id, now: now) }
             }
             nuvioTombstone([canonical.id, m.id], kind: .removedFromContinue)   // T9: pulls must not undo it
         case .watchlistAdd, .watchlistRemove: break
         }
         let services = Set(Self.syncServices.filter(isConnected))
-        let now = Date()
         var q = syncQueue
         q.record(kind, item: m, imdb: imdb, series: series, services: services, now: now)
         // Build 2 (2.5): a TMDB tile whose IMDb ID could not be looked up (offline) waits for the lookup.

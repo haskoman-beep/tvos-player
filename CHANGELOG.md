@@ -68,6 +68,8 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
 ### Fixed
 - Trakt/Simkl: an expired login is reported once and shown in the settings as „Neu verbinden“ (connect again).
   Changes made meanwhile are kept for up to 30 days instead of being given up.
+- Trakt: a film or episode you finished on another device now counts as watched here too, and the series stays in
+  „Weiterschauen“ (continue watching) with its next episode (also for the Nuvio account).
 - If the stored progress is missing or unreadable, the history is pulled again in full from the Nuvio account.
 - „Weiterschauen“ (continue watching) no longer brings back an old, half-watched episode after you finished the last
   episode of the series.

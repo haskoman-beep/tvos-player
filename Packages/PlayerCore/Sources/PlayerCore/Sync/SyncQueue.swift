@@ -237,6 +237,13 @@ public struct SyncQueue: Codable, Sendable, Equatable {
                            pending: targets, confirmedAt: targets.isEmpty ? now : nil)
         changes = changes.filter { _, o in o.kind.slot != kind.slot || !(o.matches(item.id) || (imdb != nil && o.matches(imdb!))) }
         changes[c.id] = c
+        // A watched stop still waiting would be sent after the removal and put the play back.
+        if kind == .markUnwatched {
+            actions.removeAll { e in
+                guard case .scrobbleStop(let id, _, let at) = e.action, at <= now else { return false }
+                return c.matches(ProgressBook.sourceKey(id)) || c.matches(id)
+            }
+        }
         return c
     }
 
@@ -433,14 +440,16 @@ extension ProgressBook {
     }
 
     /// Marks a title as unwatched: all local progress of it goes (movie entry, or every episode of the series).
-    public mutating func markUnwatched(itemID: String) {
+    public mutating func markUnwatched(itemID: String, now: Date = Date()) {
         entries = entries.filter { $0.key != itemID && $0.value.item.id != itemID }
+        dismiss(itemID, unwatched: now)
     }
 
     /// Removes a title from Continue Watching; finished entries (history) stay. Returns how many entries went.
     @discardableResult
-    public mutating func removeFromContinueWatching(itemID: String) -> Int {
+    public mutating func removeFromContinueWatching(itemID: String, now: Date = Date()) -> Int {
         let before = entries.count
+        dismiss(itemID, removed: now)
         entries = entries.filter { ($0.key != itemID && $0.value.item.id != itemID) || $0.value.finished }
         return before - entries.count
     }

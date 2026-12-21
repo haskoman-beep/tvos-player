@@ -39,10 +39,11 @@ extension ProgressBook {
             clearSeriesMarker(itemID: r.item.id, episodeID: r.id, updated: r.updated)
             let item = old.map { Self.filled($0.item, from: r.item) } ?? r.item
             let known = duration > 0 || position > 0 || done
-            let e = WatchProgress(id: r.id, item: item, season: r.season, episode: r.episode,
+            var e = WatchProgress(id: r.id, item: item, season: r.season, episode: r.episode,
                                   position: done ? 0 : position, duration: duration, updated: r.updated,
                                   finished: done, nextUp: keepNextUp ? true : nil,
                                   remoteFraction: known ? nil : ProgressNumbers.storedFraction(old?.remoteFraction))
+            if done { e.carryFinished(from: old) }
             if e != old { entries[r.id] = e; changed += 1 }
         }
         return changed
@@ -111,6 +112,7 @@ extension ProgressBook {
             guard !protected.contains(id), let e = entries[id], e.finished == finished,
                   ProgressNumbers.date(e.updated) < before else { return }
             entries[id] = nil
+            if finished { dismiss(id, unwatched: before) }   // other services may still list the play
             removed += 1
         }
         for id in ids { drop(id, finished: false) }

@@ -18,6 +18,8 @@ public struct WatchProgress: Codable, Sendable, Hashable, Identifiable {
     public var remoteFraction: Double?
     /// Finished here with no next episode in the list at that time (end of the series, or not aired yet).
     public var lastEpisode: Bool? = nil
+    /// Finished on another device: the next episode is still to be looked up (`pendingNextEpisodes`).
+    public var needsNext: Bool? = nil
 
     public init(id: String, item: MetaPreview, season: Int? = nil, episode: Int? = nil,
                 position: Double, duration: Double, updated: Date = Date(), finished: Bool = false, nextUp: Bool? = nil,
@@ -32,6 +34,13 @@ public struct WatchProgress: Codable, Sendable, Hashable, Identifiable {
         let d = ProgressNumbers.storedDuration(duration)
         if d > 0 { return ProgressNumbers.unit(ProgressNumbers.storedPosition(position, duration: d) / d) }
         return ProgressNumbers.storedFraction(remoteFraction) ?? 0
+    }
+
+    /// This entry came in finished from a service in place of `old`: notes of an entry finished before stay, a newly
+    /// finished episode waits for its next one.
+    mutating func carryFinished(from old: WatchProgress?) {
+        if let old, old.finished { lastEpisode = old.lastEpisode; needsNext = old.needsNext }
+        else { needsNext = (season ?? 0) > 0 && episode != nil ? true : nil }
     }
 
     /// Phase 0a.1: the entry with every number repaired by the stored rules of `ProgressNumbers` (negative or
@@ -53,7 +62,7 @@ public struct WatchProgress: Codable, Sendable, Hashable, Identifiable {
 /// directly can never make JSONEncoder fail.
 extension WatchProgress {
     private enum Keys: String, CodingKey {
-        case id, item, season, episode, position, duration, updated, finished, nextUp, remoteFraction, lastEpisode
+        case id, item, season, episode, position, duration, updated, finished, nextUp, remoteFraction, lastEpisode, needsNext
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +78,7 @@ extension WatchProgress {
                   nextUp: try c.decodeIfPresent(Bool.self, forKey: .nextUp),
                   remoteFraction: try c.decodeIfPresent(Double.self, forKey: .remoteFraction))
         lastEpisode = (try? c.decodeIfPresent(Bool.self, forKey: .lastEpisode)) ?? nil
+        needsNext = (try? c.decodeIfPresent(Bool.self, forKey: .needsNext)) ?? nil
         self = normalized()
     }
 
@@ -86,6 +96,7 @@ extension WatchProgress {
         try c.encodeIfPresent(e.nextUp, forKey: .nextUp)
         try c.encodeIfPresent(e.remoteFraction, forKey: .remoteFraction)
         try c.encodeIfPresent(e.lastEpisode, forKey: .lastEpisode)
+        try c.encodeIfPresent(e.needsNext, forKey: .needsNext)
     }
 }
 
@@ -103,17 +114,45 @@ public struct ProgressBook: Codable, Sendable, Equatable {
     }
     /// Zuletzt gespielte Quelle je Film bzw. Serie (Schlüssel: IMDb-ID ohne Staffel/Folge). Optional für alte Dateien.
     public var sources: [String: LastSource]?
+    /// When the user took a title out of "continue watching" or marked it unwatched (title or episode id). The Trakt
+    /// history reaches further back than the sync queue remembers its changes. Optional, older builds ignore it.
+    public var dismissals: [String: Dismissal]?
+
+    public struct Dismissal: Codable, Sendable, Equatable {
+        public var removed: Date?
+        public var unwatched: Date?
+        var latest: Date { max(removed ?? .distantPast, unwatched ?? .distantPast) }
+    }
+    static let maxDismissals = 500
+
+    mutating func dismiss(_ id: String, removed: Date? = nil, unwatched: Date? = nil) {
+        var all = dismissals ?? [:]
+        var d = all[id] ?? Dismissal()
+        if let removed { d.removed = max(removed, d.removed ?? removed) }
+        if let unwatched { d.unwatched = max(unwatched, d.unwatched ?? unwatched) }
+        all[id] = d
+        if all.count > Self.maxDismissals, let oldest = all.min(by: { ($0.value.latest, $0.key) < ($1.value.latest, $1.key) }) { all[oldest.key] = nil }
+        dismissals = all
+    }
+
+    /// Was the title (or this episode) taken back after `at`, give or take the clocks?
+    func dismissed(_ path: KeyPath<Dismissal, Date?>, id: String, itemID: String, at: Date) -> Bool {
+        [id, itemID].contains { k in
+            dismissals?[k]?[keyPath: path].map { at <= $0.addingTimeInterval(SyncQueue.clockTolerance) } ?? false
+        }
+    }
     /// Build 4 follow-up S4: item id → newest entry, built lazily from `entries`. Not stored (see `CodingKeys`) and
     /// not part of `==`.
     private var latestIndex = LatestIndex()
 
-    /// The stored format of Build 3: these three keys, in this order; the index stays out.
-    private enum CodingKeys: String, CodingKey { case schemaVersion, entries, sources }
+    /// The stored format of Build 3 plus the optional `dismissals`; the index stays out.
+    private enum CodingKeys: String, CodingKey { case schemaVersion, entries, sources, dismissals }
 
     public init() {}
 
     public static func == (a: ProgressBook, b: ProgressBook) -> Bool {
         a.schemaVersion == b.schemaVersion && a.entries == b.entries && a.sources == b.sources
+            && a.dismissals == b.dismissals
     }
 
     /// Tests: how often this book's index was built (a lookup without a change in between builds nothing).
@@ -287,7 +326,7 @@ public struct ProgressBook: Codable, Sendable, Equatable {
         let repaired: [WatchProgress] = entries.values.map { (e: WatchProgress) -> WatchProgress in e.normalized() }
         let open: [WatchProgress] = repaired.filter { (e: WatchProgress) -> Bool in
             if e.finished { return false }
-            return e.position >= Self.minimumSeconds || e.nextUp == true || (e.remoteFraction ?? 0) > 0
+            return Self.showsInRow(e)
         }
         var finished: [String: [WatchProgress]] = [:]
         for e in repaired where e.finished && e.lastEpisode == true && (e.season ?? 0) > 0 && e.episode != nil { finished[e.item.id, default: []].append(e) }
@@ -304,7 +343,12 @@ public struct ProgressBook: Codable, Sendable, Equatable {
         return Array(onePerItem.prefix(limit))
     }
 
-    private static func episodeOrder(_ e: WatchProgress) -> (Int, Int) { (e.season ?? 0, e.episode ?? 0) }
+    /// An open entry far enough for "continue watching".
+    static func showsInRow(_ e: WatchProgress) -> Bool {
+        e.position >= minimumSeconds || e.nextUp == true || (e.remoteFraction ?? 0) > 0
+    }
+
+    static func episodeOrder(_ e: WatchProgress) -> (Int, Int) { (e.season ?? 0, e.episode ?? 0) }
 
     /// Task 3.8 ([04 §6.5]): play targets of the continue row in one pass: item id → its entry in
     /// `continueWatching()`, only entries with a remembered source (those start right away, the rest opens the
@@ -368,11 +412,13 @@ public struct ProgressBook: Codable, Sendable, Equatable {
             clearSeriesMarker(itemID: r.item.id, episodeID: r.id, updated: r.updated)
             // Task 2.1 (S-13): take position and time from the service, keep the local title and artwork;
             // the service only fills what is missing locally.
-            let item = entries[r.id].map { Self.filled($0.item, from: r.item) } ?? r.item
+            let old = entries[r.id]
+            let item = old.map { Self.filled($0.item, from: r.item) } ?? r.item
             entries[r.id] = WatchProgress(id: r.id, item: item, season: r.season, episode: r.episode,
                                           position: dur > 0 ? r.fraction * dur : 0, duration: dur, updated: r.updated,
                                           finished: done, nextUp: keepNextUp ? true : nil,
                                           remoteFraction: dur > 0 ? nil : r.fraction)
+            if done { entries[r.id]?.carryFinished(from: old) }
         }
     }
 }
@@ -389,6 +435,7 @@ extension ProgressBook {
         entries = try c.decode([String: FailableDecodable<WatchProgress>].self, forKey: .entries).compactMapValues(\.value)
         sources = try c.decodeIfPresent([String: FailableDecodable<LastSource>].self, forKey: .sources)?
             .compactMapValues(\.value)
+        dismissals = (try? c.decodeIfPresent([String: Dismissal].self, forKey: .dismissals)) ?? nil
     }
 }
 

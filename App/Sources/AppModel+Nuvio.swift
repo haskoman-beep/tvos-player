@@ -436,6 +436,7 @@ extension AppModel {
         }
         let before = nuvioState(for: owner)
         var live = before
+        let bookBefore = progress
         let replay = replayNuvio(r.changes, state: &live)
         guard replay.applied.applied else {
             RemoteLog.info("sync", "nuvio: Ergebnis verworfen (Stand inzwischen geändert)")
@@ -444,6 +445,10 @@ extension AppModel {
         // The cursors only with the book on its way to disk (or held); the profile reaction and the status always.
         if let s = reaction.stateToStore(before: before, replayed: live, bookSaved: replay.bookSaved) {
             saveNuvioState(s, for: owner)
+        }
+        if job.mode == .full || progress != bookBefore {
+            let scope = scopes.current
+            Task { await noteNextEpisodes(scope: scope) }
         }
         if reaction.clearProfile { h.profileNames[owner] = nil }
         if r.outcome != .cancelled { h.lastOutcome[owner] = r.outcome }
