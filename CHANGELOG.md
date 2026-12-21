@@ -43,6 +43,9 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   build; see `docs/rollback.md`.
 
 ### Changed
+- Trakt/Simkl: progress is also pulled when you come back to the app (at most every 5 minutes, never during
+  playback), and changes still waiting go out as soon as the service answers again. A failed send counts as an
+  attempt at most once per hour, so a short outage no longer uses up all attempts.
 - Phone page: the QR address works once and only for the first phone; another device needs a new QR code, and the
   session ends after 30 minutes. Adding an addon, setting a key and restoring a backup only take effect after
   „Erlauben“ (allow) on the TV. The normal backup no longer contains keys, tokens or addon configuration; after
@@ -63,6 +66,11 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   Dolby Digital Plus 5.1 by default, and MDBList lists cannot be imported.
 
 ### Fixed
+- Trakt/Simkl: an expired login is reported once and shown in the settings as „Neu verbinden“ (connect again).
+  Changes made meanwhile are kept for up to 30 days instead of being given up.
+- If the stored progress is missing or unreadable, the history is pulled again in full from the Nuvio account.
+- „Weiterschauen“ (continue watching) no longer brings back an old, half-watched episode after you finished the last
+  episode of the series.
 - Profiles: one damaged or unknown value (for example from a newer build) no longer makes all profiles unreadable;
   everything else loads.
 - No more crashes from unusual source names (very long numbers before „GB“) or from bad intro data.

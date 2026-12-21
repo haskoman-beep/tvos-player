@@ -36,9 +36,11 @@ public enum SettingsSummary {
         case connectable
         /// Client ID fehlt: nur am Handy eintragbar.
         case missingClient
+        /// The service refused the stored login: sign in again.
+        case expired
 
-        public static func of(hasClient: Bool, connected: Bool) -> AccountState {
-            !hasClient ? .missingClient : connected ? .connected : .connectable
+        public static func of(hasClient: Bool, connected: Bool, expired: Bool = false) -> AccountState {
+            !hasClient ? .missingClient : !connected ? .connectable : expired ? .expired : .connected
         }
 
         public var valueText: String {
@@ -46,6 +48,7 @@ public enum SettingsSummary {
             case .connected: "Verbunden"
             case .connectable: "Verbinden"
             case .missingClient: "Client ID fehlt · am Handy"
+            case .expired: "Neu verbinden"
             }
         }
     }

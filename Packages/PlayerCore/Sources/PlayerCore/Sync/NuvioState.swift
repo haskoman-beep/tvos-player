@@ -204,6 +204,14 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
         generation += 1
     }
 
+    /// The local book is gone (file missing or unreadable) while the cursors still say what was pulled: only changes
+    /// would come from now on, never the history. Pull from scratch. False when there is nothing to restart.
+    public mutating func restartAfterBookLoss() -> Bool {
+        guard bootstrapDone || bootstrapResume != nil || progressCursor != nil || watchedCursor != nil else { return false }
+        resetCursors()
+        return true
+    }
+
     /// The user picked an account profile. The same profile (index and id) changes nothing; another one starts
     /// over, so nothing meant for the old profile is pushed into the new one.
     public mutating func choose(_ profile: NuvioProfile) {

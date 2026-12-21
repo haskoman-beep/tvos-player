@@ -11,6 +11,8 @@ final class SyncQueueHolder {
     /// Processing runs once at a time; a request while it runs schedules one more pass.
     var running = false
     var again = false
+    /// Failed sends count as an attempt at most once per hour and entry.
+    var pacer = SyncAttemptPacer()
 }
 
 // Wave L: long-press actions on tiles (watchlist, watched, Continue Watching) and the sync queue behind them.
@@ -146,12 +148,10 @@ extension AppModel {
         syncQueue = q
         await resolveWaitingTiles()
         guard profile.id == profileID else { return }
-        // Build 2 (2.5): an attempt counts once per entry and pass, however many services fail it.
-        var counted = Set<String>()
         for s in Self.syncServices where isConnected(s) {
             let due = syncQueue.due(for: s)
             guard !due.isEmpty else {
-                await processActions(service: s, profileID: profileID, counted: &counted)
+                await processActions(service: s, profileID: profileID)
                 guard profile.id == profileID else { return }
                 continue
             }
@@ -171,6 +171,7 @@ extension AppModel {
                 let name = "\(s == "trakt" ? "Trakt" : "Simkl") \(c.kind.logName) · \(c.item.name)"
                 switch r {
                 case .confirmed:
+                    noteSimklAnswer(s, token: t, owner: profileID)
                     RemoteLog.info("sync", "\(name): bestätigt")
                     syncQueue.confirm(c.id, service: s, createdAt: c.createdAt)
                 case .skipped(let why):
@@ -184,9 +185,12 @@ extension AppModel {
                     syncQueue.failChange(c.id, service: s, createdAt: c.createdAt, result: r)
                 case .offline:
                     RemoteLog.info("sync", "\(name): kein Netz, später erneut (zählt nicht als Versuch)")
+                case .unauthorized:
+                    noteQueueUnauthorized(s, sentWith: t, owner: profileID)
+                    RemoteLog.info("sync", "\(name): Anmeldung nicht angenommen, bleibt gemerkt (zählt nicht als Versuch)")
                 case .retry:
                     // Build 2 (2.5): after 8 attempts the change is given up, so it blocks the service no longer.
-                    let count = counted.insert(c.id).inserted
+                    let count = SyncQueueHolder.shared.pacer.counts("\(profileID)|\(c.id)|\(c.createdAt.timeIntervalSince1970)", now: Date())
                     if syncQueue.failChange(c.id, service: s, createdAt: c.createdAt, result: r, countAttempt: count) {
                         RemoteLog.error("sync", "\(name): nach \(SyncQueue.maxAttempts) Versuchen aufgegeben")
                     } else {
@@ -194,18 +198,25 @@ extension AppModel {
                     }
                 }
                 saveSyncQueue()
-                if r == .retry || r == .offline { reached = false; break }
+                if r == .retry || r == .offline || r == .unauthorized { reached = false; break }
             }
             // The service just failed: its queued actions wait for the next pass.
             guard reached else { continue }
-            await processActions(service: s, profileID: profileID, counted: &counted)
+            await processActions(service: s, profileID: profileID)
             guard profile.id == profileID else { return }
         }
         saveSyncQueue()
     }
 
+    /// 401 for a queued entry. Trakt: a refused renewal was noted by `refreshTrakt`; still 401 with a login renewed
+    /// just now means the new one is refused too. A renewal that did not get through says nothing.
+    private func noteQueueUnauthorized(_ s: String, sentWith t: SyncToken, owner: UUID) {
+        guard let now = stored.profiles.first(where: { $0.id == owner })?.syncTokens[s] else { return }
+        if s == "simkl" ? now == t : now != t { noteLoginRefused(s, token: now, owner: owner) }
+    }
+
     /// Build 2 (2.5): queued actions besides tile changes (failed watched stops), oldest first.
-    private func processActions(service s: String, profileID: UUID, counted: inout Set<String>) async {
+    private func processActions(service s: String, profileID: UUID) async {
         let due = syncQueue.dueActions(for: s).filter { if case .scrobbleStop = $0.action { true } else { false } }
         guard !due.isEmpty, let t = await token(s, owner: profileID) else { return }
         // Wave 2, task 4 (BUG-02): token and clients of `profileID`, checked right after the await.
@@ -220,12 +231,16 @@ extension AppModel {
             let name = "\(s == "trakt" ? "Trakt" : "Simkl") Verlauf nachgetragen"
             switch r {
             case .confirmed, .skipped, .unconfirmed:
+                noteSimklAnswer(s, token: t, owner: profileID)
                 RemoteLog.info("sync", "\(name): bestätigt")
                 syncQueue.finish(e.id, service: s)
             case .offline:
                 RemoteLog.info("sync", "\(name): kein Netz, später erneut (zählt nicht als Versuch)")
+            case .unauthorized:
+                noteQueueUnauthorized(s, sentWith: t, owner: profileID)
+                RemoteLog.info("sync", "\(name): Anmeldung nicht angenommen, bleibt gemerkt (zählt nicht als Versuch)")
             case .rejected, .retry:
-                let count = counted.insert(e.id).inserted
+                let count = SyncQueueHolder.shared.pacer.counts("\(profileID)|\(e.id)", now: Date())
                 if syncQueue.fail(e.id, service: s, result: r, countAttempt: count) {
                     RemoteLog.error("sync", "\(name): aufgegeben (\(r == .retry ? "\(SyncQueue.maxAttempts) Versuche" : "\(r)"))")
                 } else {
@@ -233,7 +248,7 @@ extension AppModel {
                 }
             }
             saveSyncQueue()
-            if r == .retry || r == .offline { return }
+            if r == .retry || r == .offline || r == .unauthorized { return }
         }
     }
 

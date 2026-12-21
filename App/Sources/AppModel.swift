@@ -218,6 +218,8 @@ final class AppModel {
                                    duration: duration, finishedAt: threshold)
         if progress.isWatched(r.id), let n = r.nextRequest, let s = n.season, let e = n.episode {
             progress.recordNextUp(id: n.id, item: n.item, season: s, episode: e)
+        } else if progress.isWatched(r.id), !r.episodes.isEmpty, r.nextRequest == nil {
+            progress.markLastEpisode(id: r.id)
         }
         do { try saveProgressBook() } catch { lastError = "Fortschritt nicht gespeichert: \(error)" }
         // T9: local play into the Nuvio outbox (pushed when due). A refused report left the entry as it was, which
@@ -243,6 +245,8 @@ final class AppModel {
     /// Player wird verlassen: Trakt/Simkl bekommen den letzten Stand.
     func endPlayback(_ r: PlayRequest) {
         sendScrobble(scrobbler.end(id: r.id))
+        // A login refused during playback is told now, unless the next episode opens right away.
+        Task { try? await Task.sleep(for: .seconds(2)); showLoginNotice() }
         nuvioAfterPlayback()   // T9: push at once; a full pass at most once per minute
     }
 
@@ -264,6 +268,10 @@ final class AppModel {
     }
     /// Laufende Trakt-Erneuerung; gleichzeitige Aufrufer warten auf dieselbe.
     @ObservationIgnored private var traktRefresh = TaskSlots<SyncToken?>()   // Task 3.1: key = profile ID
+    /// Logins a service refused (settings show "Neu verbinden"); a new login ends it by itself.
+    private var loginHealth = SyncLoginHealth()
+    @ObservationIgnored private var trackerGate = TrackerPullGate()
+    @ObservationIgnored private var trackerPulled = false
 
     var trakt: TraktClient? { traktClient(for: profile) }
 
@@ -285,6 +293,33 @@ final class AppModel {
     func hasClient(_ s: String) -> Bool { hasClient(s, for: profile) }
     private func hasClient(_ s: String, for p: Profile) -> Bool { s == "trakt" ? traktClient(for: p) != nil : simklClient(for: p) != nil }
     func isConnected(_ s: String) -> Bool { profile.syncTokens[s] != nil && hasClient(s) }
+
+    /// The stored login was refused by the service.
+    func loginExpired(_ s: String) -> Bool { loginHealth.isExpired(s, profile: profile.id, token: profile.syncTokens[s]) }
+
+    /// The service refused the login of `owner`. Told once per login, under that profile, never over the player.
+    func noteLoginRefused(_ s: String, token: SyncToken, owner: UUID) {
+        guard loginHealth.refused(s, profile: owner, token: token, now: Date()) else { return }
+        RemoteLog.error("sync", "\(s): Anmeldung abgelehnt, neue Anmeldung nötig")
+        showLoginNotice()
+    }
+
+    /// Simkl has no renewal: a 401 is the refusal, any other answer to a call with the login ends an earlier one.
+    func noteSimklAnswer(_ s: String, error: Error? = nil, token: SyncToken, owner: UUID) {
+        guard s == "simkl" else { return }
+        if let error {
+            if case APIError.status(401) = error { noteLoginRefused(s, token: token, owner: owner) }
+        } else if loginHealth.isExpired(s, profile: owner, token: token) {
+            loginHealth.accepted(s, profile: owner, token: token)
+        }
+    }
+
+    private func showLoginNotice() {
+        guard !StreamPrefetcher.shared.playerActive else { return }
+        let names = loginHealth.takeNotices(profile: profile.id, tokens: profile.syncTokens).map { $0 == "trakt" ? "Trakt" : "Simkl" }
+        guard !names.isEmpty else { return }
+        lastError = "Die Anmeldung bei \(names.joined(separator: " und ")) ist abgelaufen. Bitte unter Einstellungen › Profil & Konten neu verbinden. Noch nicht gesendete Änderungen bleiben bis zu 30 Tage gemerkt."
+    }
 
     func disconnect(_ s: String) { update { $0.syncTokens[s] = nil }; clearCatalogCache() }
 
@@ -335,6 +370,7 @@ final class AppModel {
         guard let p = stored.profiles.first(where: { $0.id == owner }), let trakt = traktClient(for: p),
               let cur = p.syncTokens["trakt"] else { return nil }
         if cur != old, !cur.needsRefresh() { return cur }
+        guard loginHealth.mayRenew("trakt", profile: owner, token: cur, now: Date()) else { return nil }
         let task = Task { [weak self] () -> SyncToken? in
             do {
                 let n = try await trakt.refresh(cur)
@@ -342,6 +378,11 @@ final class AppModel {
                 return n
             } catch {
                 RemoteLog.error("sync", "Trakt-Erneuerung fehlgeschlagen: \(error)")
+                // The device may hold a newer login by now (signed in again meanwhile): that one was not refused.
+                if SyncLoginHealth.isRefusal(error), let self,
+                   self.stored.profiles.first(where: { $0.id == owner })?.syncTokens["trakt"] == cur {
+                    self.noteLoginRefused("trakt", token: cur, owner: owner)
+                }
                 return nil
             }
         }
@@ -370,8 +411,23 @@ final class AppModel {
         return false
     }
 
+    /// App start and coming back to the app: pull from Trakt/Simkl at most every 5 min (`TrackerPullGate`); while
+    /// something plays only the queue goes out. A failed pull after the first one is only logged, no alert.
+    func trackerForegroundPass() async {
+        guard trackerGate.admit(profile: profile.id, now: Date(), playing: StreamPrefetcher.shared.playerActive) else {
+            showLoginNotice()
+            await processSyncQueue()
+            return
+        }
+        await syncRemoteProgress(onReturn: true)
+    }
+
     /// Angefangenes aus dem gewählten Dienst holen und mit dem lokalen Stand zusammenführen.
-    func syncRemoteProgress() async {
+    func syncRemoteProgress(onReturn: Bool = false) async {
+        let quiet = onReturn && trackerPulled
+        trackerPulled = true
+        showLoginNotice()   // also after a profile switch: a refusal noted while the profile was not active
+        trackerGate.note(profile: profile.id, now: Date())
         await processSyncQueue()   // Wave L: send pending tile changes before pulling
         // T9: app start, profile switch, replaced profiles: a Nuvio pass of its own, independent of the source below.
         nuvioForegroundPass(reason: "abgleich")   // review 3, finding 9a: the same gate as the foreground trigger
@@ -379,8 +435,12 @@ final class AppModel {
         let s: String
         switch profile.progressSource { case .local: return; case .trakt: s = "trakt"; case .simkl: s = "simkl" }
         guard let t = await token(s), scopeStillCurrent(scope, "\(s) Abgleich") else { return }
+        let owner = profile.id
+        // A film started while the queue went out: its own reports count now, the pull waits for the next return.
+        if onReturn, StreamPrefetcher.shared.playerActive { trackerGate.failed(profile: owner); return }
         do {
             let remote = s == "trakt" ? try await trakt?.playback(token: t) : try await simkl?.playback(token: t)
+            noteSimklAnswer(s, token: t, owner: owner)
             guard scopeStillCurrent(scope, "\(s) Abgleich") else { return }
             let mergeStart = ContinuousClock.now
             let before = progress
@@ -391,7 +451,12 @@ final class AppModel {
             if progressSaveHeld { RemoteLog.info("speicher", "Fortschritt nach Abgleich nicht gespeichert: Datei war unlesbar, wartet auf nächsten Fortschritt") }
             else { try saveProgressBook() }
         } catch {
+            trackerGate.failed(profile: owner)
             guard scopeStillCurrent(scope, "\(s) Abgleich") else { return }
+            RemoteLog.error("sync", "\(s) Abgleich fehlgeschlagen: \(error)")
+            noteSimklAnswer(s, error: error, token: t, owner: owner)
+            // An expired login has its own message; a pull in the background of other things stays silent.
+            guard !quiet, !loginExpired(s) else { return }
             lastError = "\(s == "trakt" ? "Trakt" : "Simkl") nicht erreichbar: \(error)"
         }
     }
@@ -413,6 +478,7 @@ final class AppModel {
             editProgress { b in
                 b.markFinished(id: r.id)
                 if let n = r.nextRequest, let s = n.season, let ep = n.episode { b.recordNextUp(id: n.id, item: n.item, season: s, episode: ep) }
+                else if !r.episodes.isEmpty, r.nextRequest == nil { b.markLastEpisode(id: r.id) }
             }
             nuvioNoteWatched(r.id)   // A8: the app's own "watched" goes to Nuvio as watched (never a whole series)
         }
@@ -435,8 +501,14 @@ final class AppModel {
         do {
             if s == "trakt" { try await traktClient(for: p)?.scrobble(e.action, imdb: imdb, season: r.season, episode: r.episode, percent: pct, token: t) }
             else { try await simklClient(for: p)?.scrobble(e.action, imdb: imdb, season: r.season, episode: r.episode, percent: pct, token: t) }
+            noteSimklAnswer(s, token: t, owner: owner)
+            // The service answers again: what an earlier failure left in the queue goes out now, not at the next launch.
+            if e.action == .stop, owner == profile.id, !syncQueue.due(for: s).isEmpty || !syncQueue.dueActions(for: s).isEmpty {
+                Task { await processSyncQueue() }
+            }
         } catch {
             RemoteLog.error("sync", "\(s) \(e.action.rawValue): \(error)")
+            noteSimklAnswer(s, error: error, token: t, owner: owner)
             // Build 2 (2.5): a lost watched stop goes to the queue and is sent later as a history entry.
             if e.watched { queueScrobbleStop(id: stopID, progress: e.fraction, service: s, owner: owner) }
         }
@@ -448,7 +520,14 @@ final class AppModel {
         for s in order {
             guard let t = await token(s) else { continue }
             if s == "trakt", let trakt { return try await trakt.watchlist(token: t) }
-            if s == "simkl", let simkl { return try await simkl.watchlist(token: t) }
+            if s == "simkl", let simkl {
+                let owner = profile.id
+                do {
+                    let items = try await simkl.watchlist(token: t)
+                    noteSimklAnswer(s, token: t, owner: owner)
+                    return items
+                } catch { noteSimklAnswer(s, error: error, token: t, owner: owner); throw error }
+            }
         }
         return []
     }
@@ -672,10 +751,28 @@ final class AppModel {
     func loadProgress(_ id: UUID) -> ProgressBook {
         progressSaveHeld = false
         // Task 2.6: pruned (and logged) by the same step as every save, so the in-memory book matches the file.
-        if let b = progressStore.load(profile: id, settling: saver) { return progressStore.prune(b) }
+        if let b = progressStore.load(profile: id, settling: saver) {
+            if b.entries.isEmpty, progressStore.isMissing(profile: id), restartNuvioAfterBookLoss(id, why: "fehlt") {
+                // The empty book stands for "nothing lost" from here on, so this happens once per loss.
+                saveEmptyBook(id)
+            }
+            return progressStore.prune(b)
+        }
+        // The account has the history and the unreadable bytes are safe as .bak: start a new file at once, so what the
+        // pull brings is stored with its cursors (held back, every pass would pull everything again).
+        if progressStore.hasBackup(profile: id), restartNuvioAfterBookLoss(id, why: "unlesbar"), saveEmptyBook(id) {
+            RemoteLog.error("speicher", "Fortschritt unlesbar, als .bak beiseitegelegt · neues Buch angelegt")
+            return ProgressBook()
+        }
         progressSaveHeld = true
         RemoteLog.error("speicher", "Fortschritt unlesbar, als .bak beiseitegelegt · leeres Buch bis zum nächsten Fortschritt")
         return ProgressBook()
+    }
+
+    @discardableResult
+    private func saveEmptyBook(_ id: UUID) -> Bool {
+        do { try saver.runNow(SaveQueue.progressKey(id)) { _ = try progressStore.save(ProgressBook(), profile: id) }; return true }
+        catch { RemoteLog.error("speicher", "Leeres Fortschrittsbuch nicht gespeichert: \(error)"); return false }
     }
 
     /// Applies a load result to `storeState` and logs it.

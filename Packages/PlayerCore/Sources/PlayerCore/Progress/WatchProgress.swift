@@ -16,6 +16,8 @@ public struct WatchProgress: Codable, Sendable, Hashable, Identifiable {
     public var nextUp: Bool?
     /// Stand aus Trakt/Simkl (0…1), solange die Laufzeit lokal noch unbekannt ist.
     public var remoteFraction: Double?
+    /// Finished here with no next episode in the list at that time (end of the series, or not aired yet).
+    public var lastEpisode: Bool? = nil
 
     public init(id: String, item: MetaPreview, season: Int? = nil, episode: Int? = nil,
                 position: Double, duration: Double, updated: Date = Date(), finished: Bool = false, nextUp: Bool? = nil,
@@ -51,7 +53,7 @@ public struct WatchProgress: Codable, Sendable, Hashable, Identifiable {
 /// directly can never make JSONEncoder fail.
 extension WatchProgress {
     private enum Keys: String, CodingKey {
-        case id, item, season, episode, position, duration, updated, finished, nextUp, remoteFraction
+        case id, item, season, episode, position, duration, updated, finished, nextUp, remoteFraction, lastEpisode
     }
 
     public init(from decoder: Decoder) throws {
@@ -66,6 +68,7 @@ extension WatchProgress {
                   finished: try c.decode(Bool.self, forKey: .finished),
                   nextUp: try c.decodeIfPresent(Bool.self, forKey: .nextUp),
                   remoteFraction: try c.decodeIfPresent(Double.self, forKey: .remoteFraction))
+        lastEpisode = (try? c.decodeIfPresent(Bool.self, forKey: .lastEpisode)) ?? nil
         self = normalized()
     }
 
@@ -82,6 +85,7 @@ extension WatchProgress {
         try c.encode(e.finished, forKey: .finished)
         try c.encodeIfPresent(e.nextUp, forKey: .nextUp)
         try c.encodeIfPresent(e.remoteFraction, forKey: .remoteFraction)
+        try c.encodeIfPresent(e.lastEpisode, forKey: .lastEpisode)
     }
 }
 
@@ -252,6 +256,12 @@ public struct ProgressBook: Codable, Sendable, Equatable {
         return r
     }
 
+    /// The finished episode `id` has no next one: older open episodes leave "continue watching".
+    public mutating func markLastEpisode(id: String) {
+        guard let e = entries[id], e.finished, e.episode != nil, e.lastEpisode != true else { return }
+        entries[id]?.lastEpisode = true
+    }
+
     /// Merkt die nächste Folge vor (überschreibt keinen echten Fortschritt).
     public mutating func recordNextUp(id: String, item: MetaPreview, season: Int, episode: Int, now: Date = Date()) {
         if let e = entries[id], e.finished || e.position >= Self.minimumSeconds { return }
@@ -268,6 +278,9 @@ public struct ProgressBook: Codable, Sendable, Equatable {
 
     /// Weiterschauen: angefangene Titel, neueste zuerst, eine Kachel pro Serie.
     /// Phase 0a.1: the entries come out repaired (`WatchProgress.normalized`).
+    /// An episode left open stays out once the last one of the series was finished after it (else it would come back
+    /// then); opened again later it shows. A later episode that was not the last (finished on another device, no next
+    /// one known here) hides nothing, the series would be gone from the row. Specials (season 0) are no part of that order. Same time: later episode.
     public func continueWatching(limit: Int = 30) -> [WatchProgress] {
         var seen = Set<String>()
         // Split into typed steps: as one chain the compiler gave up type-checking it (CI run 46083510692).
@@ -276,10 +289,22 @@ public struct ProgressBook: Codable, Sendable, Equatable {
             if e.finished { return false }
             return e.position >= Self.minimumSeconds || e.nextUp == true || (e.remoteFraction ?? 0) > 0
         }
-        let newestFirst: [WatchProgress] = open.sorted { (a: WatchProgress, b: WatchProgress) -> Bool in a.updated > b.updated }
+        var finished: [String: [WatchProgress]] = [:]
+        for e in repaired where e.finished && e.lastEpisode == true && (e.season ?? 0) > 0 && e.episode != nil { finished[e.item.id, default: []].append(e) }
+        let current: [WatchProgress] = open.filter { (e: WatchProgress) -> Bool in
+            guard (e.season ?? 0) > 0, e.episode != nil, let done = finished[e.item.id] else { return true }
+            return !done.contains { (d: WatchProgress) -> Bool in d.updated > e.updated && Self.episodeOrder(d) > Self.episodeOrder(e) }
+        }
+        let newestFirst: [WatchProgress] = current.sorted { (a: WatchProgress, b: WatchProgress) -> Bool in
+            if a.updated != b.updated { return a.updated > b.updated }
+            if Self.episodeOrder(a) != Self.episodeOrder(b) { return Self.episodeOrder(a) > Self.episodeOrder(b) }
+            return a.id < b.id
+        }
         let onePerItem: [WatchProgress] = newestFirst.filter { (e: WatchProgress) -> Bool in seen.insert(e.item.id).inserted }
         return Array(onePerItem.prefix(limit))
     }
+
+    private static func episodeOrder(_ e: WatchProgress) -> (Int, Int) { (e.season ?? 0, e.episode ?? 0) }
 
     /// Task 3.8 ([04 §6.5]): play targets of the continue row in one pass: item id → its entry in
     /// `continueWatching()`, only entries with a remembered source (those start right away, the rest opens the
@@ -441,6 +466,15 @@ public struct ProgressStore: Sendable {
             if let r = try? dec.decodeReporting(ProgressBook.self, from: c) { return r.value }
         }
         return nil
+    }
+
+    /// No stored book for this profile (`load` gives an empty one then).
+    public func isMissing(profile: UUID) -> Bool { storage.read(name(profile)) == nil }
+
+    /// Is the `.bak` of the unreadable book (see `load`) really stored? An older `.bak` does not count.
+    public func hasBackup(profile: UUID) -> Bool {
+        guard let d = storage.read(name(profile)) else { return false }
+        return storage.read(name(profile) + ".bak") == d
     }
 
     /// Task 2.6: the one pruning step (`ProgressBook.pruned`); reports the number dropped through `onPruned`.

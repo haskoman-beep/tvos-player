@@ -129,7 +129,7 @@ private func jsonBody(_ r: APIRequest) -> [String: Any] { (try? JSONSerializatio
     #expect(SyncWriteResult.classify(status: 404, deleting: true) == .confirmed)
     #expect(SyncWriteResult.classify(status: 404) == .rejected(404))
     #expect(SyncWriteResult.classify(status: 422) == .rejected(422))
-    for s in [0, 401, 408, 429, 500, 503] { #expect(SyncWriteResult.classify(status: s) == .retry) }
+    for s in [0, 408, 429, 500, 503] { #expect(SyncWriteResult.classify(status: s) == .retry) }
 }
 
 @Test func progressBookTileActions() {

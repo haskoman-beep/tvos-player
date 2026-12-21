@@ -208,6 +208,19 @@ extension AppModel {
         if !ids.isEmpty { RemoteLog.info("sync", "nuvio: Abgleichstand von \(ids.count) Profil(en) zurückgesetzt (Sicherung)") }
     }
 
+    /// The progress book of `id` is gone: the account still has the history, so the next pass pulls it from scratch
+    /// (profile choice and outbox stay). False when no pull was done yet or the state could not be saved.
+    @discardableResult
+    func restartNuvioAfterBookLoss(_ id: UUID, why: String) -> Bool {
+        let h = NuvioHolder.shared
+        var s = nuvioState(for: id)
+        guard s.restartAfterBookLoss(), saveNuvioState(s, for: id) else { return false }
+        h.gate.reset(id)
+        h.lastOutcome[id] = nil
+        RemoteLog.error("nuvio", "Fortschrittsbuch \(why): Verlauf wird vollständig neu aus dem Nuvio-Konto geholt")
+        return true
+    }
+
     // MARK: Status
 
     var nuvioStatus: NuvioStatus {
@@ -478,6 +491,7 @@ extension AppModel {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.nuvioForegroundPass(reason: "vordergrund")
+                Task { await self.trackerForegroundPass() }
             }
         }
     }

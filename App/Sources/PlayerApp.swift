@@ -7,7 +7,7 @@ struct PlayerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView().environment(model).task { DiskCacheProxy.cleanupAtLaunch(); MainThreadWatchdog.apply(); await model.syncRemoteProgress() }
+            RootView().environment(model).task { DiskCacheProxy.cleanupAtLaunch(); MainThreadWatchdog.apply(); await model.trackerForegroundPass() }
         }
     }
 }

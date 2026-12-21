@@ -141,7 +141,7 @@ public struct SyncQueue: Codable, Sendable, Equatable {
     /// Is this failed send the end of the line (permanent error, or the last allowed attempt)?
     static func givesUp(_ r: SyncWriteResult, attempts: Int) -> Bool {
         if case .rejected = r { return true }
-        if r == .offline { return false }
+        if !r.countsAsAttempt { return false }
         return attempts >= maxAttempts
     }
 
@@ -175,7 +175,7 @@ public struct SyncQueue: Codable, Sendable, Equatable {
     @discardableResult
     public mutating func fail(_ id: String, service: String, result: SyncWriteResult, countAttempt: Bool = true) -> Bool {
         guard let i = actions.firstIndex(where: { $0.id == id }) else { return false }
-        if countAttempt, result != .offline { actions[i].attempts += 1 }
+        if countAttempt, result.countsAsAttempt { actions[i].attempts += 1 }
         if case .rejected(let s) = result { actions[i].lastStatus = s } else { actions[i].lastStatus = 0 }
         guard Self.givesUp(result, attempts: actions[i].attempts) else { return false }
         var dead = actions[i]
@@ -191,7 +191,7 @@ public struct SyncQueue: Codable, Sendable, Equatable {
     public mutating func failChange(_ id: String, service: String, createdAt: Date, result: SyncWriteResult, countAttempt: Bool = true,
                                     now: Date = Date()) -> Bool {
         guard var c = changes[id], c.createdAt == createdAt else { return false }
-        let n = (c.attempts ?? 0) + (countAttempt && result != .offline ? 1 : 0)
+        let n = (c.attempts ?? 0) + (countAttempt && result.countsAsAttempt ? 1 : 0)
         c.attempts = n
         changes[id] = c
         guard Self.givesUp(result, attempts: n) else { return false }
@@ -343,16 +343,21 @@ public struct SyncQueue: Codable, Sendable, Equatable {
 public enum SyncWriteResult: Sendable, Equatable {
     /// Done (2xx, or 404 when deleting something that is already gone).
     case confirmed
-    /// Try again later (401, 408, 429, 5xx).
+    /// Try again later (408, 429, 5xx).
     case retry
     /// No answer at all (no network, the request failed on the device): try again later, counts as no attempt.
     case offline
+    /// The login is not accepted (401): waits for a new login, counts as no attempt.
+    case unauthorized
     /// The service will never accept it (other 4xx); stop asking.
     case rejected(Int)
     /// Deliberately not sent (no safe call for it); counts as done. The text is a German log line.
     case skipped(String)
     /// Sent, but nothing could be changed remotely (no entry or no entry ID): stays pending until it expires.
     case unconfirmed(String)
+
+    /// No network and a refused login say nothing about the entry itself.
+    var countsAsAttempt: Bool { self != .offline && self != .unauthorized }
 
     /// A thrown send: an HTTP status is classified as usual; a transport error (no network, timeout, connection lost,
     /// cancelled pass) is `.offline`; anything else (broken answer, body over the size limit) is `.retry`.
@@ -365,7 +370,8 @@ public enum SyncWriteResult: Sendable, Equatable {
 
     public static func classify(status: Int, deleting: Bool = false) -> SyncWriteResult {
         if (200..<300).contains(status) || (deleting && status == 404) { return .confirmed }
-        if status == 0 || status == 401 || status == 408 || status == 429 || status >= 500 { return .retry }
+        if status == 401 { return .unauthorized }
+        if status == 0 || status == 408 || status == 429 || status >= 500 { return .retry }
         if (400..<500).contains(status) { return .rejected(status) }
         return .retry
     }

@@ -24,6 +24,7 @@ struct AccountSettingsRows: View {
     private static func detail(_ state: SettingsSummary.AccountState) -> String {
         switch state {
         case .connected: "OK meldet ab."
+        case .expired: "Anmeldung abgelaufen. OK meldet neu an, wartende Änderungen bleiben gemerkt."
         case .connectable: "Anmelden mit Code auf einem anderen Gerät."
         case .missingClient: "Client ID am Handy unter „Konten & Schlüssel“ eintragen."
         }
@@ -33,16 +34,22 @@ struct AccountSettingsRows: View {
         SettingsSection("Konten") {
             ForEach(AppModel.syncServices, id: \.self) { s in
                 let name = Self.name(s)
-                let state = SettingsSummary.AccountState.of(hasClient: model.hasClient(s), connected: model.isConnected(s))
+                let state = SettingsSummary.AccountState.of(hasClient: model.hasClient(s), connected: model.isConnected(s),
+                                                               expired: model.loginExpired(s))
                 // One row with a stable identity in every state (F-B-3); only value, detail and action change.
                 SettingsRow(symbol: "person.badge.key", tint: tint, title: name, detail: Self.detail(state),
                             accessory: state == .connected ? .value(state.valueText) : .valueChevron(state.valueText),
                             reserveDetailSpace: false) {
                     switch state {
                     case .connected: logout = s
-                    case .connectable: page = .login(s)
+                    case .connectable, .expired: page = .login(s)
                     case .missingClient: page = .phoneKeys
                     }
+                }
+                if state == .expired {
+                    SettingsRow(symbol: "rectangle.portrait.and.arrow.right", tint: tint, title: "Von \(name) abmelden",
+                                detail: "Entfernt die abgelaufene Anmeldung. Wartende Änderungen werden verworfen.",
+                                reserveDetailSpace: false) { logout = s }
                 }
             }
             NuvioAccountRow(tint: tint)   // plan_nuvio_konto T8 (Views/Settings/NuvioSettings.swift)
