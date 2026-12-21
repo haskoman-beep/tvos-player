@@ -303,6 +303,8 @@ struct PlayerControls<E: PlaybackEngine>: View {
     @State private var lastArrow: (forward: Bool, at: Double)?
     @State private var lastToggle = Date.distantPast
     @State private var lastGoodTime: Double = 0
+    /// Length at `lastGoodTime`: a failed reload leaves the engine empty, the place must still be saved.
+    @State private var lastGoodDuration: Double = 0
     /// Tracks before the first reload of an error, kept until a reload worked.
     @State var reloadMemory = ReloadMemory<ReloadChoice>()
     /// The addon subtitle from before a reload is still being fetched.
@@ -440,7 +442,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             tick &+= 1
             // Gesunde Spielzeit für die Fehlerleiter zählt stabilityTick (nur ohne Puffern, Position läuft; W-A-9).
             if engine.isPlaying, engine.errorText == nil {
-                lastGoodTime = engine.currentTime
+                lastGoodTime = engine.currentTime; lastGoodDuration = engine.duration
                 engine.seekGoal.playing(at: engine.currentTime)
                 if !engine.isLoading, !jumpAudio.isActive, !subtitleRestoreOpen { reloadMemory.restored() }
             }
@@ -475,7 +477,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             loadTask = Task { await loadAndStart() }
         }
         .onDisappear {
-            saveProgress()
+            saveProgress(afterExit: leaving)
             scrub.detach()
             // Das Spur-Panel (fullScreenCover) kann onDisappear auslösen: dann laufen Laden, Abfrage und
             // Neuladen weiter. Bei einem Ausgang (leave) ist es echt, auch wenn das Panel noch offen ist.
@@ -1152,11 +1154,16 @@ struct PlayerControls<E: PlaybackEngine>: View {
         else { engine.play() }
     }
 
-    func saveProgress() {
+    /// `afterExit`: the view goes away after `leave`, which has saved what counts (e.g. "watched").
+    func saveProgress(afterExit: Bool = false) {
         MainThreadWatchdog.note("Fortschritt speichern")
         // Fix round 1: a pending sync jump holds progress (the start position would overwrite the synced one).
-        guard engine.duration > 0, engine.currentTime > 0, !sideHoldsProgress, !startSeq.holdsProgress else { return }
-        report(engine.currentTime, engine.duration)
+        guard !sideHoldsProgress, !startSeq.holdsProgress,
+              let p = ProgressPoint.toSave(engine: .init(engine.currentTime, of: engine.duration),
+                                           openSeek: pendingSeek ?? engine.seekGoal.target,
+                                           last: .init(lastGoodTime, of: lastGoodDuration),
+                                           leaving: afterExit) else { return }
+        report(p.position, p.duration)
     }
 
     /// Intern auch für PlayerScrub.swift (Steuerleiste beim Spulen zeigen).

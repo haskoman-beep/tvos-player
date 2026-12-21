@@ -51,3 +51,26 @@ public struct ReloadMemory<Choice: Sendable>: Sendable {
     /// The user picked a track himself.
     public mutating func userChose() { if !engineEmpty { held = nil } }
 }
+
+/// Position and length to save as progress.
+public struct ProgressPoint: Sendable, Equatable {
+    public var position: Double
+    public var duration: Double
+    public init(_ position: Double, of duration: Double) { self.position = position; self.duration = duration }
+
+    /// A jump that never arrived counts only up to this share: it must not mark the title as watched (80 % with a
+    /// sync service).
+    static let openSeekLimit = 0.79
+
+    /// After a failed reload the engine is empty (0 of 0): then the place counts where it last played (`last`).
+    /// A jump still on its way is where the user wants to be. `leaving`: the exit has saved already and stopped the
+    /// engine on purpose; only what the engine itself still reports counts then.
+    public static func toSave(engine: ProgressPoint, openSeek: Double?, last: ProgressPoint?,
+                              leaving: Bool = false) -> ProgressPoint? {
+        if leaving { return engine.duration > 0 && engine.position > 0 ? engine : nil }
+        guard let known = engine.duration > 0 && engine.position > 0 ? engine : last,
+              known.duration > 0, known.position > 0 else { return nil }
+        guard let openSeek, openSeek > 0, openSeek <= openSeekLimit * known.duration else { return known }
+        return .init(openSeek, of: known.duration)
+    }
+}

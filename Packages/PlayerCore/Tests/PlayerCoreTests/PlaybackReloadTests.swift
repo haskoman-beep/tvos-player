@@ -141,3 +141,31 @@ private func step(_ e: inout ModeSwitchExit, _ switching: Bool, _ now: Double) -
     #expect(kinds("Intro", at: 6600, length: 600).isEmpty)
     #expect(kinds("Credits", at: 1674, length: 1026, of: 2700, film: false).isEmpty)   // an episode: autoplay would skip the rest
 }
+
+/// The source failed for good after a jump: the engine is empty (0 of 0), so nothing was saved and the film began
+/// at 0:00 the next time (found in the simulator, 21 December).
+@Test func progressAfterAFailedReloadIsTheOpenJumpOrTheLastPlace() {
+    #expect(ProgressPoint.toSave(engine: .init(620, of: 0), openSeek: 620, last: .init(40, of: 1800)) == .init(620, of: 1800))
+    #expect(ProgressPoint.toSave(engine: .init(0, of: 0), openSeek: nil, last: .init(261, of: 1800)) == .init(261, of: 1800))
+    #expect(ProgressPoint.toSave(engine: .init(0, of: 0), openSeek: 620, last: nil) == nil)   // never played
+    // The engine still has the film, but the jump has not arrived.
+    #expect(ProgressPoint.toSave(engine: .init(152, of: 1800), openSeek: 732, last: nil) == .init(732, of: 1800))
+}
+
+@Test func progressComesFromTheEngineWhileItHasTheFilm() {
+    #expect(ProgressPoint.toSave(engine: .init(300, of: 1800), openSeek: nil, last: .init(290, of: 1800)) == .init(300, of: 1800))
+    #expect(ProgressPoint.toSave(engine: .init(0, of: 1800), openSeek: nil, last: nil) == nil)   // not started yet
+}
+
+/// A jump close to the end that never arrived must not mark the film as watched.
+@Test func aJumpThatNeverArrivedDoesNotFinishTheFilm() {
+    #expect(ProgressPoint.toSave(engine: .init(0, of: 0), openSeek: 1700, last: .init(261, of: 1800)) == .init(261, of: 1800))
+}
+
+/// "Next episode" in the credits reports the episode as watched and stops the engine; the view disappears after that.
+/// Saving the last place then would open the episode again (90 % is under the 92 % rule).
+@Test func afterAnExitTheLastPlaceDoesNotReplaceWhatWasSaved() {
+    #expect(ProgressPoint.toSave(engine: .init(0, of: 0), openSeek: nil, last: .init(2420, of: 2700), leaving: true) == nil)
+    #expect(ProgressPoint.toSave(engine: .init(0, of: 0), openSeek: 620, last: .init(40, of: 1800), leaving: true) == nil)
+    #expect(ProgressPoint.toSave(engine: .init(300, of: 1800), openSeek: nil, last: nil, leaving: true) == .init(300, of: 1800))
+}
