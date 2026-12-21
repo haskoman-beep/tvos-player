@@ -288,6 +288,13 @@ struct PlayerControls<E: PlaybackEngine>: View {
     @State private var lastArrow: (forward: Bool, at: Double)?
     @State private var lastToggle = Date.distantPast
     @State private var lastGoodTime: Double = 0
+    /// Tracks before the first reload of an error, kept until a reload worked.
+    @State var reloadMemory = ReloadMemory<ReloadChoice>()
+    /// The addon subtitle from before a reload is still being fetched.
+    @State private var subtitleRestoreOpen = false
+    /// The steps after the load (audio choice first) have run: from then on the start can be over.
+    @State private var startStepsDone = false
+    @State private var playsSince: Date?
     /// Gemessene Höhe der Steuerleiste (nil = noch nicht gemessen), für das Untertitel-Overlay.
     @State private var controlsHeight: CGFloat?
     /// Spulen über die Touchfläche (PlayerScrub.swift) und schwarze Abdeckung (Ausstieg/Rückkehr, PlayerExit.swift).
@@ -331,7 +338,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                               },
                               // Wave P-a: action per type, cards that cover the credits, jumps without side effects.
                               settings: profile.skip, upNextCard: nextTitle != nil, postPlayItem: postPlayItem,
-                              canSkip: { !leaving && !restorePending && !restoring && !showTracks && !sideOpen },   // P-b side panel blocks jumps too
+                              canSkip: { !leaving && !restorePending && !restoring && jumpsPossible && !showTracks && !sideOpen },   // P-b side panel blocks jumps too
                               onLeave: { leaveWithModeSwitch() })
                 .opacity(panelCoversBottom ? 0 : 1)   // F-h3: nicht unter Leiste unten / Menü durchscheinen
             ScrubPreviewCard(controller: scrub, duration: engine.duration, current: engine.currentTime)
@@ -417,7 +424,11 @@ struct PlayerControls<E: PlaybackEngine>: View {
         .onReceive(timer) { _ in
             tick &+= 1
             // Gesunde Spielzeit für die Fehlerleiter zählt stabilityTick (nur ohne Puffern, Position läuft; W-A-9).
-            if engine.isPlaying, engine.errorText == nil { lastGoodTime = engine.currentTime }
+            if engine.isPlaying, engine.errorText == nil {
+                lastGoodTime = engine.currentTime
+                engine.seekGoal.playing(at: engine.currentTime)
+                if !engine.isLoading, !jumpAudio.isActive, !subtitleRestoreOpen { reloadMemory.restored() }
+            }
             driveFractionJump()
             if tick % 10 == 0 && engine.isPlaying { saveProgress() }
             upNextTick()
@@ -435,7 +446,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             surfaceFocused = true
             scrub.attach(engine: engine,
                          canScrub: { !leaving && !showTracks && upNext == nil && !skip.holdsFocus && failureNotice == nil
-                                     && !restorePending && !restoring && engine.duration > 0 && engine.errorText == nil },
+                                     && !restorePending && !restoring && jumpsPossible },
                          edges: { SkipSegments.snapEdges(skip.segments) + engine.chapterMarks.map(\.start) },
                          holdAllowed: { !leaving },
                          holdOrigin: { fastSeekOrigin(forward: $0) },
@@ -484,14 +495,14 @@ struct PlayerControls<E: PlaybackEngine>: View {
             else {
                 // Task 5.4: one panel for Seite / Unten / Mitte (PlayerTrackPanel.swift).
                 PlayerTrackPanel(engine: engine, profile: profile, style: trackStyle, sourceURL: url, audioLocked: restorePending,
-                                 shownLock: trackLock, lock: { trackLock }, onAudioSwitch: { beginAudioSwitch($0) },
-                                 onRemember: onRemember, onCoverBottom: { coverBottom = $0 })
+                                 shownLock: trackLock, lock: { trackLock }, onAudioSwitch: { reloadMemory.userChose(); beginAudioSwitch($0) },
+                                 onRemember: { if case .offset = $0 {} else { reloadMemory.userChose() }; onRemember?($0) }, onCoverBottom: { coverBottom = $0 })
             }
         }
         .onChange(of: engine.isLoading) { _, _ in checkAudioSwitch(); noteStartAudioReload(); driveFractionJump() }
         .onChange(of: engine.activeAudioID) { _, _ in checkAudioSwitch(); noteStartAudioReload(); driveFractionJump() }
         // Play von außen (Siri, Kontrollzentrum) nach dem Hintergrund: erst neu aufbauen.
-        .onChange(of: engine.isPlaying) { _, p in if p { stabilityPlaying(); pauseCard.noteInput() }; if p, restorePending { restoreAndPlay() } }
+        .onChange(of: engine.isPlaying) { _, p in playsSince = p ? Date() : nil; if p { noteStartPlaying(); pauseCard.noteInput() }; if p, restorePending { restoreAndPlay() } }
         .onPlayerLifecycle { handlePhase($0) }
         .playbackErrorAlert($failureNotice, chooseOther: { leaveWithModeSwitch() },
                             retry: { recoveryPlan.reset(); life.userResumed(); recover("Erneut versuchen", manual: true) })
@@ -502,6 +513,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         do {
             RemoteLog.info("player", "Laden \(title) · Start \(start.map { Int($0) } ?? 0)s · \(url.host ?? "?")")
             stabilityLoadBegins()
+            startStepsDone = false
             // Task 1.8: press on the source until loading begins (a stale press is dropped by `markResolved`).
             let timing = PlaybackStability.shared.timing
             if let ms = StartTiming.ms(timing.tapUptime, timing.resolvedUptime) {
@@ -512,6 +524,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             // Während des Ladens verlassen (oder Start vom Lade-Wächter abgebrochen): nicht mehr wählen und nicht starten.
             guard !Task.isCancelled, !leaving else { return }
             stabilityLoadEnded()
+            reloadMemory.loaded()
             runStartSteps(startSeq.afterSuccessfulLoad(isFirst: true, remembered: nil, pendingFraction: syncFraction))
         } catch {
             // Abgebrochen, weil der Player verlassen wurde: kein Fehlertext, keine nächste Quelle.
@@ -582,6 +595,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 if wholeStart { poke() }
             }
         }
+        if wholeStart { startStepsDone = true; noteStartPlaying() }
     }
 
     /// Synced fraction (Trakt/Simkl) to jump to; nil = fixed start position or none.
@@ -600,9 +614,10 @@ struct PlayerControls<E: PlaybackEngine>: View {
     /// After planning, every tick and on engine changes: carry out what `StartSequence.observeJump` decides.
     private func driveFractionJump() {
         if jumpAudio.isActive, let o = jumpAudio.update(activeID: engine.activeAudioID, isLoading: engine.isLoading,
-                                                        failed: engine.errorText != nil, now: Date()),
-           startSeq.holdsProgress {
-            RemoteLog.info("player", "Start-Tonwahl \(o.logText) → Sync-Sprung frei")
+                                                        failed: engine.errorText != nil, now: Date()) {
+            if o != .done { startAudioReload = nil }   // no such reload any more: no measurement
+            if startSeq.holdsProgress { RemoteLog.info("player", "Start-Tonwahl \(o.logText) → Sync-Sprung frei") }
+            noteStartPlaying()
         }
         guard startSeq.holdsProgress, !leaving else { return }
         let busy = engine.isLoading || engine.loadActivity.seeking || engine.errorText != nil || recovering
@@ -645,6 +660,12 @@ struct PlayerControls<E: PlaybackEngine>: View {
         guard r.sawLoading, engine.activeAudioID == r.target else { return }
         startAudioReload = nil
         RemoteLog.metric(.playerAudioReload, ms: Metric.ms(r.at.duration(to: ContinuousClock.now)), fields: ["neu": "ja"])
+    }
+
+    /// The start is over when it plays with the chosen audio track: before that the reported start time was too good.
+    private func noteStartPlaying() {
+        guard engine.isPlaying, startStepsDone, !jumpAudio.isActive else { return }
+        stabilityPlaying(since: playsSince ?? Date())
     }
 
     /// Jeder Ausgang aus dem Player (Menü, Ende, nächste Folge, nächste Quelle) geht hier durch.
@@ -878,11 +899,15 @@ struct PlayerControls<E: PlaybackEngine>: View {
         poke()
     }
 
+    /// While a source loads or after an error the engine's clock is at 0: a jump from there would lead to the start.
+    var jumpsPossible: Bool { engine.duration > 0 && engine.errorText == nil && !recovering && !stab.loadInFlight && !reloadMemory.engineEmpty }
+
     /// ±10 s sammeln und nach 450 ms einmal springen.
     private func queueSeek(_ delta: Double) {
         guard !leaving else { return }
         // Bild nach dem Hintergrund freigegeben: erst Play baut neu auf (ein Neuaufbau würde von selbst starten).
         guard !restorePending, !restoring else { RemoteLog.info("player", "Sprung gesperrt bis Play/Neuaufbau (nach Hintergrund)"); return }
+        guard jumpsPossible else { RemoteLog.info("player", "Sprung gesperrt (Quelle lädt oder Fehler)"); return }
         dropFractionJump()
         let base = pendingSeek ?? engine.currentTime
         let limit = engine.duration > 10 ? engine.duration - 5 : .greatestFiniteMagnitude
@@ -978,16 +1003,18 @@ struct PlayerControls<E: PlaybackEngine>: View {
         // Neu laden baut die Sitzung ohnehin neu auf.
         restorePending = false
         // Vor dem ersten Bild (Fehler beim Start) gilt die gewünschte Startstelle, nicht 0.
-        let pos = lastGoodTime > 0 ? lastGoodTime : (start ?? 0)
+        // Ein Sprung, der noch nicht angekommen ist (auch ein gesammelter), hat Vorrang.
+        let openSeek = pendingSeek ?? engine.seekGoal.target
+        let pos = openSeek ?? (lastGoodTime > 0 ? lastGoodTime : (start ?? 0))
+        seekTask?.cancel(); pendingSeek = nil
+        if let openSeek { engine.seekGoal.issued(openSeek) }   // also for a further attempt
         // UT-Wahl VOR dem Abbau merken (danach ist sie weg) und nach dem Neuladen wieder setzen. Eine Addon-Spur
         // zusätzlich nach URL (sonst Name und Sprache): nach dem Ersatz-Laden fehlt sie und bekommt beim
         // Neuanlegen eine neue ID.
-        let sub = engine.activeSubtitleID, subByUser = engine.subtitleChosenByUser
-        let external = ExternalSubtitleRestore(track: engine.subtitleTracks.first { $0.id == sub },
-                                               url: sub.flatMap { addonTrackURLs[$0] }, byUser: subByUser)
-        let audioLanguage = engine.audioTracks.first { $0.id == engine.activeAudioID }?.language
-        // W-A-3: the audio track before the teardown, chosen again after the reload.
-        let audioBefore = engine.activeAudioID.map { TrackMemory.Entry(audioID: $0, audioLanguage: audioLanguage) }
+        // Nach einem gescheiterten Neuladen ist die Engine leer: dann gilt die Wahl von vor dem ersten Versuch.
+        let reload = beginReload(openSeek: openSeek != nil)
+        let sub = reload.choice.subtitle, subByUser = reload.choice.subtitleByUser, external = reload.choice.external
+        let audioLanguage = reload.choice.audioLanguage, audioBefore = reload.choice.audio
         recoverTask?.cancel()
         recoverGen &+= 1
         let gen = recoverGen
@@ -1017,10 +1044,17 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 }
                 catch { await escalate(after: error); return }
             } else {
-                do { try await engine.recover() }
+                do {
+                    if reload.fromEngine { try await engine.recover() }
+                    else {
+                        RemoteLog.info("player", "Neu laden mit load ab \(Int(pos))s (\(openSeek != nil ? "offener Sprung" : "voriger Versuch gescheitert"))")
+                        try await engine.load(resolvedURL ?? url, start: pos, prefs: resolvedPrefs ?? prefs); reloaded = true
+                    }
+                }
                 catch {
                     // Inzwischen verlassen (z. B. Menü): kein Ersatz-Laden und keine nächste Quelle.
                     guard !Task.isCancelled, !leaving else { return }
+                    guard reload.fromEngine else { await escalate(after: error); return }
                     RemoteLog.error("player", "reloadAtCurrentPosition fehlgeschlagen: \(error) → load ab \(Int(pos))s")
                     do { try await engine.load(resolvedURL ?? url, start: pos, prefs: resolvedPrefs ?? prefs); reloaded = true }
                     catch { await escalate(after: error); return }
@@ -1029,6 +1063,8 @@ struct PlayerControls<E: PlaybackEngine>: View {
             // Player inzwischen verlassen: nichts mehr wählen, keine Addon-Abfrage starten, nicht weiterspielen.
             guard !Task.isCancelled, !leaving else { return }
             loadError = nil
+            reloadMemory.loaded()
+            subtitleRestoreOpen = false
             // Nach dem Ersatz-Laden sind alle externen Spuren weg, ihre IDs gelten nicht mehr.
             if reloaded { addonTrackURLs = [:] }
             let steps = startSeq.afterSuccessfulLoad(isFirst: false, remembered: audioBefore, pendingFraction: syncFraction)
@@ -1045,10 +1081,29 @@ struct PlayerControls<E: PlaybackEngine>: View {
             // Abfrage wurde oben abgebrochen, bevor sie fertig war) oder die aktive fehlt; reloadAtCurrentPosition
             // behält sie. Schon vorhandene URLs legt loadAddonSubtitles nicht doppelt an.
             if externalGone || !engine.subtitleTracks.contains(where: \.isExternal) {
-                addonSubTask = Task { await loadAddonSubtitles(audioLanguage: audioLanguage, restore: externalGone ? external : nil) }
+                subtitleRestoreOpen = externalGone
+                addonSubTask = Task {
+                    await loadAddonSubtitles(audioLanguage: audioLanguage, restore: externalGone ? external : nil)
+                    if !Task.isCancelled { subtitleRestoreOpen = false }
+                }
             }
             runStartSteps(steps, audioBefore: audioBefore)   // Ton wiederherstellen, Sprung (falls offen), weiterspielen
         }
+    }
+
+    /// Every reload of a running title starts here (error ladder, return from the background) and ends with
+    /// `reloadMemory.loaded()` when it worked.
+    func beginReload(openSeek: Bool) -> (choice: ReloadChoice, fromEngine: Bool) {
+        let sub = engine.activeSubtitleID, byUser = engine.subtitleChosenByUser
+        let language = engine.audioTracks.first { $0.id == engine.activeAudioID }?.language
+        return reloadMemory.begin(current: ReloadChoice(
+            subtitle: sub, subtitleByUser: byUser,
+            external: ExternalSubtitleRestore(track: engine.subtitleTracks.first { $0.id == sub },
+                                              url: sub.flatMap { addonTrackURLs[$0] }, byUser: byUser),
+            audioLanguage: language,
+            // W-A-3: the audio track before the teardown, chosen again after the reload.
+            audio: engine.activeAudioID.map { TrackMemory.Entry(audioID: $0, audioLanguage: language) }),
+                                  openSeek: openSeek)
     }
 
     /// Ersatz-Laden schlug fehl: die Engine meldet den Fehler meist selbst (onChange → recover bricht diese

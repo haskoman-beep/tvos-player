@@ -21,6 +21,8 @@ public struct ModeSwitchExit: Sendable {
     public static let settle: Double = 0.3
     /// Höchstens so lange warten (tvOS meldet ein Ende manchmal nie).
     public static let maxWait: Double = 6
+    /// The flag was on before the stop and tvOS reports no switch: long enough for one (2.5–2.9 s in the device log).
+    public static let stuckWait: Double = 3.5
     /// Abfrage-Abstand.
     public static let pollInterval: Double = 0.1
     /// Schwarze Abdeckung nach der Rückkehr aus dem Hintergrund (keine Bildreste).
@@ -34,27 +36,54 @@ public struct ModeSwitchExit: Sendable {
 
     private let stoppedAt: Double
     public let startGrace: Double
-    private var sawSwitch = false
-    private var switchEndedAt: Double?
+    /// After a Dolby Vision start tvOS can leave its "switching" flag on for good: then only its messages count, and
+    /// the flag again once it went off.
+    private var flagStuck: Bool
+    /// A switch began after the stop: the way back to the menu's mode.
+    private var started = false
+    /// tvOS announced it and it has not ended yet.
+    private var announced = false
+    private var flagSeenOn = false
+    private var endedByMessage = false
+    /// Something ended: the way back, or (without `started`) only the switch of the playback start.
+    private var ended = false
+    private var endedAt: Double?
 
-    /// `stoppedAt`: Zeitpunkt, zu dem die Wiedergabe gestoppt wurde (monotone Sekunden).
-    public init(stoppedAt: Double, startGrace: Double = ModeSwitchExit.startGraceHDR) {
-        self.stoppedAt = stoppedAt; self.startGrace = startGrace
+    /// `stoppedAt`: Zeitpunkt, zu dem die Wiedergabe gestoppt wurde (monotone Sekunden). `flagStuck`: the flag was on
+    /// already before the stop.
+    public init(stoppedAt: Double, startGrace: Double = ModeSwitchExit.startGraceHDR, flagStuck: Bool = false) {
+        self.stoppedAt = stoppedAt; self.startGrace = startGrace; self.flagStuck = flagStuck
     }
+
+    /// Messages of tvOS since just before the stop (`AVDisplayManagerModeSwitchStart`/`…End`).
+    public mutating func noteStart() {
+        announced = true; started = true
+        flagSeenOn = false; endedByMessage = false; ended = false; endedAt = nil
+    }
+    public mutating func noteEnd() { announced = false; endedByMessage = true; ended = true; endedAt = nil }
 
     /// Neuer Stand: `switching` = tvOS meldet einen laufenden Moduswechsel.
     public mutating func observe(switching: Bool, now: Double) -> Step {
         let waited = now - stoppedAt
         if waited >= Self.maxWait { return .close(reason: "Zeitgrenze \(Int(Self.maxWait)) s") }
-        if switching {
-            sawSwitch = true; switchEndedAt = nil
+        if !switching, flagStuck { flagStuck = false; ended = true }
+        if switching, !flagStuck { flagSeenOn = true }
+        // The end message counts also while the flag is still on, the flag going off also without the message.
+        if !switching, announced, flagSeenOn { announced = false; ended = true }
+        if announced { return .wait }
+        if switching, !flagStuck, !endedByMessage {
+            started = true; ended = true; endedAt = nil   // ends with the next observation without the flag
             return .wait
         }
-        if sawSwitch {
-            let ended = switchEndedAt ?? now
-            switchEndedAt = ended
-            return now - ended >= Self.settle ? .close(reason: "Moduswechsel fertig") : .wait
+        if ended {
+            let at = endedAt ?? now
+            endedAt = at
+            guard now - at >= Self.settle else { return .wait }
+            if started { return .close(reason: "Moduswechsel fertig") }
+            // The way back can still begin.
+            return waited >= startGrace ? .close(reason: "kein neuer Moduswechsel") : .wait
         }
+        if flagStuck { return waited >= Self.stuckWait ? .close(reason: "Kennzeichen hängt, kein Wechsel gemeldet") : .wait }
         return waited >= startGrace ? .close(reason: "kein Moduswechsel") : .wait
     }
 }

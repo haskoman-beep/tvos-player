@@ -175,6 +175,7 @@ public struct StartTiming: Sendable, Equatable {
     /// Spielt: liefert die Logzeile genau einmal (nil = schon gemeldet oder kein Start erfasst).
     public mutating func markPlaying(_ now: Date = Date()) -> String? {
         guard let r = resolved, !logged else { return nil }
+        let now = max(now, firstFrame ?? now)   // the engine can report "plays" just before the first frame
         if firstFrame == nil { firstFrame = now }
         playing = now
         logged = true

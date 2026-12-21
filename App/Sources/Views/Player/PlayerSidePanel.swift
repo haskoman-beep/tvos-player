@@ -168,6 +168,7 @@ extension PlayerControls {
     func sidePanelSeek(_ t: Double) {
         guard !leaving else { return }
         guard !restorePending, !restoring else { RemoteLog.info("player", "Kapitel-Sprung gesperrt bis Play/Neuaufbau (nach Hintergrund)"); return }
+        guard jumpsPossible else { RemoteLog.info("player", "Kapitel-Sprung gesperrt (Quelle lädt oder Fehler)"); return }
         onUserInput()
         seekTask?.cancel(); pendingSeek = nil
         dropFractionJump()   // Task 3.2 fix: the chapter wins over a pending sync jump

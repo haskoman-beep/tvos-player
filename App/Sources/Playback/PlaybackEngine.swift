@@ -7,6 +7,8 @@ import PlayerCore
 /// damit später ein zweites Backend (AVPlayer) ohne App-Umbau möglich ist.
 @MainActor
 protocol PlaybackEngine: ObservableObject {
+    /// Last jump until playback arrived there (error ladder).
+    var seekGoal: SeekGoal { get set }
     var isPlaying: Bool { get }
     var isLoading: Bool { get }
     var isEnded: Bool { get }
@@ -116,6 +118,7 @@ final class AetherBackend: PlaybackEngine {
     /// stop() kam (z. B. Verlassen während der Cache-Probe): eine danach fertige Sitzung sofort schließen.
     /// Intern auch für PlayerAudioOptions.swift (`stopKeepingDisplayMode`).
     var stopped = false
+    var seekGoal = SeekGoal()
 
     init() throws {
         engine = try AetherEngine()
@@ -233,7 +236,7 @@ final class AetherBackend: PlaybackEngine {
     /// Engine liest den echten AVPlayer-Zustand (der veröffentlichte `state` kann hinterherhinken).
     func togglePlayPause() { MainThreadWatchdog.note("Engine togglePlayPause"); engine.togglePlayPause() }
     var stateText: String { "\(engine.state)" }
-    func seek(_ seconds: Double) async { MainThreadWatchdog.note("Engine seek"); await engine.seek(to: max(0, seconds)) }
+    func seek(_ seconds: Double) async { MainThreadWatchdog.note("Engine seek"); seekGoal.issued(max(0, seconds)); await engine.seek(to: max(0, seconds)) }
     func selectAudio(_ id: Int) { MainThreadWatchdog.note("Engine selectAudioTrack"); engine.selectAudioTrack(index: id) }
     private(set) var subtitleChosenByUser = false
     func selectSubtitle(_ id: Int?) {

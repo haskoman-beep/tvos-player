@@ -46,6 +46,11 @@ public struct ChapterMark: Sendable, Equatable {
 public enum SkipSegments {
     /// Kapitel dürfen 5–240 s lang sein (kürzer/länger ist eher ein Handlungskapitel).
     public static let chapterLengthRange: ClosedRange<Double> = 5...240
+    /// Film credits run longer. Only for films (in an episode autoplay would skip the rest),
+    /// under a clear name (an „Ending“ can be the last chapter of the story) and late
+    /// in a file of known length (`creditsMinFraction`).
+    static let maxCreditsLength: Double = 1200
+    static let clearCreditsTitles: Set<String> = ["credits", "end credits", "ending credits", "closing credits", "abspann"]
     /// Abspann zählt für die Nächste-Folge-Karte erst ab diesem Anteil der Laufzeit.
     public static let creditsMinFraction = 0.6
 
@@ -87,7 +92,7 @@ public enum SkipSegments {
     }
 
     /// Sprungbereiche aus Kapiteln. Je Art nur der erste passende Bereich.
-    public static func fromChapters(_ chapters: [ChapterMark], duration: Double) -> [SkipSegment] {
+    public static func fromChapters(_ chapters: [ChapterMark], duration: Double, isMovie: Bool = false) -> [SkipSegment] {
         let sorted = chapters.sorted { $0.start < $1.start }
         var out: [SkipSegment] = []
         for (i, c) in sorted.enumerated() {
@@ -98,7 +103,9 @@ public enum SkipSegments {
             else if duration > c.start { end = duration }
             else { continue }
             let seg = SkipSegment(kind: kind, start: max(0, c.start), end: end, source: .chapter)
-            guard chapterLengthRange.contains(seg.length) else { continue }
+            let longCredits = isMovie && clearCreditsTitles.contains(normalizedTitle(c.name)) && duration > 0
+                && seg.start >= duration * creditsMinFraction && seg.length <= maxCreditsLength
+            guard chapterLengthRange.contains(seg.length) || (longCredits && seg.length >= chapterLengthRange.lowerBound) else { continue }
             out.append(seg)
         }
         return out

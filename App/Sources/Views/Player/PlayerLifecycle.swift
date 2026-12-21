@@ -71,7 +71,8 @@ extension PlayerControls {
         recoverTask?.cancel()
         recoverTask = Task {
             defer { restoring = false }
-            do { try await engine.recover() } catch {
+            _ = beginReload(openSeek: false)   // fails it, the engine is empty: the ladder then loads from here
+            do { try await engine.recover(); reloadMemory.loaded() } catch {
                 guard !Task.isCancelled, !leaving else { return }
                 RemoteLog.error("player", "Neuaufbau nach Hintergrund fehlgeschlagen: \(error)")
                 // Nicht blind play(): die Fehlerleiter entscheidet. Meldet die Engine selbst einen Fehler, ruft
@@ -100,4 +101,13 @@ extension PlayerControls {
         RemoteLog.info("player", "Länger als \(Int(life.closeAfter / 60)) min im Hintergrund → Player schließt")
         leaveWithModeSwitch()
     }
+}
+
+/// Tracks before a reload (`ReloadMemory`).
+struct ReloadChoice: Sendable {
+    var subtitle: Int?
+    var subtitleByUser: Bool
+    var external: ExternalSubtitleRestore?
+    var audioLanguage: String?
+    var audio: TrackMemory.Entry?
 }

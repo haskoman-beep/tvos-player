@@ -22,6 +22,7 @@ extension AetherBackend {
     }
     func seek(_ seconds: Double, exact: Bool) async {
         MainThreadWatchdog.note("Engine seek")
+        seekGoal.issued(max(0, seconds))
         await engine.seek(to: max(0, seconds), exact: exact)
     }
 }

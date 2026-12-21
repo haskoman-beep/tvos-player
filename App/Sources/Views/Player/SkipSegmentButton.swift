@@ -93,6 +93,7 @@ final class SkipSegmentController: ObservableObject {
         guard let q = await query() else { lookupDone = true; estimateDone = true; RemoteLog.info("skip", "IntroDB: keine Abfrage (Trailer oder ohne IMDb-ID)"); return }
         guard !Task.isCancelled else { return }
         self.query = q
+        rebuild()   // film or episode is known now
         introDB = await Self.segments(q)
         guard !Task.isCancelled else { return }
         lookupDone = true
@@ -248,7 +249,7 @@ final class SkipSegmentController: ObservableObject {
             misalignedNoted = true
             RemoteLog.info("skip", "IntroDB-Abspann passt nicht zum Dateiende (andere Fassung?): nicht verwendet")
         }
-        let merged = SkipSegments.merge(chapters: SkipSegments.fromChapters(chapters, duration: duration),
+        let merged = SkipSegments.merge(chapters: SkipSegments.fromChapters(chapters, duration: duration, isMovie: query?.isMovie == true),
                                         introDB: marks + estimate, duration: duration)
         guard merged != segments else { return }
         segments = merged

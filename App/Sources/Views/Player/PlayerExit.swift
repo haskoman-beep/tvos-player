@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import PlayerCore
 
@@ -50,17 +51,21 @@ extension PlayerControls {
         blackCover = true
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(ModeSwitchExit.coverDelay))
+            // Before the stop: the flag can hang since a Dolby Vision start, and the start message can come at once.
+            let messages = ModeSwitchMessages(), flagBefore = AetherBackend.displayModeSwitchInProgress
             engine.stop()
             // „Inhalt anpassen“ aus: tvOS schaltet nie um, nichts abzuwarten.
             guard AetherBackend.systemMatchesContent != false else { close(); return }
             let clock = { ProcessInfo.processInfo.systemUptime }
-            var plan = ModeSwitchExit(stoppedAt: clock(), startGrace: grace)
+            let stoppedAt = clock()
+            var plan = ModeSwitchExit(stoppedAt: stoppedAt, startGrace: grace, flagStuck: flagBefore)
             while true {
+                messages.drain(into: &plan)
                 switch plan.observe(switching: AetherBackend.displayModeSwitchInProgress, now: clock()) {
                 case .wait:
                     try? await Task.sleep(for: .seconds(ModeSwitchExit.pollInterval))
                 case .close(let reason):
-                    RemoteLog.info("player", "Ausstieg: \(reason) (Wartezeit \(grace) s)")
+                    RemoteLog.info("player", "Ausstieg: \(reason) nach \(String(format: "%.1f", clock() - stoppedAt)) s (Wartezeit \(grace) s · Kennzeichen vorher \(flagBefore ? "an" : "aus") · Meldungen \(messages.log))")
                     close()
                     return
                 }
@@ -77,5 +82,33 @@ extension PlayerControls {
             guard !leaving else { return }
             blackCover = false
         }
+    }
+}
+
+/// Start and end messages of tvOS about the display mode, in order, from `init` on.
+@MainActor
+private final class ModeSwitchMessages {
+    private var waiting: [Bool] = []   // true = start
+    private var tokens: [NSObjectProtocol] = []
+    private(set) var log = "keine"
+
+    init() {
+        for (name, start) in [(Notification.Name.AVDisplayManagerModeSwitchStart, true), (.AVDisplayManagerModeSwitchEnd, false)] {
+            tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.note(start) }
+            })
+        }
+    }
+
+    deinit { for t in tokens { NotificationCenter.default.removeObserver(t) } }
+
+    private func note(_ start: Bool) {
+        waiting.append(start)
+        log = (log == "keine" ? "" : log + ",") + (start ? "Beginn" : "Ende")
+    }
+
+    func drain(into plan: inout ModeSwitchExit) {
+        for start in waiting { if start { plan.noteStart() } else { plan.noteEnd() } }
+        waiting = []
     }
 }

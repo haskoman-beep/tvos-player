@@ -116,8 +116,8 @@ extension PlayerControls {
     }
 
     /// Spielt (t3): eine Logzeile je Start.
-    func stabilityPlaying() {
-        if let line = PlaybackStability.shared.timing.markPlaying() { RemoteLog.info("player", line) }
+    func stabilityPlaying(since: Date) {
+        if let line = PlaybackStability.shared.timing.markPlaying(since) { RemoteLog.info("player", line) }
     }
 }
 
