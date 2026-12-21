@@ -117,14 +117,3 @@ struct DefaultsStorage: BlobStorage, BlobCopies, BlobNames, BlobCandidates {
         }
     }
 }
-
-/// UserDefaults als Schlüssel-Wert-Ablage für `TieredBlobStorage`.
-struct UserDefaultsBlobs: KeyValueBlobs {
-    func data(forKey key: String) -> Data? { UserDefaults.standard.data(forKey: key) }
-    func set(_ data: Data, forKey key: String) { UserDefaults.standard.set(data, forKey: key) }
-    func remove(forKey key: String) { UserDefaults.standard.removeObject(forKey: key) }
-    func keys(withPrefix prefix: String) -> [String] {
-        guard let id = Bundle.main.bundleIdentifier, let d = UserDefaults.standard.persistentDomain(forName: id) else { return [] }
-        return d.keys.filter { $0.hasPrefix(prefix) }
-    }
-}

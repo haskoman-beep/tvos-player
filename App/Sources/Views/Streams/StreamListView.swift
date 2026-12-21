@@ -359,6 +359,17 @@ extension StreamListView {
         requestFocus(id, in: ids, reason: failure ? "nach Fehler" : "nach dem Player", delayMs: 200)
     }
 
+    /// Before the next player: the old one must be gone. A player given up while it still opened takes longer to close
+    /// than the fixed pause; the next one then came up black and never loaded.
+    func playerClosed(atLeast milliseconds: Int) async {
+        try? await Task.sleep(for: .milliseconds(milliseconds))
+        guard closedPlayer != nil else { return }
+        var waited = 0
+        while closedPlayer != nil, waited < 3000 { try? await Task.sleep(for: .milliseconds(50)); waited += 50 }
+        try? await Task.sleep(for: .milliseconds(150))   // its onDisappear comes shortly after `playerDismissed`
+        RemoteLog.info("player", "Nächster Start hat auf das Schließen gewartet (\(waited) ms)")
+    }
+
     /// Wave F-m: the cover is fully gone. Build 198 scrolled to the played row while it was still being dismissed
     /// (about 90 ms before the player's onDisappear) and the tab bar followed that scroll off screen for good.
     /// The focus move now starts here; the tab-wide guard checks the bar afterwards.
@@ -433,7 +444,7 @@ extension StreamListView {
                             fallbacks = 0; AutoNextState.userInput($autoNext); autoNext.ask = nil
                             playing = nil
                             Task {
-                                try? await Task.sleep(for: .milliseconds(900))
+                                await playerClosed(atLeast: 900)
                                 guard playing == nil else { return }
                                 PlaybackStability.shared.timing.markTap()
                                 sideStart = (next.id, held)
@@ -468,7 +479,7 @@ extension StreamListView {
         nextNote = "\(reason) – versuche nächste Quelle (\(fallbacks)/3) …"
         RemoteLog.info("player", "Wechsel \(fallbacks)/3 auf: \(next.name ?? "") \(next.title?.prefix(60) ?? "")")
         Task {
-            try? await Task.sleep(for: .milliseconds(900))
+            await playerClosed(atLeast: 900)
             modeHeldForSwitch = false
             // Inzwischen von Hand eine Quelle gestartet: den laufenden Player nicht ersetzen.
             guard playing == nil else { return }
@@ -520,7 +531,7 @@ extension StreamListView {
             streams = model.orderedStreams(fetched)
             failed = []
             fallbacks = 0
-            try? await Task.sleep(for: .milliseconds(800))
+            await playerClosed(atLeast: 800)
             guard playing == nil else { return }
             playing = s
         }
