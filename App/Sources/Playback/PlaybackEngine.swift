@@ -73,6 +73,9 @@ protocol PlaybackEngine: ObservableObject {
     func stop()
     /// Stopp vor der nächsten Folge: HDMI-Modus bleibt stehen (PlayerAudioOptions.swift).
     func stopKeepingDisplayMode()
+    /// Placeholder clip recognised while the next `load` still opens it (PlaceholderWatch.swift).
+    func watchForPlaceholder(_ id: UUID, runtimeMinutes: Double?, usualMinutes: Double?, _ found: @escaping @MainActor (String) -> Void)
+    func endPlaceholderWatch(_ id: UUID)
     associatedtype Surface: View
     func surface() -> Surface
     /// Untertitel-Overlay für die aktive Spur (über der Surface, unter der Steuerleiste).
@@ -119,6 +122,7 @@ final class AetherBackend: PlaybackEngine {
     /// Intern auch für PlayerAudioOptions.swift (`stopKeepingDisplayMode`).
     var stopped = false
     var seekGoal = SeekGoal()
+    var placeholderWatch: PlaceholderWatch?
 
     init() throws {
         engine = try AetherEngine()
@@ -147,6 +151,7 @@ final class AetherBackend: PlaybackEngine {
         // session and demux line plus accesslog/march-rate. The engine calls this on any thread.
         let filter = EngineLogFilter()
         EngineLog.structuredHandler = { line, cat, _ in
+            if let size = PlaceholderCheck.openedSize(engineLine: line) { Task { @MainActor in AetherBackend.sourceOpened(size: size) } }
             let verdict = filter.verdict(line: line, category: cat.rawValue, now: ProcessInfo.processInfo.systemUptime)
             if verdict == .drop { return }
             Task { @MainActor in
@@ -213,8 +218,9 @@ final class AetherBackend: PlaybackEngine {
             await DiskCacheProxy.shared.close(s); throw CancellationError()
         }
         if let s = routed.session { cacheSession = s }
+        armPlaceholderWatch()
         do { MainThreadWatchdog.note("Engine load"); _ = try await engine.load(url: routed.url, startPosition: start, options: o) }
-        catch where routed.session != nil && !Task.isCancelled {
+        catch where routed.session != nil && !Task.isCancelled && !stopped {
             RemoteLog.error("cache", "Laden über den Plattencache fehlgeschlagen (\(error)) → direkte Adresse")
             if let s = routed.session { await DiskCacheProxy.shared.giveUp(url, token: s) }
             cacheSession = nil

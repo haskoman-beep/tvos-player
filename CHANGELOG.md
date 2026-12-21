@@ -70,6 +70,8 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
 - If a source fails and the first new attempt fails too, playback continues at the same position with the same audio
   and subtitles (it could start at the beginning), also at the target of a jump that was still loading.
 - Films: end credits chapters longer than 4 minutes are recognised.
+- Placeholder clips ("not cached") are recognised while the source opens instead of after loading, and the TV keeps its
+  picture mode while the app tries the next source.
 - Trakt/Simkl: an expired login is reported once and shown in the settings as „Neu verbinden“ (connect again).
   Changes made meanwhile are kept for up to 30 days instead of being given up.
 - Trakt: a film or episode you finished on another device now counts as watched here too, and the series stays in

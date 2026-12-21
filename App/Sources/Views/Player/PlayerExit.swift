@@ -41,6 +41,12 @@ extension PlayerControls {
         }
     }
 
+    /// Source given up, the next one follows: keep the picture mode (same setting as between episodes). The source list
+    /// releases it when it has no other source.
+    func stopBeforeFallback() {
+        if prefs.display?.keepsMode(nextStarts: true, hasNext: triesNextSource) == true { engine.stopKeepingDisplayMode() } else { engine.stop() }
+    }
+
     /// Kern des Ausstiegs (nur innerhalb von `leave` aufrufen): laufende Aufgaben abbrechen, Ton aus, Abdeckung,
     /// stoppen, Moduswechsel abwarten, dann `close`.
     func orderlyExit(then close: @escaping @MainActor () -> Void) {

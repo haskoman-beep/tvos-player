@@ -36,7 +36,7 @@ extension AetherBackend {
     private static var keptModeToken = 0
     private static var modeKept = false
 
-    /// Stopp vor der nächsten Folge: Anzeige-Kriterien bleiben stehen, damit der Fernseher bei gleichem Format
+    /// Stopp vor der nächsten Folge oder Ersatzquelle: Anzeige-Kriterien bleiben stehen, damit der Fernseher bei gleichem Format
     /// nicht über den Standardmodus umschaltet (Engine `stop(resetDisplayCriteria: false)`). Startet binnen
     /// `DisplayModeSettings.keepTimeout` keine Wiedergabe, wird der Modus doch zurückgesetzt.
     func stopKeepingDisplayMode() {
@@ -46,7 +46,7 @@ extension AetherBackend {
         if let s = cacheSession { cacheSession = nil; Task { await DiskCacheProxy.shared.close(s) } }
         Self.modeKept = true
         let token = Self.keptModeToken
-        RemoteLog.info("bild", "HDMI-Modus für die nächste Folge gehalten")
+        RemoteLog.info("bild", "HDMI-Modus für die nächste Wiedergabe gehalten")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(DisplayModeSettings.keepTimeout))
             guard Self.modeKept, Self.keptModeToken == token else { return }

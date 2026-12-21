@@ -13,6 +13,8 @@ struct PlayerScreen: View {
     var onEnded: (Bool) -> Void = { _ in }
     /// Quelle taugt nicht (Platzhalter, Fehler nach Neustart): nächste Quelle versuchen.
     var onFallback: (String) -> Void = { _ in }
+    /// See `PlayerControls.triesNextSource`.
+    var triesNextSource = false
     /// Trailer: kein Fortschritt, kein Scrobble, kein Up-next, kein Fortsetzen.
     var isTrailer = false
     /// Adresse ist ein entferntes HLS-Master (AVPlayer direkt, ohne Demuxer-Probe).
@@ -57,6 +59,14 @@ struct PlayerScreen: View {
     /// once when the backend is made (fix round 1: never changes during playback).
     @State private var expectedRuntime: Double?
 
+    /// Usual episode length of the series, only for the file size check: a single episode may be much shorter. Not for
+    /// specials (season 0), which can be real clips of a few minutes.
+    private var usualEpisodeMinutes: Double? {
+        guard !isTrailer, request.type == "series", let season = request.season, season > 0,
+              let base = request.id.split(separator: ":").first else { return nil }
+        return parseRuntimeMinutes(model.cachedMeta(type: "series", imdb: String(base), log: false)?.runtime)
+    }
+
     private func lookUpRuntime() -> Double? {
         if let r = request.runtimeMinutes { return r }
         guard !isTrailer, request.type == "movie" else { return nil }
@@ -69,9 +79,11 @@ struct PlayerScreen: View {
                                                        start: ownProgress != nil ? ownProgress?.start : (isTrailer ? nil : PlayerStartChoice.choose(held: startOverride, resume: model.progress.resumePosition(for: request.id), fraction: nil).start),
                                                        startFraction: isTrailer || ownProgress != nil || startOverride != nil ? nil : model.progress.resumeFraction(for: request.id),
                                                        runtimeMinutes: expectedRuntime,
+                                                       usualEpisodeMinutes: usualEpisodeMinutes,
                                                        heading: PlayerHeading(request),
                                                        checksPlaceholder: !isTrailer,
                                                        fallsBackOnLoadError: isTrailer,
+                                                       triesNextSource: triesNextSource,
                                                        prefs: LoadPrefs(audioLanguages: model.profile.audioPriority.filter { $0 != "orig" },
                                                                         // Untertitel bewusst ohne Engine-Vorwahl: SubtitlePicker wählt nach dem Laden.
                                                                         subtitleLanguages: [],
@@ -168,12 +180,15 @@ struct PlayerControls<E: PlaybackEngine>: View {
     let start: Double?
     var startFraction: Double? = nil
     var runtimeMinutes: Double? = nil
+    var usualEpisodeMinutes: Double? = nil
     /// Kopfzeile der Steuerleiste (Serienname + Folge); nil = `title`.
     var heading: PlayerHeading? = nil
     /// Trailer sind kurz: keine Platzhalter-Erkennung.
     var checksPlaceholder = true
     /// Laden fehlgeschlagen → onFallback statt Fehlertext stehen lassen (Trailer: zurück zur Detailseite mit Hinweis).
     var fallsBackOnLoadError = false
+    /// `onFallback` starts another source at once: the picture mode of the TV stays until then.
+    var triesNextSource = false
     var prefs = LoadPrefs()
     let report: (Double, Double) -> Void
     let onEnded: (Bool) -> Void
@@ -519,6 +534,17 @@ struct PlayerControls<E: PlaybackEngine>: View {
             if let ms = StartTiming.ms(timing.tapUptime, timing.resolvedUptime) {
                 RemoteLog.metric(.playerLoadBegins, ms: ms)
             }
+            let watch = UUID()
+            if checksPlaceholder {
+                engine.watchForPlaceholder(watch, runtimeMinutes: runtimeMinutes, usualMinutes: usualEpisodeMinutes) { what in
+                    guard !leaving else { return }
+                    RemoteLog.info("player", "Platzhalter beim Öffnen erkannt (\(what), erwartet \((runtimeMinutes ?? usualEpisodeMinutes).map { Int($0) } ?? 0) min) → nächste Quelle")
+                    loadTask?.cancel()
+                    stabilityLoadEnded()
+                    leavePlaceholder()
+                }
+            }
+            defer { engine.endPlaceholderWatch(watch) }
             // Wiederholter Start nach neu aufgelöstem Link: dessen Adresse und Kopfzeilen.
             try await engine.load(resolvedURL ?? url, start: start, prefs: resolvedPrefs ?? prefs)
             // Während des Ladens verlassen (oder Start vom Lade-Wächter abgebrochen): nicht mehr wählen und nicht starten.
@@ -532,8 +558,13 @@ struct PlayerControls<E: PlaybackEngine>: View {
             stabilityLoadEnded()
             RemoteLog.error("player", "Laden fehlgeschlagen: \(error)")
             let shown = LogRedact.text("\(error)")
-            if fallsBackOnLoadError { engine.stop(); leave { onFallback("Laden fehlgeschlagen: \(shown)") } } else { loadError = shown }
+            if fallsBackOnLoadError { stopBeforeFallback(); leave { onFallback("Laden fehlgeschlagen: \(shown)") } } else { loadError = shown }
         }
+    }
+
+    private func leavePlaceholder() {
+        onSourceVerdict(.placeholder)
+        stopBeforeFallback(); leave { onFallback("Quelle noch nicht bereit (Platzhalter)") }
     }
 
     /// Task 3.2: one executor for the start steps of both ways in (loadAndStart and the error ladder).
@@ -548,8 +579,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             case .placeholderCheck:
                 if checksPlaceholder, isPlaceholderVideo(duration: engine.duration, expectedRuntimeMinutes: runtimeMinutes) {
                     RemoteLog.info("player", "Platzhalter erkannt (\(Int(engine.duration))s, erwartet \(runtimeMinutes.map { Int($0) } ?? 0) min) → nächste Quelle")
-                    onSourceVerdict(.placeholder)
-                    engine.stop(); leave { onFallback("Quelle noch nicht bereit (Platzhalter)") }; return
+                    leavePlaceholder(); return
                 }
                 RemoteLog.info("player", "Geladen · \(Int(engine.duration))s · \(engine.infoText) · Ton: " +
                     engine.audioTracks.map { "\($0.id):\($0.language ?? "?")/\($0.channels ?? 0)ch" }.joined(separator: " ") +
@@ -961,7 +991,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         case .nextSource:
             // Task 3.5 (W-A-5): an unclassified transport error is not held against the source (nil = no verdict).
             if let v = SourceVerdict.forNextSource(cls, failure: failure, reachedFirstFrame: stab.firstFrameSeen) { onSourceVerdict(v) }
-            saveProgress(); engine.stop(); leave { onFallback("\(cls.label): \(reason)") }; return
+            saveProgress(); stopBeforeFallback(); leave { onFallback("\(cls.label): \(reason)") }; return
         case .giveUp(let message):
             if startAborted { stab.startPending = true }   // „Erneut versuchen“ wiederholt dann den ganzen Start
             saveProgress(); failureNotice = message; return
@@ -986,7 +1016,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                     guard let fresh else {
                         RemoteLog.info("player", "Kein frischer Link → nächste Quelle")
                         onSourceVerdict(.failed(cls))
-                        saveProgress(); engine.stop(); leave { onFallback("\(cls.label): \(reason)") }; return
+                        saveProgress(); stopBeforeFallback(); leave { onFallback("\(cls.label): \(reason)") }; return
                     }
                     var freshPrefs = prefs
                     freshPrefs.headers = fresh.headers
@@ -1033,7 +1063,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 guard let fresh else {
                     RemoteLog.info("player", "Kein frischer Link → nächste Quelle")
                     onSourceVerdict(.failed(cls))
-                    saveProgress(); engine.stop(); leave { onFallback("\(cls.label): \(reason)") }; return
+                    saveProgress(); stopBeforeFallback(); leave { onFallback("\(cls.label): \(reason)") }; return
                 }
                 RemoteLog.info("player", "Frischer Link · load ab \(Int(pos))s")
                 var freshPrefs = prefs

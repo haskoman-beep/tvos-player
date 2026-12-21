@@ -34,6 +34,8 @@ struct StreamListView: View {
     /// Automatischer Wechsel geplant: dann kein Fokuswunsch nach dem Fehler (Review F-c M2; das nächste Vollbild
     /// öffnet gleich, beim Schließen gilt die Regel für die zuletzt gespielte Quelle).
     @State private var autoSwitchScheduled = false
+    /// The next source starts in a moment and the TV still holds the picture mode of the failed one.
+    @State private var modeHeldForSwitch = false
     /// Wave F-m: player that just closed; its focus move waits for the end of the cover dismissal (`playerDismissed`).
     @State private var closedPlayer: StreamItem?
     /// Wave Q: chosen filter chips (view only, per list visit) and the parsed traits per source id.
@@ -277,7 +279,7 @@ struct StreamListView: View {
         .fullScreenCover(item: $playing, onDismiss: playerDismissed) { s in
             if let u = s.url.flatMap(URL.init(string:)) { PlayerScreen(url: u, request: current ?? request,
                                                                              headers: s.behaviorHints?.proxyHeaders?.request ?? [:],
-                                                                             onEnded: { ended(s, autoplay: $0) }, onFallback: { fallback(from: s, reason: $0) },
+                                                                             onEnded: { ended(s, autoplay: $0) }, onFallback: { fallback(from: s, reason: $0) }, triesNextSource: true,
                                                                              onUserInput: { AutoNextState.userInput($autoNext) },
                                                                              holdsUpNext: autoNext.promptDue(model.profile),
                                                                              onSourceVerdict: { [id = (current ?? request).id] in PlaybackStability.shared.apply($0, stream: s, title: id) },
@@ -285,6 +287,7 @@ struct StreamListView: View {
                                                                              sideLinks: sidePanelLinks(for: s),
                                                                              startOverride: sideStart?.id == s.id ? sideStart?.at : nil).environment(model) }   // Wave P-b
         }
+        .onDisappear { if modeHeldForSwitch, playing == nil { modeHeldForSwitch = false; AetherBackend.releaseKeptDisplayMode() } }   // left meanwhile
         .modifier(StillWatchingAlert(state: $autoNext, note: $nextNote) { startNext($0.next, after: $0.stream, auto: false) })
     }
 }
@@ -455,15 +458,18 @@ extension StreamListView {
         guard fallbacks < 3, let i = list.firstIndex(where: { $0.id == s.id }),
               let next = fallbackCandidate(after: i, in: list) else {
             nextNote = "\(reason). Bitte eine andere Quelle wählen."
+            AetherBackend.releaseKeptDisplayMode()
             RemoteLog.info("player", "Kein automatischer Wechsel mehr (\(fallbacks) versucht)")
             return
         }
         fallbacks += 1
         autoSwitchScheduled = true
+        modeHeldForSwitch = true
         nextNote = "\(reason) – versuche nächste Quelle (\(fallbacks)/3) …"
         RemoteLog.info("player", "Wechsel \(fallbacks)/3 auf: \(next.name ?? "") \(next.title?.prefix(60) ?? "")")
         Task {
             try? await Task.sleep(for: .milliseconds(900))
+            modeHeldForSwitch = false
             // Inzwischen von Hand eine Quelle gestartet: den laufenden Player nicht ersetzen.
             guard playing == nil else { return }
             playing = next
