@@ -67,7 +67,7 @@ const j = async (r) => { const x = await r.json(); if (x.code !== 200) throw new
 let dev;
 for (let t = 0; ; t++) {
   const devices = await j(await fetch(`${BASE}/api/devices`));
-  dev = devices.find((d) => d.device_class === "AppleTV" || /tv/i.test(d.name));   // never another device
+  dev = devices.find((d) => d.device_class ? d.device_class === "AppleTV" : /tv/i.test(d.name));   // the name counts only without a class
   if (dev) break;
   if (t * 0.5 >= waitMin) { console.error("No Apple TV visible (asleep?). Wake the Apple TV and start again."); process.exit(3); }
   if (t === 0) console.log(`No Apple TV visible, waiting up to ${waitMin} min ...`);

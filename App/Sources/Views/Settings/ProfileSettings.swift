@@ -39,7 +39,7 @@ struct ProfileSettings: View {
                 // F-B-9: the row stays after deleting down to one profile (focus keeps its view); then only dimmed.
                 SettingsRow(symbol: "trash", tint: Theme.Tone.error.color, title: "Profil „\(p.name)“ löschen …",
                             detail: model.hasMultipleProfiles ? nil : "Das einzige Profil lässt sich nicht löschen.",
-                            reserveDetailSpace: false) {
+                            reserveDetailSpace: false, searchKey: "Profil löschen") {
                     guard model.hasMultipleProfiles else { return }
                     confirmDelete = true
                 }

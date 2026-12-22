@@ -399,7 +399,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             if upNextHoldsFocus { return }
             // Review M2: buttons without focus, an arrow cancels as before the decision (never 20 s dead input).
             if upNext != nil, nextTitle != nil {
-                withAnimation { upNext = nil }; upNextCancelled = true
+                withAnimation(theme.motion.gated(.default)) { upNext = nil }; upNextCancelled = true
                 RemoteLog.info("player", "Up-next abgebrochen (Pfeil, ohne Knopf-Fokus)"); return
             }
             // Beim Spulen verschieben ◀/▶ das Ziel; kurz nach einer Wischbewegung zählen sie nicht als Sprung.
@@ -427,12 +427,12 @@ struct PlayerControls<E: PlaybackEngine>: View {
                                          failed: loadError != nil || engine.errorText != nil) {
             case .cancelUpNext:
                 onUserInput()
-                withAnimation { upNext = nil }; upNextCancelled = true
+                withAnimation(theme.motion.gated(.default)) { upNext = nil }; upNextCancelled = true
                 RemoteLog.info("player", "Menu: Up-next abgebrochen")
             case .hideControls:
                 onUserInput()
                 hideTask?.cancel()
-                withAnimation { showOverlay = false }
+                withAnimation(theme.motion.gated(.default)) { showOverlay = false }
                 RemoteLog.info("player", "Menu: Steuerleiste ausgeblendet")
             case .leave:
                 leaveWithModeSwitch()   // Abdeckung, Moduswechsel abwarten, dann schließen (PlayerExit.swift)
@@ -722,14 +722,14 @@ struct PlayerControls<E: PlaybackEngine>: View {
         if upNextCancelled, now < cardAt - 20 { upNextCancelled = false }
         if rem < 120 || now >= cardAt - 100, !nextPrefetched { nextPrefetched = true; onNextSoon() }
         if let n = upNext {
-            if now < cardAt - 20 { withAnimation { upNext = nil } }   // zurückgespult
+            if now < cardAt - 20 { withAnimation(theme.motion.gated(.default)) { upNext = nil } }   // zurückgespult
             // F-h2 R1 M7: hinter dem offenen Spur-Panel zählt die Karte nicht weiter.
             else if engine.isPlaying, !showTracks { if n <= 1 { startNext() } else { upNext = n - 1 } }
         } else if now >= cardAt, rem > 0, engine.isPlaying, !upNextCancelled, !showTracks {
             let fromCredits = cardAt < engine.duration - 20 ? " · ab Abspann \(Int(cardAt))s" : ""
             RemoteLog.info("player", "Up-next: \(nextTitle ?? "")\(fromCredits) · Stil \(profile.themeLook.player.upNext.rawValue)")
             upNextFocusMissed = false
-            withAnimation { upNext = UpNextCountdown.seconds }
+            withAnimation(theme.motion.gated(.default)) { upNext = UpNextCountdown.seconds }
         }
     }
 
@@ -750,7 +750,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                                 onCancel: {
                                     onUserInput()
                                     upNextCancelledAt = ProcessInfo.processInfo.systemUptime   // review M1
-                                    withAnimation { upNext = nil }; upNextCancelled = true
+                                    withAnimation(theme.motion.gated(.default)) { upNext = nil }; upNextCancelled = true
                                     RemoteLog.info("player", "Up-next abgebrochen (Knopf)")
                                 },
                                 onFocusMissed: {
@@ -870,7 +870,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             showTracks = true
         case .cancelUpNext:
             onUserInput()
-            withAnimation { upNext = nil }; upNextCancelled = true
+            withAnimation(theme.motion.gated(.default)) { upNext = nil }; upNextCancelled = true
             RemoteLog.info("player", "Up-next abgebrochen")
         case .ignore(.otherGesture) where !gesture.isSwipe:
             break   // ▲/▼ der anderen Richtung tut nichts, wie bisher ▲ (kein Log-Rauschen)
@@ -1169,11 +1169,11 @@ struct PlayerControls<E: PlaybackEngine>: View {
     /// Intern auch für PlayerScrub.swift (Steuerleiste beim Spulen zeigen).
     func poke() {
         pauseCard.noteInput()   // Wave P-b
-        withAnimation { showOverlay = true }
+        withAnimation(theme.motion.gated(.default)) { showOverlay = true }
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled && engine.isPlaying && !scrub.isActive { withAnimation { showOverlay = false } }
+            if !Task.isCancelled && engine.isPlaying && !scrub.isActive { withAnimation(theme.motion.gated(.default)) { showOverlay = false } }
         }
     }
 }

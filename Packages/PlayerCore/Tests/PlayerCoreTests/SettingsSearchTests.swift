@@ -43,31 +43,47 @@ private func titles(_ q: String) -> [String] { SettingsSearch.search(q).map(\.ti
     #expect(LookOptionCatalog.rows.allSatisfy { r in e.contains { $0.rowKey == SettingsSearch.lookKey(r.key) } })
 }
 
-/// The jump looks the row up by its title, so index and app source must not drift apart (a renamed or new row).
+@Test func settingsSearchLeadsToTheRowItself() {
+    #expect(SettingsSearch.search("profil löschen").first?.rowKey == "Profil löschen")
+    #expect(titles("trakt client id").contains("Trakt Client ID"))
+    #expect(titles("neu laden").contains("Fusion-Kit neu laden"))
+}
+
+/// The jump looks a row up by its title or its `searchKey`, so index and app source must not drift apart. Files of
+/// subpages are left out by name; a new file in Views/Settings is checked. Titles put together at run time are not seen.
 @Test func settingsSearchMatchesTheRowsOfTheApp() throws {
     var root = URL(fileURLWithPath: #filePath)
     for _ in 0..<5 { root.deleteLastPathComponent() }
     let views = root.appendingPathComponent("App/Sources/Views")
-    let files = ["Settings/ProfileSettings", "Settings/ServiceSettings", "Settings/AddonSettings", "Settings/SourceCategorySettings",
-                 "Settings/StreamListSettingsRows", "Settings/HomeCategorySettings", "Settings/HomeSettings", "Settings/FusionKitSettings",
-                 "Settings/AppearanceSettings", "Settings/TitleDisplaySettingsRows", "Settings/SourceSettingsRows", "Settings/PlaybackSettings",
-                 "Settings/AudioSettings", "Settings/SubtitleStyleSettingsRows", "Settings/PictureSoundSettings", "Settings/SystemSettings",
-                 "Settings/SystemMaintenanceRows", "Settings/LookHeaderRow", "Player/SkipSettingsRows", "Player/PlayerPictureSound"]
-    var source = try files.map { try String(contentsOf: views.appendingPathComponent($0 + ".swift"), encoding: .utf8) }.joined(separator: "\n")
-    source += try String(contentsOf: root.appendingPathComponent("App/Sources/AppModel+StreamSearch.swift"), encoding: .utf8)
+    let subpages: Set<String> = ["CollectionLinksView", "DeviceCheckSettings", "NuvioImportRow", "NuvioSettings", "SettingsKit",
+                                 "SettingsListView", "SettingsSearchView", "SettingsTilesView", "UpdatePage"]
+    var files = try FileManager.default.contentsOfDirectory(at: views.appendingPathComponent("Settings"), includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "swift" && !subpages.contains($0.deletingPathExtension().lastPathComponent) }
+    files += ["Views/Player/SkipSettingsRows.swift", "Views/Player/PlayerPictureSound.swift", "AppModel+StreamSearch.swift"]
+        .map { root.appendingPathComponent("App/Sources/" + $0) }
+    let source = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+
     let byName = Set(SkipSettings.configurableKinds.map(SkipSettings.title) + ["Trakt", "Simkl", NuvioTexts.rowTitle])
     for e in SettingsSearch.entries where !e.rowKey.hasPrefix(SettingsSearch.lookPrefix) && !byName.contains(e.rowKey) {
-        #expect(source.contains("\"\(e.rowKey)\""), "no row titled \(e.rowKey)")
+        #expect(source.contains("itle: \"\(e.rowKey)\"") || source.contains("itle = \"\(e.rowKey)\"")
+                || source.contains("searchKey: \"\(e.rowKey)\""), "no row for \(e.rowKey)")
     }
-    // Rows of subpages and rows that only appear in a certain state.
+    // Rows of subpages that share a file with their page.
     let notListed: Set<String> = [
         "Kataloge", "Server", "Nach oben", "Nach unten", "Addon entfernen …", "Addon", "Name", "Status",
         "Eingebaute Plaketten verwenden", "Adresse am Handy eintragen", "Bewertungs-Icon-Satz", "Standard wiederherstellen",
         "Ereignis-Log senden", "Gemeinsamer Schlüssel", "Nur Fehler", "Diagnose",
+        "Startseite & Hero", "Detailseite", "Player", "Navigation & Einstellungen",   // headings of „Mein Look“
     ]
     let known = Set(SettingsSearch.entries.flatMap { [$0.title, $0.rowKey] })
     for m in source.matches(of: /\btitle: "([^"\\]+)"/) {
         let t = String(m.1)
         #expect(known.contains(t) || notListed.contains(t), "row „\(t)“ is missing in SettingsSearch")
+    }
+    // A title that depends on the state needs a constant `searchKey`: without it the row loses the focus when it changes.
+    for row in source.components(separatedBy: "SettingsRow(").dropFirst()
+    where row.prefix(300).firstMatch(of: /title: \w+ \? "/) != nil {
+        let key = row.firstMatch(of: /searchKey: "([^"]+)"/).map { String($0.1) }
+        #expect(key.map(known.contains) == true, "changing title without a known searchKey: \(row.prefix(200))")
     }
 }

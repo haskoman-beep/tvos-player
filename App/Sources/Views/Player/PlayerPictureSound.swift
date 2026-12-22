@@ -281,7 +281,7 @@ struct PlayerComfortSettingsRows: View {
                 // Review F-a I2: Rückfrage; M3: Zeile bleibt fokussierbar (nach dem Löschen ohne Wirkung).
                 SettingsRow(symbol: "trash", tint: Theme.Tone.error.color,
                             title: cleared ? "Gemerkte Spur-Wahl gelöscht" : "Gemerkte Spur-Wahl löschen …",
-                            reserveDetailSpace: false) {
+                            reserveDetailSpace: false, searchKey: "Gemerkte Spur-Wahl löschen …") {
                     if !cleared { confirmClear = true }
                 }
                 .settingsUnavailable(cleared)   // wie die Cache-Zeile: nach dem Löschen abgeschwächt (F-a N3)

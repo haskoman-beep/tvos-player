@@ -510,6 +510,9 @@ def main(argv):
     except SystemExit:   # argparse printed the reason
         return 2
     start, end, argv = args.start, args.end, args.files
+    if start and end and start > end:   # over midnight UTC the lines are in two daily logs
+        print("log_stats: --from is later than --to; over midnight UTC evaluate each day's log on its own", file=sys.stderr)
+        return 2
     span = f" · {start or 'Anfang'}–{end or 'Ende'}" if start or end else ""
     missing = [p for p in argv if not os.path.isfile(p)]
     if missing:

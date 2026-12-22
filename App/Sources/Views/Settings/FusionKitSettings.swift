@@ -31,7 +31,7 @@ struct FusionKitSettingsView: View {
             SettingsRow(symbol: "arrow.clockwise", tint: Theme.CategoryTint.home.color,
                         title: busy ? "Lädt …" : "Neu laden",
                         detail: kit.listingError.map { "Kit-Katalog nicht erreichbar: \($0)" },
-                        detailAlwaysVisible: kit.listingError != nil, reserveDetailSpace: false) {
+                        detailAlwaysVisible: kit.listingError != nil, reserveDetailSpace: false, searchKey: "Neu laden") {
                 guard !busy else { return }
                 Task { await kit.refresh(force: true, all: true) }
             }
@@ -42,7 +42,8 @@ struct FusionKitSettingsView: View {
             SettingsRow(symbol: missing ? Theme.Tone.warn.symbol : "key", tint: missing ? Theme.Tone.warn.color : Theme.CategoryTint.home.color,
                         title: missing ? "Trakt Client ID fehlt" : "Trakt Client ID",
                         detail: missing ? "Ohne sie fehlen Trakt-Reihen und -Kacheln · Am Handy eintragen" : "Eingetragen · am Handy ändern",
-                        accessory: .chevron, detailAlwaysVisible: missing, reserveDetailSpace: false) { phoneOpen = true }
+                        accessory: .chevron, detailAlwaysVisible: missing, reserveDetailSpace: false,
+                        searchKey: "Trakt Client ID") { phoneOpen = true }
                 .navigationDestination(isPresented: $phoneOpen) { PhoneInputView(section: .keys) }
         }
         // Eigene Kit-Dateien (per Handy eingefügt, nicht im Katalog) lassen sich hier wieder entfernen –

@@ -15,6 +15,7 @@ struct PostPlayCard: View {
     let onLeave: () -> Void
     @Environment(AppModel.self) var model
     @Environment(\.navigate) private var navigate
+    @Environment(\.theme) private var theme
     @State private var recs: [MetaPreview] = []
     @State private var loaded = false
     @FocusState private var focus: Target?
@@ -91,7 +92,7 @@ struct PostPlayCard: View {
         guard !Task.isCancelled else { return }
         let list = PostPlayPicks.choose(info.recommendations, excluding: item.id, imdb: imdb, limit: Self.maxRecommendations)
         RemoteLog.info("skip", "Karte nach dem Film: \(list.count) Empfehlungen")
-        withAnimation { recs = list }
+        withAnimation(theme.motion.gated(.default)) { recs = list }
     }
 
     private func open(_ m: MetaPreview) {

@@ -104,6 +104,9 @@ struct SettingsRow: View {
     var accessory: SettingsRowAccessory = .none
     var detailAlwaysVisible = false
     var reserveDetailSpace = true
+    /// Constant name for the settings search; needed when `title` depends on the state (else the row would lose the
+    /// focus when it changes after a jump).
+    var searchKey: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -113,7 +116,7 @@ struct SettingsRow: View {
                              reserveDetailSpace: reserveDetailSpace)
         }
         .buttonStyle(ThemeRowButtonStyle())
-        .settingsRowAccessibility(title: title, detail: detail, accessory: accessory)
+        .settingsRowAccessibility(title: title, detail: detail, accessory: accessory, searchKey: searchKey)
     }
 }
 

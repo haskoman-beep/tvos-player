@@ -67,7 +67,7 @@ struct SettingsTargetModifier: ViewModifier {
     @Environment(\.settingsTarget) private var target
 
     func body(content: Content) -> some View {
-        // The target never changes while a page is shown, so a row keeps its identity.
+        // Neither the target nor a row's key changes while a page is shown, so a row keeps its identity.
         if target == key { content.modifier(TakeFocusOnce()) } else { content }
     }
 

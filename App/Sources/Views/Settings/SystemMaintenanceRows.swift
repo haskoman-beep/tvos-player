@@ -52,7 +52,8 @@ struct SystemMaintenanceRows: View {
             SettingsSection("Zwischenspeicher") {
                 SettingsRow(symbol: "trash", tint: Theme.Tone.error.color,
                             title: cleared ? "Katalog-Zwischenspeicher geleert" : "Katalog-Zwischenspeicher leeren …",
-                            detail: "Kataloge und Reihen werden danach neu geladen.", reserveDetailSpace: false) {
+                            detail: "Kataloge und Reihen werden danach neu geladen.", reserveDetailSpace: false,
+                            searchKey: "Katalog-Zwischenspeicher leeren …") {
                     if !cleared { confirmClear = true }
                 }
                 .settingsUnavailable(cleared)

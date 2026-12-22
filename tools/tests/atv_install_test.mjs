@@ -74,6 +74,15 @@ test("a connection closed without a result exits 1", async () => {
   assert.equal(r.recorded, "");
 });
 
+test("a phone with TV in its name is not taken for the Apple TV", async () => {
+  const phone = { ...PHONE, name: "TV-Fernbedienung" };
+  const only = await install({ devices: [phone] });
+  assert.equal(only.code, 3, only.out);
+  assert.ok(!only.seen.includes("/api/upload"), "nothing may be uploaded");
+  const both = await install({ devices: [phone, TV], messages: ["Installation Succeeded"] });
+  assert.match(both.out, /Device: Living room/);
+});
+
 test("another device is never used instead of the Apple TV", async () => {
   const r = await install({ devices: [PHONE] });
   assert.equal(r.code, 3, r.out);

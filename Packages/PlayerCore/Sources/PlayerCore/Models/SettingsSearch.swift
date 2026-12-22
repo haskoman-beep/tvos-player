@@ -6,8 +6,9 @@ public struct SettingsSearchEntry: Sendable, Hashable, Identifiable {
     public let category: SettingsCategory
     /// Section (or subpage) the row stands in; nil = directly on the page.
     public let section: String?
-    /// The row that gets the focus: its title, or `SettingsSearch.lookKey` for a row of „Mein Look“. Differs from
-    /// `title` when the setting is on a subpage (then the row that opens it).
+    /// The row that gets the focus: its title or `searchKey`, or `SettingsSearch.lookKey` for a row of „Mein
+    /// Look“. Differs from `title` when the setting is on a subpage (then the row that opens it) or the row's own title
+    /// says too little.
     public let rowKey: String
     /// Other words people use for it.
     public let keywords: String
@@ -20,7 +21,7 @@ public struct SettingsSearchEntry: Sendable, Hashable, Identifiable {
 }
 
 /// Search over all settings rows. The list is kept by hand next to the settings tree; a test compares it with the row
-/// titles in the app source, so a renamed or new row cannot be forgotten.
+/// titles written out in the app source, so a renamed or new row shows up there.
 public enum SettingsSearch {
     public static let lookPrefix = "look."
     public static func lookKey(_ key: String) -> String { lookPrefix + key }
@@ -105,7 +106,7 @@ public enum SettingsSearch {
 
     private static let rows: [SettingsSearchEntry] = [
         e(.profile, "Profile", "Neues Profil …", "Benutzer anlegen hinzufügen Account"),
-        e(.profile, "Profile", "Profil löschen", "Benutzer entfernen", row: "Neues Profil …"),
+        e(.profile, "Profile", "Profil löschen", "Benutzer entfernen"),
         e(.profile, "Konten", "Trakt", "anmelden abmelden Login Konto Sync"),
         e(.profile, "Konten", "Simkl", "anmelden abmelden Login Konto Sync"),
         e(.profile, "Konten", NuvioTexts.rowTitle, "anmelden abmelden Login Sync"),
@@ -121,6 +122,8 @@ public enum SettingsSearch {
         e(.sources, "Liste", "Quellen vorladen", "Prefetch schneller Streams"),
         e(.home, "Reihen", "Reihen & Collections", "Startseite ordnen ausblenden Kataloge sortieren"),
         e(.home, "Reihen", "Fusion-Kit", "Widgets"),
+        e(.home, "Reihen", "Fusion-Kit neu laden", "aktualisieren", row: "Neu laden", note: "nur mit eingeschaltetem Fusion-Kit"),
+        e(.home, "Reihen", "Trakt Client ID", "Schlüssel Key", note: "nur mit eingeschaltetem Fusion-Kit"),
         e(.home, "Reihen", "Collections importieren", "Link Code Liste Handy"),
         e(.home, "Reihen", "Collection-Link hinzufügen", "Widget Preview Pack Import"),
         e(.home, "Reihen", "Ton bei Kachel-Animation", "Video Vorschau Sound"),

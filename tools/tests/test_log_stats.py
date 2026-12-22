@@ -244,6 +244,8 @@ class SegmentTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(log_stats.main(["--from", "25:99", path]), 2)
                 self.assertEqual(log_stats.main(["--from"]), 2)
+                # Over midnight UTC: two daily logs, so never an empty result without a word.
+                self.assertEqual(log_stats.main(["--from", "23:50", "--to", "00:10", path]), 2)
 
     def test_repeated_switch_to_the_same_value_does_not_split(self):
         lines = AB_LINES[:11] + [_w4("01:01", "hero: Test Hintergrund-Ruhe 600 ms")] + AB_LINES[11:]
