@@ -685,7 +685,8 @@ struct DetailView: View {
                     .multilineTextAlignment(centred ? .center : .leading)
             }
         }
-        .buttonStyle(.plain)
+        // Not `.plain`: its focus plate is white, like the text.
+        .buttonStyle(QuietFocusStyle())
         .focused($focus, equals: .overview)
         .frame(maxWidth: CGFloat(spec.infoWidth), alignment: centred ? .center : .leading)
     }

@@ -24,7 +24,8 @@ struct PersonView: View {
                             Button { showBio = true } label: {
                                 FocusHighlight { Text(b).font(.callout).foregroundStyle(.white).lineLimit(4).multilineTextAlignment(.leading) }
                             }
-                            .buttonStyle(.plain)
+                            // Not `.plain`: its focus plate is white, like the text.
+                            .buttonStyle(QuietFocusStyle())
                         } else if person?.credits.isEmpty == false {
                             // Focus stop above the posters: without it up from the first row had no target, the page
                             // stayed scrolled and the menu bar out of reach.

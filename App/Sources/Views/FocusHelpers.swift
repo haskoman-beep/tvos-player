@@ -21,7 +21,7 @@ extension View {
 
 /// Zeigt nur das Label: kein Fokusrahmen, kein Anheben. Text ohne eigenen Stil in Primärfarbe statt in der
 /// Akzentfarbe, die ein Knopf seinem Label sonst gibt (RootView .tint).
-private struct QuietFocusStyle: ButtonStyle {
+struct QuietFocusStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.foregroundStyle(HierarchicalShapeStyle.primary)
     }
