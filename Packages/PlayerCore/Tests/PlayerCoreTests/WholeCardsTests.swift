@@ -48,3 +48,12 @@ import Testing
     #expect(g.trailingMargin(container: 0) == 0)                  // not laid out yet
     #expect(WholeCards(width: 0, gap: 48).trailingMargin(container: 1760) == 0)
 }
+
+@Test func onlyWholeCardsFit() {
+    // Up and down skip a card that does not fit ("Staffel 12" went to the hidden fourth episode).
+    func f(_ a: Double, _ b: Double) -> Bool { WholeCards.fits(minX: a, maxX: b, leading: 0, trailing: 1760) }
+    #expect(f(0, 432))
+    #expect(f(1328, 1760.5))                                      // rounding noise
+    #expect(!f(1440, 1872))
+    #expect(!f(-20, 412))
+}

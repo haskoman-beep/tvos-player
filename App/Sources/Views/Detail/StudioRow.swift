@@ -39,6 +39,7 @@ struct StudioRow: View {
             .padding(.vertical, Theme.Focus.tileRowPadding)
         }
         .scrollClipDisabled()
+        .focusRow()
         .task(id: studios) {
             let first = Array(studios.prefix(Self.maxShown))
             // Other studios (same view, new title): no plates of the previous title meanwhile.

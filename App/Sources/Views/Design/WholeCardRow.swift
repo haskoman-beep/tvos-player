@@ -25,6 +25,7 @@ struct WholeCardRow<Cards: View>: View {
         .scrollTargetBehavior(WholeCardScroll(whole: whole))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .environment(\.wholeCardWidth, $cardWidth)
+        .focusRow()
     }
 }
 
@@ -36,6 +37,50 @@ private struct WholeCardScroll: ScrollTargetBehavior {
         guard context.axes.contains(.horizontal) else { return }
         target.rect.origin.x = CGFloat(whole.target(proposed: Double(target.rect.minX),
                                                     current: Double(context.originalTarget.rect.minX)))
+    }
+}
+
+/// A row as one focus target: up and down enter it even when none of its cards lies straight above or below, and
+/// never on a hidden card (`hiddenOutsideRow`); those can only be reached from inside the row.
+private struct FocusRow: ViewModifier {
+    @FocusState private var inside: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.focusInRow, inside)
+            .focusSection()
+            .focused($inside)
+    }
+}
+
+private struct FocusInRowKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    fileprivate var focusInRow: Bool {
+        get { self[FocusInRowKey.self] }
+        set { self[FocusInRowKey.self] = newValue }
+    }
+}
+
+private struct HiddenOutsideRow: ViewModifier {
+    @Environment(\.focusInRow) private var focusInRow
+    @State private var fits = true
+
+    func body(content: Content) -> some View {
+        content
+            .visualEffect { content, proxy in
+                let row = proxy.bounds(of: .scrollView(axis: .horizontal))
+                let shown = row.map {
+                    WholeCards.opacity(minX: 0, maxX: Double(proxy.size.width), leading: Double($0.minX), trailing: Double($0.maxX))
+                }
+                return content.opacity(shown ?? 1)
+            }
+            .onGeometryChange(for: Bool.self) { proxy in
+                guard let row = proxy.bounds(of: .scrollView(axis: .horizontal)) else { return true }
+                return WholeCards.fits(minX: 0, maxX: Double(proxy.size.width), leading: Double(row.minX), trailing: Double(row.maxX))
+            } action: { fits = $0 }
+            // The focus engine takes even a fully transparent card; only a disabled one is skipped.
+            .disabled(!fits && !focusInRow)
     }
 }
 
@@ -65,13 +110,8 @@ extension View {
     func wholeCard() -> some View { modifier(WholeCard()) }
 
     /// Hidden while it does not fit into its horizontal scroll view as a whole (also for rows of unequal buttons).
-    func hiddenOutsideRow() -> some View {
-        visualEffect { content, proxy in
-            let row = proxy.bounds(of: .scrollView(axis: .horizontal))
-            let shown = row.map {
-                WholeCards.opacity(minX: 0, maxX: Double(proxy.size.width), leading: Double($0.minX), trailing: Double($0.maxX))
-            }
-            return content.opacity(shown ?? 1)
-        }
-    }
+    func hiddenOutsideRow() -> some View { modifier(HiddenOutsideRow()) }
+
+    /// Horizontal scroll view of the detail page as one focus target (`FocusRow`); `WholeCardRow` has it already.
+    func focusRow() -> some View { modifier(FocusRow()) }
 }

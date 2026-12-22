@@ -902,6 +902,7 @@ struct DetailView: View {
             .padding(.vertical, Theme.Space.l)
         }
         .scrollClipDisabled()
+        .focusRow()
     }
 
     /// Task 5.3 (`episodes = liste`): today's list.

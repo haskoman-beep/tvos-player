@@ -81,4 +81,9 @@ public struct WholeCards: Sendable, Equatable {
         let over = max(leading - minX, maxX - trailing, 0)
         return over <= slack ? 1 : max(hidden, 1 - over / fade)
     }
+
+    /// The card is on the screen as a whole.
+    public static func fits(minX: Double, maxX: Double, leading: Double, trailing: Double) -> Bool {
+        max(leading - minX, maxX - trailing) <= slack
+    }
 }

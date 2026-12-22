@@ -38,6 +38,9 @@ struct DetailExtras: View {
                 Text("Besetzung").textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
                 CastRow(cast: info.cast, style: theme.detail.cast)
                     .frame(maxWidth: castWidth, alignment: .leading)
+                    // Layout „zentriert“: the narrow row can be entered from the whole page width.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .focusSection()
             }
             if !info.studioLogos.isEmpty {
                 Text(isSeries ? "Sender & Studios" : "Studios").textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
