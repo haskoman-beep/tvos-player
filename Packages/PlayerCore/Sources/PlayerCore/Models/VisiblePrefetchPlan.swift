@@ -22,7 +22,7 @@ public struct VisiblePrefetchPlan: Sendable {
         public var focusQuiet: TimeInterval
 
         public init(maxRunning: Int = 4, debounce: TimeInterval = 0.4,
-                    doneFor: TimeInterval = 30 * 60, maxDone: Int = 400,
+                    doneFor: TimeInterval = RevalidationPolicy.streams.usableFor, maxDone: Int = 400,
                     focusQuiet: TimeInterval = FocusRest.prefetchQuiet) {
             self.maxRunning = maxRunning
             self.debounce = debounce

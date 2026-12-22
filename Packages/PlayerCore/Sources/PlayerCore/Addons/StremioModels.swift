@@ -70,8 +70,9 @@ public struct AddonResource: Codable, Sendable, Equatable {
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
-        types = c.lenientStrings(.types)
-        idPrefixes = c.lenientStrings(.idPrefixes)
+        // nil = the manifest's own lists apply.
+        types = c.lenientStringsIfAny(.types)
+        idPrefixes = c.lenientStringsIfAny(.idPrefixes)
     }
 
     public func encode(to encoder: Encoder) throws {

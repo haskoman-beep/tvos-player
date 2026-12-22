@@ -17,9 +17,8 @@ import Testing
     """
     let r = try NuvioImport.parse(Data(json.utf8))
     #expect(r.collections.map(\.title) == ["A", "B"])
-    // An unreadable title costs only the title; the entry that is no source at all is skipped and counted.
-    #expect(r.collections[0].folders[0].sources.map(\.title) == ["ok", "?"])
-    #expect(r.skippedSources == 1)
+    #expect(r.collections[0].folders[0].sources.map(\.title) == ["ok"])
+    #expect(r.skippedSources == 2 && r.unreadable == ["Quelle unlesbar": 2])
 }
 
 @Test func importReadsNumbersAsText() throws {
@@ -51,7 +50,51 @@ import Testing
     #expect((try? NuvioImport.parse(Data("[]".utf8)))?.collections.isEmpty == true)
 }
 
+/// One tile per variant: a value that is there but unreadable skips the tile, so a refresh changes nothing about it.
+@Test(arguments: [#""title":{"de":"F"}"#, #""title":"F","coverImageUrl":{"x":1}"#, #""title":"F","focusGifEnabled":[1]"#,
+                  #""title":"F","sources":{"a":1}"#])
+func importSkipsATileWithAnUnreadableValue(_ fields: String) throws {
+    let r = try NuvioImport.parse(Data(#"[{"title":"A","folders":[{\#(fields)},{"title":"G","coverImageUrl":null}]}]"#.utf8))
+    #expect(r.collections.first?.folders.map(\.title) == ["G"])
+    #expect(r.unreadable == ["Kachel unlesbar": 1])
+}
+
+@Test func importSkipsCollectionsWithAnUnreadableTitleOrFolderList() throws {
+    let r = try NuvioImport.parse(Data(#"[{"title":{"a":1},"folders":[]},{"title":"B","folders":{"a":1}},{"title":"C"}]"#.utf8))
+    #expect(r.collections.map(\.title) == ["C"] && r.unreadable == ["Sammlung unlesbar": 2])
+}
+
+/// The user's own cover survives a refresh with an unreadable tile and the good refresh after it.
+@Test func partialRefreshKeepsTheUsersImage() throws {
+    func parse(_ cover: String) throws -> NuvioImportResult {
+        try NuvioImport.parse(Data(#"[{"title":"A","folders":[{"title":"F","coverImageUrl":\#(cover)},{"title":"G"}]}]"#.utf8))
+    }
+    let good = try parse(#""orig.png""#), broken = try parse(#"{"x":1}"#)
+    var folders = good.collections[0].folders
+    var snapshot = good.media(of: good.collections, previous: nil)
+    folders[0].coverImage = "mine.png"
+    for r in [broken, good] {
+        folders = NuvioImport.refreshFolders(folders, fresh: r.collections[0].folders, collection: "A", previous: snapshot)
+        snapshot = r.media(of: r.collections, previous: snapshot)
+        #expect(folders.first { $0.title == "F" }?.coverImage == "mine.png")
+    }
+    // A readable export without the tile forgets it, as before.
+    let without = try NuvioImport.parse(Data(#"[{"title":"A","folders":[{"title":"G"}]}]"#.utf8))
+    #expect(without.media(of: without.collections, previous: snapshot).keys.sorted() == ["A|G"])
+}
+
 // MARK: Manifest
+
+/// A resource whose own lists are all unreadable falls back to the manifest's; an empty list stays an empty list.
+@Test func resourceWithOnlyUnreadableListsUsesTheManifest() throws {
+    func manifest(_ lists: String) throws -> AddonManifest {
+        try JSONDecoder().decode(AddonManifest.self, from: Data(
+            #"{"id":"x","name":"X","types":["movie"],"idPrefixes":["tt"],"resources":[{"name":"stream",\#(lists)}]}"#.utf8))
+    }
+    let m = try manifest(#""types":[null],"idPrefixes":[null]"#)
+    #expect(m.supports("stream", type: "movie", id: "tt1") && !m.supports("stream", type: "movie", id: "kitsu:1"))
+    #expect(try manifest(#""types":[]"#).resources.first?.types == [])
+}
 
 @Test func manifestKeepsReadableTypesAndPrefixes() throws {
     let json = """
@@ -102,4 +145,9 @@ private func series(_ name: String, _ videos: String?) throws -> MetaDetail {
 @Test func sourceListsExpireAfterTenMinutes() {
     #expect(RevalidationPolicy.streams.state(age: 9 * 60) == .stale)
     #expect(RevalidationPolicy.streams.state(age: 10 * 60) == .expired)
+}
+
+/// The visible-tile prefetch may fetch a tile again as soon as its sources have expired, or its badge stays away.
+@Test func visiblePrefetchRemembersATileAsLongAsItsSourcesLast() {
+    #expect(VisiblePrefetchPlan.Limits().doneFor == RevalidationPolicy.streams.usableFor)
 }

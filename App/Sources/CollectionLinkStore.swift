@@ -408,12 +408,12 @@ final class CollectionLinkStore: ObservableObject {
                 model.importNuvio(result: r, refresh: refresh, profile: scope.profile)
             }
             // Only a link can be refreshed, so only a link keeps a snapshot (pasted code needs none).
-            if link != nil { media = NuvioImport.media(of: r.collections) }
+            if link != nil { media = parsedResult.media(of: r.collections, previous: refresh) }
             let collections = r.collections.map { PreviewPack.apply(packIndex, to: $0) }
             probe = ImportSummary.videos(collections)
             let base = ImportSummary.of(collections)
             // Package C (A-2): only what could not be read; other notes stay in the import log.
-            let unread = parsedResult.warnings.filter { $0.key.hasSuffix("unlesbar") }
+            let unread = parsedResult.unreadable
             if !unread.isEmpty { RemoteLog.error("import", "Collections: übersprungen\(ImportSummary.note(unread))") }
             line = { n in var s = base; s.sound = n; return s.line + ImportSummary.note(unread) }
         case .pack(let entries, let skipped):

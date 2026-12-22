@@ -74,6 +74,25 @@ extension KeyedDecodingContainer {
         return lenientString(key).map { [$0] }
     }
 
+    /// Like `lenientStrings`, but nil when the list has entries and none is readable (an empty list stays empty).
+    func lenientStringsIfAny(_ key: Key) -> [String]? {
+        guard let list = lenientStrings(key) else { return nil }
+        if list.isEmpty, let raw = (try? decodeIfPresent([LenientElement<LenientText>].self, forKey: key)) ?? nil, !raw.isEmpty { return nil }
+        return list
+    }
+
+    /// Package C (A-2): the key is there and not null. With a nil from a `lenient…` call: an unreadable value.
+    func hasValue(_ key: Key) -> Bool { contains(key) && (try? decodeNil(forKey: key)) == false }
+
+    /// Throws when one of these keys has a value that is neither text nor number.
+    func requireReadableTexts(_ keys: [Key]) throws {
+        for k in keys where hasValue(k) && lenientString(k) == nil { throw unreadable(k) }
+    }
+
+    func unreadable(_ key: Key) -> DecodingError {
+        .dataCorruptedError(forKey: key, in: self, debugDescription: "unreadable value")
+    }
+
     /// List whose unreadable entries are skipped; `skipped` counts them. nil when the key is missing or no list.
     func lenientList<T: Decodable>(_ type: T.Type, _ key: Key) -> (items: [T], skipped: Int)? {
         guard let list = (try? decodeIfPresent([LenientElement<T>].self, forKey: key)) ?? nil else { return nil }

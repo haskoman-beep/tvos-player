@@ -459,11 +459,11 @@ struct DetailView: View {
     /// Series: the season of the next unwatched episode (§3.2 „Weiter: S2 F5“), else of the last watched one; once,
     /// when the episodes come.
     /// Package C (A-3): episodes that come only with the metadata addon arrive after the season was chosen (from an
-    /// empty list: season 1); then the first season there is takes its place.
+    /// empty list, whose season bar is hidden); then the season is chosen again.
     private func setMetaKeepingSeason(_ m: MetaDetail) {
         let hadSeasons = !seasons.isEmpty
         setMeta(m)
-        if !hadSeasons, seasonChosen, let first = seasons.first, !seasons.contains(season) { season = first }
+        if !hadSeasons, seasonChosen, !seasons.isEmpty { seasonChosen = false; chooseSeasonIfReady() }
     }
 
     private func chooseSeasonIfReady() {

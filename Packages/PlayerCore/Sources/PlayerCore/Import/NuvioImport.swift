@@ -7,6 +7,17 @@ public struct NuvioImportResult: Sendable {
     public var pendingAddonSources: [CatalogSource]
     /// Hinweise mit Anzahl, z. B. `tmdb PERSON übersprungen` oder `Addon-Genre ignoriert`.
     public var warnings: [String: Int] = [:]
+
+    /// Package C (A-2): only the entries that could not be read.
+    public var unreadable: [String: Int] { warnings.filter { $0.key.hasSuffix("unlesbar") } }
+
+    /// Media snapshot for the next refresh. After a partial read the tiles it lacks keep their `previous` entry;
+    /// without it the next good refresh would overwrite the user's own images.
+    public func media(of stored: [MediaCollection], previous: [String: FolderMedia]?) -> [String: FolderMedia] {
+        let new = NuvioImport.media(of: stored)
+        guard !unreadable.isEmpty, let previous else { return new }
+        return previous.merging(new) { _, fresh in fresh }
+    }
 }
 
 /// Liest den Collections-Export von Nuvio (`nuvio-collections-*.json`).
@@ -234,7 +245,9 @@ public enum NuvioImport {
 
     // MARK: Roh-Format (nur die Felder, die wir brauchen; Rest wird ignoriert)
 
-    /// Package C (A-2): read leniently, numbers as text; `unreadable` counts skipped folders (or sources below).
+    // Package C (A-2): numbers count as text. An entry with a value that is there but unreadable is skipped as a whole
+    // and counted (`unreadable`): read half, a refresh would take the missing part for a change and overwrite the
+    // user's tile. Missing and null values stay allowed.
     struct RawCollection: Decodable {
         var id: String?; var title: String?; var folders: [RawFolder]?
         var unreadable = 0
@@ -242,8 +255,10 @@ public enum NuvioImport {
         enum CodingKeys: String, CodingKey { case id, title, folders }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            try c.requireReadableTexts([.id, .title])
             id = c.lenientString(.id); title = c.lenientString(.title)
             let list = c.lenientList(RawFolder.self, .folders)
+            if list == nil, c.hasValue(.folders) { throw c.unreadable(.folders) }
             folders = list?.items; unreadable = list?.skipped ?? 0
         }
     }
@@ -262,12 +277,17 @@ public enum NuvioImport {
         }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            try c.requireReadableTexts([.id, .title, .coverImageUrl, .titleLogoUrl, .heroBackdropUrl, .focusGifUrl,
+                                        .focusVideoUrl, .heroVideoUrl])
             id = c.lenientString(.id); title = c.lenientString(.title)
             coverImageUrl = c.lenientString(.coverImageUrl); titleLogoUrl = c.lenientString(.titleLogoUrl)
             heroBackdropUrl = c.lenientString(.heroBackdropUrl)
             focusGifUrl = c.lenientString(.focusGifUrl); focusGifEnabled = c.lenientBool(.focusGifEnabled)
+            if focusGifEnabled == nil, c.hasValue(.focusGifEnabled) { throw c.unreadable(.focusGifEnabled) }
             focusVideoUrl = c.lenientString(.focusVideoUrl); heroVideoUrl = c.lenientString(.heroVideoUrl)
             let s = c.lenientList(RawSource.self, .sources), old = c.lenientList(RawSource.self, .catalogSources)
+            if s == nil, c.hasValue(.sources) { throw c.unreadable(.sources) }
+            if old == nil, c.hasValue(.catalogSources) { throw c.unreadable(.catalogSources) }
             sources = s?.items; catalogSources = old?.items
             unreadable = (s?.skipped ?? 0) + (old?.skipped ?? 0)
         }
@@ -283,6 +303,8 @@ public enum NuvioImport {
         }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            try c.requireReadableTexts([.id, .name, .title, .provider, .tmdbSourceType, .mediaType, .sortBy, .addonId,
+                                        .catalogId, .type, .genre])
             id = c.lenientString(.id); name = c.lenientString(.name); title = c.lenientString(.title)
             provider = c.lenientString(.provider); tmdbSourceType = c.lenientString(.tmdbSourceType)
             mediaType = c.lenientString(.mediaType); sortBy = c.lenientString(.sortBy)
@@ -290,7 +312,7 @@ public enum NuvioImport {
             traktListId = (try? c.decodeIfPresent(Scalar.self, forKey: .traktListId)) ?? nil
             addonId = c.lenientString(.addonId); catalogId = c.lenientString(.catalogId)
             type = c.lenientString(.type); genre = c.lenientString(.genre)
-            filters = (try? c.decodeIfPresent([String: Scalar].self, forKey: .filters)) ?? nil
+            filters = try c.decodeIfPresent([String: Scalar].self, forKey: .filters)
         }
     }
 
