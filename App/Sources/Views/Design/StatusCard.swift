@@ -25,6 +25,7 @@ struct StatusCard: View {
         let perform: () -> Void
     }
 
+    @Environment(\.theme) private var theme
     let leading: Leading
     let title: String
     var subtitle: String? = nil
@@ -67,7 +68,7 @@ struct StatusCard: View {
         }
         .padding(Theme.Space.m)
         .frame(maxWidth: Theme.Layout.contentMaxWidth, alignment: .leading)
-        .background(Theme.Palette.row, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .background(theme.color.row, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
     }
 
     @ViewBuilder private var leadingMark: some View {

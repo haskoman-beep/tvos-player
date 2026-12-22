@@ -1021,7 +1021,7 @@ struct DetailView: View {
         let art = titleArt
         VStack(alignment: centred ? .center : .leading, spacing: Theme.Space.l) {
             titleView(art, spec: spec)
-                .animation(.easeOut(duration: 0.25), value: art)
+                .animation(theme.motion.gated(.easeOut(duration: 0.25)), value: art)
             // Wave F-n: the title's poster left of the info block, exactly as tall as it (PlayerCore `DetailPage`).
             HStack(alignment: .top, spacing: CGFloat(DetailPage.posterGap)) {
                 if art.showsPoster, let size = DetailPage.posterSize(blockHeight: Double(infoHeight), bottomInset: overview.isEmpty ? 0 : Double(FocusHighlightMetrics.verticalPadding)) {
@@ -1034,7 +1034,7 @@ struct DetailView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
                         guard DetailPage.shouldUpdate(measured: Double(h), stored: Double(infoHeight)) else { return }
                         // Review M2: animated, so the poster fades in and resizes smoothly.
-                        withAnimation(.easeOut(duration: 0.2)) { infoHeight = h }
+                        withAnimation(theme.motion.gated(.easeOut(duration: 0.2))) { infoHeight = h }
                     }
             }
             actions

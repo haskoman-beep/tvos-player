@@ -273,8 +273,6 @@ private func leafCount(_ v: JSONValue) -> Int {
     #expect(LookMetrics.focusScale(.kraeftig) == 1.12)
 
     #expect(LookCorners.allCases.map(LookMetrics.cornerRadius) == [0, 8, 14, 26])
-    #expect(LookCorners.allCases.map(LookMetrics.rowRadius) == [4, 12, 18, 30])
-    #expect(LookCorners.allCases.map(LookMetrics.panelRadius) == [8, 16, 22, 34])
 
     #expect(LookMetrics.rowSpacing(.eng) == LookSpacing(card: 16, row: 36))
     #expect(LookMetrics.rowSpacing(.normal) == LookSpacing(card: 24, row: 48))

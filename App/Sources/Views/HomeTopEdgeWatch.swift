@@ -368,7 +368,7 @@ import PlayerCore
         let scroll = HomeTopRules.shouldScrollToTop(atTop: true, offset: before, barOnScreen: bar.onScreen,
                                                     navigation: navigation)
         if scroll, let scrollToTop {
-            withAnimation(.easeOut(duration: 0.2)) { scrollToTop() }
+            withAnimation(.easeOut(duration: 0.2)) { scrollToTop() }   // motion-ok: focus scroll
         }
         guard !loggedArrival || scroll || (navigation == .top && !bar.onScreen),
               throttle.allow("arrived", now: Self.now) else { return }

@@ -6,6 +6,7 @@ import PlayerCore
 /// Welle C-d / F-a: Unterseite „Gerätecheck“ (wave S: Bild & Ton › Prüfen, was System) („Apple TV richtig eingestellt?“) und eine feste Tabelle,
 /// was wie abgespielt wird. Liest nur Systemwerte, ändert nichts.
 struct DeviceCheckPage: View {
+    @Environment(AppModel.self) private var model
     @State private var check: DeviceCheck?
 
     private let tint = SettingsCategory.picture.tint
@@ -24,7 +25,7 @@ struct DeviceCheckPage: View {
                 }
             }
             SettingsSection("Was spielt wie") {
-                ForEach(Self.formats, id: \.0) { f in
+                ForEach(Self.formats(model.device.audioShaping, fel: model.device.displayMode.foldsDolbyVisionFEL), id: \.0) { f in
                     SettingsInfoRow(symbol: "play.rectangle", tint: tint, title: f.0, detail: f.1, detailAlwaysVisible: true)
                 }
             }
@@ -47,17 +48,21 @@ struct DeviceCheckPage: View {
         }
     }
 
-    /// Stand AetherEngine 7.71.2 mit unseren Ladeoptionen (Tonbrücke „surroundCompat“, Engine stellt den Bildmodus).
-    static let formats: [(String, String)] = [
-        ("Dolby Vision Profil 5 / 8.1", "nativ als Dolby Vision"),
-        ("Dolby Vision Profil 7 (UHD-Remux)", "live in Profil 8.1 umgewandelt: MEL verlustfrei, bei FEL wird die Zusatzschicht mit angewendet"),
-        ("HDR10 / HDR10+ / HLG", "nativ; HDR nur, wenn der Fernseher HDR meldet"),
-        ("HEVC / H.264", "nativ über den Hardware-Dekoder"),
-        ("AV1", "Software-Dekoder auf jedem Apple TV: 4K-AV1 kann ruckeln, darum sortiert die Quellenliste es nach hinten"),
-        ("Dolby Digital / Dolby Digital Plus / Atmos (DD+)", "unverändert durchgereicht; Atmos geht als Dolby MAT 2.0 an HDMI"),
-        ("TrueHD / DTS / DTS-HD MA", "in Dolby Digital Plus 5.1 umgewandelt (768 kbit/s), 7.1 wird 5.1; Atmos-/DTS:X-Höhen fallen weg"),
-        ("AAC / FLAC", "unverändert; Stereo-Quellen anderer Formate werden verlustfrei als FLAC gebrückt"),
-    ]
+    /// Stand AetherEngine 7.71.2 mit unseren Ladeoptionen (Engine stellt den Bildmodus); Ton- und FEL-Zeile folgen den Einstellungen.
+    static func formats(_ audio: AudioShapingSettings, fel: Bool) -> [(String, String)] {
+        let path = AudioPathInfo(audio)
+        return [
+            ("Dolby Vision Profil 5 / 8.1", "nativ als Dolby Vision"),
+            ("Dolby Vision Profil 7 (UHD-Remux)", "live in Profil 8.1 umgewandelt: MEL verlustfrei, bei FEL "
+                + (fel ? "wird die Zusatzschicht mit angewendet" : "nur das Grundbild (Einrechnen ist aus)")),
+            ("HDR10 / HDR10+ / HLG", "nativ; HDR nur, wenn der Fernseher HDR meldet"),
+            ("HEVC / H.264", "nativ über den Hardware-Dekoder"),
+            ("AV1", "Software-Dekoder auf jedem Apple TV: 4K-AV1 kann ruckeln, darum sortiert die Quellenliste es nach hinten"),
+            ("Dolby Digital / Dolby Digital Plus / Atmos (DD+)", path.dolby),
+            ("TrueHD / DTS / DTS-HD MA", path.lossless),
+            ("AAC / FLAC", path.other),
+        ]
+    }
 }
 
 /// Abgelesene Systemwerte, einmal beim Öffnen.

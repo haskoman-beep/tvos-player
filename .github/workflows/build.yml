@@ -99,16 +99,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BEFORE: ${{ github.event.before }}
+          # Against main, not the push before: that run may have been cancelled before it tested the seal code.
         run: |
           run=true
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/main ] && [ "$GITHUB_REF" != refs/heads/integ ] \
              && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
-            if files=$(gh api "repos/$GH_REPO/compare/$BEFORE...$GITHUB_SHA" --paginate --jq '.files[].filename'); then
-              if ! printf '%s\n' "$files" | grep -q -E '^(Packages/PlayerCore/Sources/PlayerCore/Phone/|Packages/PlayerCore/Tests/PlayerCoreTests/PhoneSeal|Packages/PlayerCore/Package\.swift|tools/phone_seal_test\.mjs|\.github/workflows/)'; then
+            if files=$(gh api "repos/$GH_REPO/compare/main...$GITHUB_SHA" --jq '.files[].filename'); then
+              # The API lists at most 300 files; a full list may be cut, so it counts as changed.
+              if [ "$(grep -c . <<< "$files")" -lt 300 ] && ! printf '%s\n' "$files" | grep -q -E '^(Packages/PlayerCore/Sources/PlayerCore/Phone/|Packages/PlayerCore/Tests/PlayerCoreTests/PhoneSeal|Packages/PlayerCore/Package\.swift|tools/phone_seal_test\.mjs|\.github/workflows/)'; then
                 run=false
               fi
             else
-              echo "::warning title=Seal::compare $BEFORE...$GITHUB_SHA failed, running the seal tests"
+              echo "::warning title=Seal::compare main...$GITHUB_SHA failed, running the seal tests"
             fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"

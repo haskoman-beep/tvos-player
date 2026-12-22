@@ -483,6 +483,7 @@ final class ArrowHoldRecognizer: UIGestureRecognizer {
 /// Vorschaukarte über der Zeitleiste: Bild (falls die Quelle Standbilder liefert), Zielzeit und Abstand.
 struct ScrubPreviewCard: View {
     @ObservedObject var controller: ScrubController
+    @Environment(\.theme) private var theme
     let duration: Double
     let current: Double
 
@@ -529,7 +530,7 @@ struct ScrubPreviewCard: View {
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.15), value: controller.isActive)
+        .animation(theme.motion.gated(.easeInOut(duration: 0.15)), value: controller.isActive)
     }
 }
 

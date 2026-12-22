@@ -42,6 +42,7 @@ struct HeroInfo: View {
     @Environment(AppModel.self) var model
     let item: MetaPreview
     let style: HeroInfoStyle
+    @Environment(\.theme) private var theme
     @State private var details: HeroDetails?
     @State private var detailsID: String?
 
@@ -74,8 +75,8 @@ struct HeroInfo: View {
         // the 0.3 s hero crossfade. Same look: the parts do not overlap, so their shadows only meet in the gaps.
         .compositingGroup()
         .shadow(color: .black.opacity(0.6), radius: 8)
-        .animation(.easeInOut(duration: 0.3), value: item.id)
-        .animation(.easeInOut(duration: 0.3), value: detailsID)
+        .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: item.id)
+        .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: detailsID)
         // Task 3.1: a new profile scope (language, addon set) loads the details again.
         .task(id: "\(item.id)|\(model.scopes.current.epoch)") { await load() }
     }

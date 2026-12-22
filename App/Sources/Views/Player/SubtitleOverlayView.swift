@@ -24,6 +24,7 @@ struct SubtitleOverlayView: View {
 
     /// Wave U: size, outline, margin and background come from the profile (`SubtitleStyle`, default = the old
     /// fixed look: font 48, outline 2.5, 70 pt margin, soft shadow). HDR/DV sources use the HDR brightness.
+    @Environment(\.theme) private var theme
     @Environment(\.subtitleStyle) private var style
     /// Ersatz für die Höhe der Steuerleiste, solange noch keine Messung da ist (Schätzwert 272 pt).
     static let fallbackControlsInset: CGFloat = 272
@@ -66,8 +67,8 @@ struct SubtitleOverlayView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            .animation(.easeInOut(duration: 0.22), value: controlsInset)
-            .animation(.easeInOut(duration: 0.22), value: look.bottomMargin)
+            .animation(theme.motion.gated(.easeInOut(duration: 0.22)), value: controlsInset)
+            .animation(theme.motion.gated(.easeInOut(duration: 0.22)), value: look.bottomMargin)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

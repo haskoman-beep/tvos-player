@@ -621,6 +621,7 @@ struct RemoteImage: View {
     /// Build 8 (poster): decode at the drawn size exactly instead of the next size step (poster tiles, see
     /// `ImageTarget.init(points:stepped:)`).
     var exactSize = false
+    @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var displayScale
     /// Build 8: upper bound of the decode scale (grid page posters, `GridImageScale`); nil = the screen scale.
     @Environment(\.imageDecodeScaleCap) private var decodeScaleCap
@@ -738,7 +739,7 @@ struct RemoteImage: View {
             if img == nil && keep && image != nil {
                 // S2: keep the previous picture; `onFailure` moves the tile on to its next address.
             } else {
-                withAnimation(.easeOut(duration: 0.2)) { image = img; loadedURL = s; loadedBlur = blur }
+                withAnimation(theme.motion.gated(.easeOut(duration: 0.2))) { image = img; loadedURL = s; loadedBlur = blur }
             }
             if let img {
                 shownURL = s
@@ -792,6 +793,7 @@ struct AnimatedImageView: UIViewRepresentable {
 struct FocusGIF: View {
     let url: String
     let focused: Bool
+    @Environment(\.theme) private var theme
     @State private var image: UIImage?
     /// Fehlgeschlagene Adressen nur einmal je Start loggen.
     @MainActor private static var logged = Set<String>()
@@ -814,7 +816,7 @@ struct FocusGIF: View {
             if let img, Self.logged.insert("ok|" + url).inserted {
                 RemoteLog.info("bilder", "Fokus-GIF spielt (\(img.images?.count ?? 1) Bilder, \(u.lastPathComponent))")
             }
-            withAnimation(.easeOut(duration: 0.2)) { image = img }
+            withAnimation(theme.motion.gated(.easeOut(duration: 0.2))) { image = img }
         }
     }
 }

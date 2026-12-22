@@ -30,6 +30,7 @@ extension AetherBackend {
 /// Ladeanzeige im Player: während des Starts Kreisel plus aktueller Schritt („Spuren werden gelesen 38 %“),
 /// beim Springen/Nachpuffern nur der Kreisel (wie bisher).
 struct PlayerLoadingSteps<E: PlaybackEngine>: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var engine: E
 
     var body: some View {
@@ -49,7 +50,7 @@ struct PlayerLoadingSteps<E: PlaybackEngine>: View {
             .padding(.horizontal, 48).padding(.vertical, OverlayCardMetrics.padding)
             .overlayCard()   // Task 5.4
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeInOut(duration: 0.2), value: line)
+            .animation(theme.motion.gated(.easeInOut(duration: 0.2)), value: line)
             .onChange(of: line, initial: true) { _, l in RemoteLog.info("player", "Start: \(l.text)\(l.percent.map { " \($0) %" } ?? "")") }
         } else if engine.isLoading {
             ProgressView().scaleEffect(2)

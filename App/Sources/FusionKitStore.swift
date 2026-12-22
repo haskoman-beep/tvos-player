@@ -121,6 +121,8 @@ final class FusionKitStore: ObservableObject {
 
     func removeSource(_ id: String) {
         change { $0.removeSource(id) }
+        inflight.removeValue(forKey: id)?.cancel()   // else the running load would bring content and file back
+        loading.remove(id)
         contents[id] = nil; errors[id] = nil
         disk.remove(contentFile(id))
         pasteDisk.remove(contentFile(id))
@@ -274,6 +276,7 @@ final class FusionKitStore: ObservableObject {
         inflight[src.id] = task
         loading.insert(src.id)
         await task.value
+        guard inflight[src.id] == task else { return }   // removed, or added again and loading anew
         inflight[src.id] = nil
         loading.remove(src.id)
     }
@@ -283,12 +286,14 @@ final class FusionKitStore: ObservableObject {
             let data = try await URLSessionFetcher().data(from: url)
             let key = src.id, title = src.title
             let c = try await Task.detached { try FusionImport.parse(data, sourceKey: key, title: title) }.value
+            guard !Task.isCancelled else { return }
             contents[src.id] = c
             errors[src.id] = nil
             try? disk.write(contentFile(src.id), data)
             let w = c.warnings.sorted { $0.key < $1.key }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", ")
             RemoteLog.info("kit", "\(src.title): \(c.rows.count) Reihen" + (w.isEmpty ? "" : " · \(w)"))
         } catch {
+            guard !Task.isCancelled else { return }
             // Netz weg oder Datei kaputt: alter Stand von der Platte, wie beim Katalog.
             if contents[src.id] == nil, let c = cached(src) { contents[src.id] = c }
             let old = contents[src.id] != nil

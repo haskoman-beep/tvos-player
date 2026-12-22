@@ -28,6 +28,8 @@ extension EnvironmentValues {
 @MainActor
 final class PauseCardState: ObservableObject {
     @Published private(set) var isVisible = false
+    /// Set by the layer from the theme („Bewegung“).
+    var motion = ThemeValues.standard.motion
     private var rule = PauseCardRule()
     private var lastBlock: String?
 
@@ -44,7 +46,7 @@ final class PauseCardState: ObservableObject {
         if isPlaying { lastBlock = nil }
         let v = rule.isVisible(now: now, blocked: blockReason != nil)
         if v != isVisible {
-            withAnimation(.easeInOut(duration: 0.35)) { isVisible = v }
+            withAnimation(motion.gated(.easeInOut(duration: 0.35))) { isVisible = v }
             RemoteLog.info("player", v ? "Pausenkarte an" : "Pausenkarte aus")
         }
     }
@@ -52,7 +54,7 @@ final class PauseCardState: ObservableObject {
     /// Any key, swipe or click hides the card.
     func noteInput() {
         rule.noteInput(now: now)
-        if isVisible { withAnimation(.easeOut(duration: 0.2)) { isVisible = false } }
+        if isVisible { withAnimation(motion.gated(.easeOut(duration: 0.2))) { isVisible = false } }
     }
 
     /// Menu while the card is visible only closes the card. Returns true when it did.
@@ -74,6 +76,7 @@ struct PlayerPauseCardLayer<E: PlaybackEngine>: View {
     /// Why the card must not show now (nil = free); read on every check.
     let blockReason: String?
     @Environment(\.pauseCardAccessory) private var accessory
+    @Environment(\.theme) private var theme
     @State private var logoFailed = false
     private let timer = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
@@ -85,6 +88,7 @@ struct PlayerPauseCardLayer<E: PlaybackEngine>: View {
         }
         .allowsHitTesting(false)
         .onReceive(timer) { _ in
+            state.motion = theme.motion
             state.evaluate(isPlaying: engine.isPlaying, blockReason: content == nil ? "keine Daten" : blockReason)
         }
     }

@@ -66,6 +66,12 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   Dolby Digital Plus 5.1 by default, and MDBList lists cannot be imported.
 
 ### Fixed
+- The system setting "reduce transparency" now also makes settings rows, buttons and cast tiles opaque, and
+  „Bewegung: Aus“ (motion: off) and "reduce motion" also stop the fades that kept a fixed length.
+- Device check, „Was spielt wie“ (what plays how): the sound rows follow your sound settings (receiver, always stereo,
+  sound shaping) instead of always naming Dolby Digital Plus. Long help texts in the settings are no longer cut off,
+  and three outdated ones are corrected.
+- Removing a rows kit while it is still loading no longer brings its content back.
 - Home page: back from a detail page, the hero no longer jumps to the slideshow and back; entering the rows on another
   card no longer shows the previous card first.
 - Pictures: a hero backdrop that does not load is replaced by the poster instead of leaving the previous title's

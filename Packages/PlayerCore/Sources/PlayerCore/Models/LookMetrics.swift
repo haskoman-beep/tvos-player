@@ -57,11 +57,6 @@ public enum LookMetrics {
         }
     }
 
-    /// Radius of a row surface (+4).
-    public static func rowRadius(_ c: LookCorners) -> CGFloat { cornerRadius(c) + 4 }
-    /// Radius of a panel (+8).
-    public static func panelRadius(_ c: LookCorners) -> CGFloat { cornerRadius(c) + 8 }
-
     public static func rowSpacing(_ s: LookRowSpacing) -> LookSpacing {
         switch s {
         case .eng: LookSpacing(card: 16, row: 36)

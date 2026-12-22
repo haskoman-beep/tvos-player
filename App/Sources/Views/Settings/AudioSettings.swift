@@ -107,7 +107,7 @@ struct DisplayModeSettingsRows: View {
                               detail: "Nur einschalten, wenn Dolby Vision trotz passendem Fernseher nicht erkannt wird. Normalerweise meldet tvOS das selbst.",
                               reserveDetailSpace: false, isOn: model.deviceBinding(\.displayMode.panelPresentsDolbyVision))
             SettingsToggleRow(symbol: "square.3.layers.3d", tint: tint, title: "Dolby Vision FEL einrechnen",
-                              detail: "Wirkt erst, wenn die Engine mit der FEL-Erweiterung gebaut ist; sonst ohne Wirkung.",
+                              detail: "Rechnet bei UHD-Remuxen (Profil 7) die Zusatzschicht ins Bild ein. Aus: nur das Grundbild, dafür starten und springen solche Filme schneller.",
                               reserveDetailSpace: false, isOn: model.deviceBinding(\.displayMode.foldsDolbyVisionFEL))
         }
     }

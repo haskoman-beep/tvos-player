@@ -191,6 +191,11 @@ struct ThemeValues: Equatable {
         /// Animation of a focus change (`nil` when motion is off).
         var focusAnimation: Animation? { focus > 0 ? .easeOut(duration: focus) : nil }
         var pressAnimation: Animation? { press > 0 ? .easeOut(duration: press) : nil }
+        /// Off for „Bewegung: Aus“ and the system's "reduce motion".
+        var isOn: Bool { fade > 0 }
+        /// A view's own animation, `nil` when motion is off. Every fixed duration goes through this
+        /// (`tools/check_tokens.sh`).
+        func gated(_ animation: Animation) -> Animation? { isOn ? animation : nil }
     }
 
     /// Today's values, taken from the `Theme` constants (so both stay equal by construction).

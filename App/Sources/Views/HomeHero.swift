@@ -649,7 +649,7 @@ struct HeroButtons: View {
                             .frame(width: 12, height: 12)
                     }
                 }
-                .animation(.easeInOut(duration: 0.3), value: slides.index)
+                .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: slides.index)
             }
         }
         .padding(.leading, leading)

@@ -465,6 +465,7 @@ struct FocusVideo: View {
     let tile: String
     let focused: Bool
     let sound: Bool
+    @Environment(\.theme) private var theme
     @State private var owner = UUID()
     @State private var playing = false
     @State private var ready = false
@@ -477,7 +478,7 @@ struct FocusVideo: View {
         ZStack {
             if focused && playing {
                 FocusVideoLayer(owner: owner) {
-                    withAnimation(.easeOut(duration: 0.2)) { ready = true }
+                    withAnimation(theme.motion.gated(.easeOut(duration: 0.2))) { ready = true }
                     FocusVideoPlayer.shared.layerReady(owner: owner)
                 }
                 .opacity(ready ? 1 : 0)

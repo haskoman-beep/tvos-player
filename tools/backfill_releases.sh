@@ -8,7 +8,7 @@
 #   from before the version history existed (CI runs 144, 149, 156, 162).
 #   Use it also when the CI job could not create a release (it prints the command with the run id).
 # Needs: gh (logged in with write access to the repo), git, unzip. Run it from a checkout of the repo.
-# If a run's artifact has expired (CI keeps it 14 days), the release is created without the IPA.
+# If a run's artifact has expired (CI keeps it 7 days), the release is created without the IPA.
 # Existing releases are left alone.
 set -euo pipefail
 

@@ -120,16 +120,10 @@ class ReceiverTests(unittest.TestCase):
         h["X-Player-Time"] = "jetzt"
         self.assertEqual(self.post("/log", BODY, h).status, 401)
 
-    def test_v1_is_accepted_and_noted_once(self):
-        for _ in range(2):
-            sig = hmac.new(SECRET.encode(), BODY, hashlib.sha256).hexdigest()
-            self.assertEqual(self.post("/log", BODY, {"X-Player-Sig": sig}).status, 200)
-        self.assertEqual(self.logged().count("hallo"), 2)
-        self.assertEqual(len(self.warnings), 1)
-        self.assertIn("v1-Sender", self.warnings[0])
-
-    def test_v1_with_wrong_signature_is_rejected(self):
-        self.assertEqual(self.post("/log", BODY, {"X-Player-Sig": "00" * 32}).status, 401)
+    def test_v1_without_a_time_is_rejected(self):
+        sig = hmac.new(SECRET.encode(), BODY, hashlib.sha256).hexdigest()
+        self.assertEqual(self.post("/log", BODY, {"X-Player-Sig": sig}).status, 401)
+        self.assertEqual(self.logged(), "")
 
 
 class RetentionTests(unittest.TestCase):

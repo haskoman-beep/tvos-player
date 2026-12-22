@@ -69,7 +69,7 @@ struct SettingsRowLabel: View {
                     }
                 }
             }
-            .animation(.easeOut(duration: Theme.Focus.duration), value: detailShown)
+            .animation(theme.motion.focusAnimation, value: detailShown)
             Spacer(minLength: Theme.Space.m)
             if marked {
                 // On the focused (white) row a white accent would vanish, so it is drawn dark there (as the mark).
@@ -91,7 +91,7 @@ struct SettingsRowLabel: View {
     }
 
     private func detailText(_ text: String) -> some View {
-        Text(text).textRoleInRow(.rowDetail).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        Text(text).textRoleInRow(.rowDetail).lineLimit(4).fixedSize(horizontal: false, vertical: true)
     }
 }
 

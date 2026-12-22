@@ -309,7 +309,7 @@ struct HomeView: View {
             focusTarget.request(.row(target.id))
             dropRescueTargetOnMove()
             if let scroll = topWatch.scrollToRow {
-                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll(target.id) } }
+                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll(target.id) } }   // motion-ok: focus scroll
             }
         case .actionButton:
             // Review N2: the button claims `.add` when the lazy list builds it after the scroll; no heading check of
@@ -320,14 +320,14 @@ struct HomeView: View {
             focusTarget.request(.add)
             dropRescueTargetOnMove()
             if let scroll = topWatch.scrollToActionButton {
-                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll() } }
+                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll() } }   // motion-ok: focus scroll
             }
         case .heroButtons:
             // Review M2: no heading check of the first row may scroll against the way to the top.
             topWatch.headingChecks?.cancel()
             topWatch.headingChecks = nil
             headingRow = nil
-            if let top = topWatch.scrollToTop { withAnimation(.easeOut(duration: 0.2)) { top() } }
+            if let top = topWatch.scrollToTop { withAnimation(.easeOut(duration: 0.2)) { top() } }   // motion-ok: focus scroll
             focus.requestHeroFocus()
         }
     }
@@ -359,7 +359,7 @@ struct HomeView: View {
         let owned = !inPlace && topWatch.focusScrollOwns(row: id)
         if !inPlace, !owned {
             DispatchQueue.main.async {
-                withAnimation(.easeOut(duration: 0.25)) { scroll(id) }
+                withAnimation(.easeOut(duration: 0.25)) { scroll(id) }   // motion-ok: focus scroll
             }
         }
         let title = model.homeRowTitle(row.content)
@@ -397,7 +397,7 @@ struct HomeView: View {
                     }
                     continue
                 }
-                withAnimation(.easeOut(duration: 0.2)) { scroll(id) }
+                withAnimation(.easeOut(duration: 0.2)) { scroll(id) }   // motion-ok: focus scroll
                 try? await Task.sleep(for: .milliseconds(HeadingSnap.afterSnapMs))
                 guard !Task.isCancelled else { return }
                 RemoteLog.info("nav", HeadingSnap.snapLine(title: title, ms: at, before: before,
@@ -498,7 +498,7 @@ struct HomeView: View {
         RemoteLog.info("fokus", "Kontextmenü: Ziel \(name)")
         if case .row(let id) = target, let scroll = topWatch.scrollToRow {
             // The row may sit outside the built part of the lazy list (moved to the top): scroll there first.
-            DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll(id) } }
+            DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll(id) } }   // motion-ok: focus scroll
         }
     }
 }

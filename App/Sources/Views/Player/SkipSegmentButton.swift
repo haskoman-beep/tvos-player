@@ -270,6 +270,7 @@ final class SkipSegmentController: ObservableObject {
 /// once, any other key stops the countdown. Also hosts the hint „Szene nach dem Abspann“ and the card after a movie.
 struct SkipSegmentButton<E: PlaybackEngine>: View {
     @ObservedObject var controller: SkipSegmentController
+    @Environment(\.theme) private var theme
     let engine: E
     var lookup: (@MainActor () async -> IntroDBQuery?)?
     /// Vor dem Sprung: gesammelten ±10-s-Sprung in PlayerControls verwerfen. false = Sprung gerade gesperrt
@@ -336,9 +337,9 @@ struct SkipSegmentButton<E: PlaybackEngine>: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: controller.prompt)
-        .animation(.easeInOut(duration: 0.3), value: controller.postPlayVisible)
-        .animation(.easeInOut(duration: 0.3), value: controller.sceneHint)
+        .animation(theme.motion.gated(.easeInOut(duration: 0.25)), value: controller.prompt)
+        .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: controller.postPlayVisible)
+        .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: controller.sceneHint)
         // IntroDB einmal je Wiedergabe; daneben zweimal je Sekunde Kapitel/Position übernehmen.
         .task { await controller.lookup(lookup) }
         // Restarted when an input changes (a plain `.task` would keep the values of its first run).
@@ -357,6 +358,7 @@ struct SkipSegmentButton<E: PlaybackEngine>: View {
 
 /// Wave P-a: countdown ring before an automatic jump (full = 5 s left).
 private struct SkipCountdownRing: View {
+    @Environment(\.theme) private var theme
     let fraction: Double
 
     var body: some View {
@@ -365,7 +367,7 @@ private struct SkipCountdownRing: View {
             Circle().trim(from: 0, to: max(0, min(1, fraction)))
                 .stroke(style: StrokeStyle(lineWidth: 5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 0.5), value: fraction)
+                .animation(theme.motion.gated(.linear(duration: 0.5)), value: fraction)
         }
         .frame(width: 34, height: 34)
     }

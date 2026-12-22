@@ -544,7 +544,7 @@ struct SideRowLabel: View {
 
     static var chipStyle: ThemeRowButtonStyle {
         ThemeRowButtonStyle(minHeight: 0, maxWidth: 260, maxFocusGrowth: Theme.Focus.rowMaxGrowth,
-                            restFill: Theme.Palette.row, verticalPadding: Theme.Space.xs)
+                            verticalPadding: Theme.Space.xs)
     }
 
     var body: some View {

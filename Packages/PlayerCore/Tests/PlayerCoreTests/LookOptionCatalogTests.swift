@@ -24,7 +24,7 @@ private func lookValueKeys() throws -> [String: Set<String>] {
     let accent = try #require(LookOptionCatalog.entry("accent"))
     #expect(accent.label == "Akzentfarbe")
     #expect(accent.group == "Farbe")
-    #expect(accent.help == "Markiert Gewähltes und den Hauptknopf. Der Fokus selbst bleibt weiß.")
+    #expect(accent.help == "Markiert Gewähltes. Hauptknopf und Fokus bleiben weiß.")
     #expect(accent.choices.first?.label == "Champagner")
     #expect(accent.availableFrom == .b4)
     #expect(LookOptionCatalog.entry("layout")?.availableFrom == .b5b)

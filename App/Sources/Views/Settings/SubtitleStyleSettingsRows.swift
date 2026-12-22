@@ -84,6 +84,7 @@ struct SubtitleStylePreview: View {
     let style: SubtitleStyle
     var hdr = false
 
+    @Environment(\.theme) private var theme
     private static let frame = CGSize(width: 1920, height: 1080)
     private static let tileWidth: CGFloat = 440
     private static let sample = [SubtitleTextPart(text: "Wir müssen los, bevor es dunkel wird.\nIch hole nur noch schnell die Jacke.")]
@@ -112,8 +113,8 @@ struct SubtitleStylePreview: View {
             .scaleEffect(scale, anchor: .topLeading)
             .frame(width: Self.frame.width * scale, height: Self.frame.height * scale, alignment: .topLeading)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .animation(.easeInOut(duration: 0.2), value: style)
-            .animation(.easeInOut(duration: 0.2), value: hdr)
+            .animation(theme.motion.gated(.easeInOut(duration: 0.2)), value: style)
+            .animation(theme.motion.gated(.easeInOut(duration: 0.2)), value: hdr)
             Text(title).textRole(.rowDetail)
         }
     }

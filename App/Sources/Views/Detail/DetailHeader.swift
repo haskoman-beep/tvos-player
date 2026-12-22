@@ -25,12 +25,13 @@ enum FocusHighlightMetrics {
 /// Dezente Fokusanzeige für Text-Knöpfe (`.buttonStyle(.plain)`).
 struct FocusHighlight<C: View>: View {
     @Environment(\.isFocused) private var focused
+    @Environment(\.theme) private var theme
     @ViewBuilder let content: C
     var body: some View {
         content
             .padding(.horizontal, FocusHighlightMetrics.horizontalPadding).padding(.vertical, FocusHighlightMetrics.verticalPadding)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(focused ? 0.14 : 0)))
-            .animation(.easeOut(duration: 0.15), value: focused)
+            .animation(theme.motion.gated(.easeOut(duration: 0.15)), value: focused)
     }
 }
 

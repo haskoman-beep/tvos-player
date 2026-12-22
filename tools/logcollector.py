@@ -10,7 +10,8 @@ Protocol v2: before sending, the app posts /hello with X-Player-Nonce (32 hex); 
 with X-Receiver-Proof = HMAC(secret, "receiver:" + nonce). The app then posts /log on the same connection with
 X-Player-Time (unix seconds) and X-Player-Sig = HMAC(secret, time + "\n" + body). Times more than 300 s off and a
 (time, signature) pair already seen in the last 10 minutes are rejected (401).
-Protocol v1 (X-Player-Sig = HMAC(secret, body), no time) is still accepted, noted once per run ("v1-Sender").
+Protocol v1 (X-Player-Sig = HMAC(secret, body), no time) could be replayed and is rejected; the app sends v2 since
+2026-12-08.
 Log files older than 14 days are deleted at start and once a day. The secret is read from the environment
 variable PLAYERLOG_SECRET or from a file given with --secret-file PATH; it is never stored in this script.
 
@@ -110,7 +111,6 @@ def make_handler(secret, log_dir, warn=warn_stderr, clock=time.time, allow=None)
     refused = set()
     refused_lock = threading.Lock()
     replay = ReplayGuard()
-    v1_noted = threading.Event()
 
     class H(BaseHTTPRequestHandler):
         timeout = 10  # seconds per socket operation; idle connections do not hold a thread forever
@@ -138,14 +138,7 @@ def make_handler(secret, log_dir, warn=warn_stderr, clock=time.time, allow=None)
             got = (self.headers.get(SIG_HEADER) or "").strip().lower().encode("latin-1", "replace")
             stamp = self.headers.get(TIME_HEADER)
             if stamp is None:
-                want = hmac.new(key, body, hashlib.sha256).hexdigest().encode("ascii")
-                if not hmac.compare_digest(want, got):
-                    return False
-                if not v1_noted.is_set():
-                    v1_noted.set()
-                    warn("logcollector: v1-Sender (signature without timestamp) accepted; "
-                         "update the app to protocol v2")
-                return True
+                return False
             stamp = stamp.strip()
             if not (stamp.isascii() and stamp.isdigit()) or len(stamp) > 12:
                 return False

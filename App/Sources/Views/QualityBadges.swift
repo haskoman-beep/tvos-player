@@ -15,6 +15,7 @@ struct PosterQualityBadges: View {
     /// Task 5.1: on a landscape card (no band below): always at the top trailing corner, never on the picture's
     /// bottom edge (where the title and scrim sit).
     var landscape = false
+    @Environment(\.theme) private var theme
     @State private var best: BestQuality?
     /// Wave F-k R1: row of this tile for the visible-tile prefetch; whether the card is on screen.
     @Environment(\.prefetchRow) private var prefetchRow
@@ -63,7 +64,7 @@ struct PosterQualityBadges: View {
             // S3: cheap test (no progress search per tile on screen), same answer as `streamCacheKey(for:) == id`.
             // P3: one batch of IDs per pass; at most one of them is this tile's key.
             guard placement != .off, let id = QualityBadgeCache.shared.match(ids, for: item, model: model) else { return }
-            withAnimation(.easeOut(duration: 0.2)) { best = QualityBadgeCache.shared.best(id: id, model: model) }
+            withAnimation(theme.motion.gated(.easeOut(duration: 0.2))) { best = QualityBadgeCache.shared.best(id: id, model: model) }
         }
         // Wave F-k R1: on screen (≥ half of the card inside the screen, both scroll views applied) → quiet source
         // prefetch, so the badge appears without focus. Fades in like above, in place (overlay, no layout change).

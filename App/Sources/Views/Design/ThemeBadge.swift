@@ -130,7 +130,7 @@ struct ThemeBadge: View {
         if onImage { return Theme.Palette.badgeOnImage }
         // Auf der weißen Fokuszeile deckend in Zustandsfarbe mit dunkler Schrift (Tönung wäre dort kaum sichtbar).
         if surface == .focusedRow { return tone?.color ?? Theme.Palette.badgeFillOnFocus }
-        return tone.map { $0.color.opacity(0.22) } ?? Theme.Palette.badgeFill
+        return tone.map { $0.color.opacity(0.22) } ?? theme.color.badgeFill
     }
 
     private var accessibilityText: String {

@@ -358,8 +358,8 @@ struct ThemeRowButtonStyle: ButtonStyle {
     /// Höchstes Wachsen beim Fokus je Seite (Punkte); nil = immer `Theme.Focus.scale`. Für hohe Zeilen, die sonst
     /// beim Anheben die Nachbarzeile überdecken (Quellenliste, Welle F-i).
     var maxFocusGrowth: CGFloat? = nil
-    /// Fläche in Ruhe (Standard `bg.row`); Listen auf dunklem Grund (Spur-Panel, Welle F-h2) nehmen `.clear`.
-    var restFill: Color = Theme.Palette.row
+    /// Fläche in Ruhe (nil = `bg.row` des Laufzeit-Themes, deckend bei „Transparenz reduzieren“); Listen auf dunklem Grund (Spur-Panel, Welle F-h2) nehmen `.clear`.
+    var restFill: Color? = nil
     /// Innenrand oben/unten (Standard `Space.s`); einzeilige Listenzeilen nehmen `Space.xs`.
     var verticalPadding: CGFloat = Theme.Space.s
 
@@ -373,7 +373,7 @@ struct ThemeRowButtonStyle: ButtonStyle {
         let minHeight: CGFloat
         let maxWidth: CGFloat
         let maxFocusGrowth: CGFloat?
-        let restFill: Color
+        let restFill: Color?
         let verticalPadding: CGFloat
         @Environment(\.isFocused) private var focused
         /// Task 4.4: surfaces, focus, shadow and timing from the runtime theme (`standard` = the `Theme` constants).
@@ -392,7 +392,7 @@ struct ThemeRowButtonStyle: ButtonStyle {
                 .padding(.horizontal, theme.space.m)
                 .padding(.vertical, verticalPadding)
                 .frame(maxWidth: maxWidth, minHeight: minHeight, alignment: .leading)
-                .background(focused ? theme.color.rowFocused : restFill,
+                .background(focused ? theme.color.rowFocused : (restFill ?? theme.color.row),
                             in: RoundedRectangle(cornerRadius: theme.radius.row, style: .continuous))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if maxFocusGrowth != nil { height = $0 } }
                 .scaleEffect(configuration.isPressed ? theme.focus.pressedScale : (focused ? focusScale : 1))
@@ -419,20 +419,22 @@ struct ThemeActionButtonStyle: ButtonStyle {
         let configuration: Configuration
         let selected: Bool
         @Environment(\.isFocused) private var focused
+        @Environment(\.theme) private var theme
 
         var body: some View {
+            let shadow = theme.elevation.focus
             configuration.label
-                .foregroundStyle(focused ? Theme.Palette.primaryOnFocus : Theme.Palette.primary)
+                .foregroundStyle(focused ? theme.color.primaryOnFocus : theme.color.primary)
                 .padding(.horizontal, Theme.Space.l)
                 .padding(.vertical, Theme.Space.s)
                 .frame(minHeight: Theme.Layout.rowMinHeight)
-                .background(focused ? Theme.Palette.rowFocused : (selected ? Theme.Palette.badgeFill : Theme.Palette.row),
+                .background(focused ? theme.color.rowFocused : (selected ? theme.color.badgeFill : theme.color.row),
                             in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-                .scaleEffect(configuration.isPressed ? Theme.Focus.pressedScale : (focused ? Theme.Focus.tileScale : 1))
-                .shadow(color: .black.opacity(focused ? Theme.Focus.shadowOpacity : 0),
-                        radius: focused ? Theme.Focus.shadowRadius : 0, y: focused ? Theme.Focus.shadowY : 0)
-                .animation(.easeOut(duration: Theme.Focus.duration), value: focused)
-                .animation(.easeOut(duration: Theme.Focus.pressDuration), value: configuration.isPressed)
+                .scaleEffect(configuration.isPressed ? theme.focus.pressedScale : (focused ? theme.focus.tileScale : 1))
+                .shadow(color: .black.opacity(focused ? shadow.opacity : 0),
+                        radius: focused ? shadow.radius : 0, y: focused ? shadow.y : 0)
+                .animation(theme.motion.focusAnimation, value: focused)
+                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
         }
     }
 }
@@ -445,18 +447,20 @@ struct ThemeTileButtonStyle: ButtonStyle {
     private struct TileBody: View {
         let configuration: Configuration
         @Environment(\.isFocused) private var focused
+        @Environment(\.theme) private var theme
 
         var body: some View {
+            let shadow = theme.elevation.focus
             configuration.label
-                .foregroundStyle(focused ? Theme.Palette.primaryOnFocus : Theme.Palette.primary)
+                .foregroundStyle(focused ? theme.color.primaryOnFocus : theme.color.primary)
                 .padding(Theme.Space.s)
-                .background(focused ? Theme.Palette.rowFocused : Theme.Palette.row,
+                .background(focused ? theme.color.rowFocused : theme.color.row,
                             in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-                .scaleEffect(configuration.isPressed ? Theme.Focus.pressedScale : (focused ? Theme.Focus.tileScale : 1))
-                .shadow(color: .black.opacity(focused ? Theme.Focus.shadowOpacity : 0),
-                        radius: focused ? Theme.Focus.shadowRadius : 0, y: focused ? Theme.Focus.shadowY : 0)
-                .animation(.easeOut(duration: Theme.Focus.duration), value: focused)
-                .animation(.easeOut(duration: Theme.Focus.pressDuration), value: configuration.isPressed)
+                .scaleEffect(configuration.isPressed ? theme.focus.pressedScale : (focused ? theme.focus.tileScale : 1))
+                .shadow(color: .black.opacity(focused ? shadow.opacity : 0),
+                        radius: focused ? shadow.radius : 0, y: focused ? shadow.y : 0)
+                .animation(theme.motion.focusAnimation, value: focused)
+                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
         }
     }
 }

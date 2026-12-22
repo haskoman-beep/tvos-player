@@ -17,6 +17,7 @@ struct StudioRow: View {
     var fromSeries = false
     @Environment(AppModel.self) var model
     @Environment(\.navigate) private var navigate
+    @Environment(\.theme) private var theme
     /// The shown plates with the missing logos filled in, once the lookups answered.
     @State private var filled: [StudioLogo]?
 
@@ -65,7 +66,7 @@ struct StudioRow: View {
             // No TMDB ID: the same plate, but nothing to open.
             StudioPlate(studio: s)
                 .padding(Theme.Space.s)
-                .background(Theme.Palette.row, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                .background(theme.color.row, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
         }
     }
 }

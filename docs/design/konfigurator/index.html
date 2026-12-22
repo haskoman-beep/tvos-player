@@ -173,7 +173,7 @@ const GROUPS={
   ["Karten und Reihen","Form, Größe und Abstände der Kacheln.",[
    O("cardShape","Kartenform","Poster ist Hochformat, Querformat zeigt Szenenbilder. Mischung nutzt Querformat für Weiterschauen und Poster für den Rest.",[["poster","Poster"],["querformat","Querformat"],["mischung","Mischung"]]),
    O("cardSize","Kartengröße","Größere Karten wirken ruhiger, zeigen aber weniger Titel pro Reihe.",[["klein","Klein"],["mittel","Mittel"],["gross","Groß"]]),
-   O("corners","Ecken","Radius der Karten und Flächen.",[["eckig","Eckig"],["leicht","Leicht"],["weich","Weich"],["rund","Rund"]]),
+   O("corners","Ecken","Radius der Karten.",[["eckig","Eckig"],["leicht","Leicht"],["weich","Weich"],["rund","Rund"]]),
    O("rowSpacing","Abstände","Abstand zwischen Karten und zwischen Reihen.",[["eng","Eng"],["normal","Normal"],["luftig","Luftig"]]),
    O("rowTitle","Reihentitel","Dezent ist klein und zurückgenommen, Groß setzt kräftige Überschriften.",[["dezent","Dezent"],["standard","Standard"],["gross","Groß"]]),
    O("cardTitles","Titel unter Karten","Zeigt den Namen unter der Karte: immer, nur bei Fokus oder nie.",[["immer","Immer"],["fokus","Nur bei Fokus"],["aus","Aus"]]),
@@ -208,7 +208,7 @@ const GROUPS={
    T("clock","Uhr","Zeigt die Uhrzeit oben rechts."),
    O("settingsLayout","Einstellungs-Layout","Zweispaltig mit Kategorien links, große Kacheln oder eine einzige Liste.",[["spalten","Zwei Spalten"],["kacheln","Kacheln"],["liste","Liste"]],"Kacheln brauchen eine eigene Rasterseite. Die anderen beiden gibt es schon.")]],
   ["Farbe","Akzent und Grundton der dunklen Oberfläche.",[
-   O("accent","Akzentfarbe","Markiert Gewähltes und den Hauptknopf. Der Fokus selbst bleibt weiß.",Object.entries(ACCENTS).map(([k,v])=>[k,v[2],v[0]])),
+   O("accent","Akzentfarbe","Markiert Gewähltes. Hauptknopf und Fokus bleiben weiß.",Object.entries(ACCENTS).map(([k,v])=>[k,v[2],v[0]])),
    O("background","Hintergrundton","Schwarz nutzt OLED voll aus. Die getönten Varianten wirken weicher.",Object.entries(BGS).map(([k,v])=>[k,v[3],v[1]]))]],
   ["Schrift und Bewegung","Die Systemschrift bleibt, nur ihr Satz ändert sich.",[
    O("typeScale","Schriftgröße","Skaliert alle Texte gemeinsam.",[["kompakt","Kompakt"],["standard","Standard"],["gross","Groß"]]),
