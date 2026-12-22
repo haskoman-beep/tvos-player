@@ -220,6 +220,8 @@ struct GenrePageView: View {
         }
         // Focus lift + shadow of the action buttons (as the season picker).
         .padding(.vertical, Theme.Space.s)
+        // As wide as the grid: up from any card of the first row lands here, not in the menu bar.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .focusSection()
     }
 
