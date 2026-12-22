@@ -79,7 +79,7 @@ extension PlayerControls {
     func loadAddonSubtitles(audioLanguage: String?, restore: ExternalSubtitleRestore? = nil) async {
         guard let addonSubtitles else { return }
         let embedded = engine.subtitleTracks
-        guard let found = await addonSubtitles(), !Task.isCancelled else { return }
+        guard let found = await addonSubtitles(resolvedURL ?? url, (resolvedPrefs ?? prefs).headers), !Task.isCancelled else { return }
         let languages = AddonSubtitlePlan.languages(subtitleLanguage: profile.subtitleLanguage, audioLanguage: audioLanguage)
         // Release der Quelle für den `label`-Abgleich: Dateiname aus der Quelle, sonst der letzte Teil der Adresse.
         let fromURL = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent

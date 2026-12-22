@@ -62,6 +62,11 @@ public struct TrackMemory: Codable, Sendable, Equatable {
 public struct TrackMemoryBook: Codable, Sendable, Equatable {
     public static let limit = 300
     public var entries: [String: TrackMemory]
+    /// Audio stream each file last started with, newest first; only files where the engine's own pick differs.
+    /// Handed to the engine at the next load, so it does not have to load twice. nil in books of older builds.
+    private var startAudio: [StartAudio]?
+
+    private struct StartAudio: Codable, Sendable, Equatable { var file: String; var stream: Int }
 
     public init(entries: [String: TrackMemory] = [:]) { self.entries = entries }
 
@@ -88,6 +93,24 @@ public struct TrackMemoryBook: Codable, Sendable, Equatable {
         m.updated = now
         entries[key] = m
         prune()
+    }
+
+    public static let startAudioLimit = 200
+    /// The same file: title or episode id plus the file name of the source (the link itself changes every time).
+    public static func startAudioKey(id: String, file: String?) -> String? {
+        guard let file, !file.isEmpty else { return nil }
+        return "\(id)|\(file)"
+    }
+
+    public func startAudio(file: String) -> Int? { startAudio?.first { $0.file == file }?.stream }
+
+    /// Returns false when nothing changed (then nothing has to be saved).
+    @discardableResult
+    public mutating func rememberStartAudio(_ stream: Int, file: String) -> Bool {
+        guard startAudio(file: file) != stream else { return false }
+        let rest = (startAudio ?? []).filter { $0.file != file }
+        startAudio = Array(([StartAudio(file: file, stream: stream)] + rest).prefix(Self.startAudioLimit))
+        return true
     }
 
     mutating func prune() {
@@ -132,15 +155,16 @@ public enum TrackMemoryPlan {
         case .off:
             return .off
         case .language(let lang, let forced, let sdh):
-            let matching = tracks.filter { MediaLabels.languageCode($0.language) == lang && !$0.isCommentary }
+            // Same reading as the automatic choice: the track name counts as well as the file's flags.
+            let matching = tracks.filter { MediaLabels.languageCode($0.language) == lang && !SubtitlePicker.isCommentary($0) }
             guard !matching.isEmpty else { return .automatic }
             func score(_ t: AudioTrackInfo) -> Int {
-                (t.isForced == forced ? 8 : 0) + (t.isHearingImpaired == sdh ? 4 : 0) + (t.isImage ? 0 : 2) + (t.isExternal ? 0 : 1)
+                (SubtitlePicker.isForced(t) == forced ? 8 : 0) + (SubtitlePicker.isSDH(t) == sdh ? 4 : 0) + (t.isImage ? 0 : 2) + (t.isExternal ? 0 : 1)
             }
             // Bei gleicher Wertung die erste Spur (stabile Wahl).
             var best = matching[0]
             for t in matching.dropFirst() where score(t) > score(best) { best = t }
-            let exact = best.isForced == forced && best.isHearingImpaired == sdh
+            let exact = SubtitlePicker.isForced(best) == forced && SubtitlePicker.isSDH(best) == sdh
             return exact ? .track(best.id) : .fallback(best.id)
         }
     }
@@ -149,7 +173,7 @@ public enum TrackMemoryPlan {
     public static func choice(for track: AudioTrackInfo?) -> TrackMemory.SubtitleChoice? {
         guard let track else { return .off }
         guard let lang = MediaLabels.languageCode(track.language) else { return nil }   // ohne Sprache nichts merken
-        return .language(lang, forced: track.isForced, hearingImpaired: track.isHearingImpaired)
+        return .language(lang, forced: SubtitlePicker.isForced(track), hearingImpaired: SubtitlePicker.isSDH(track))
     }
 }
 

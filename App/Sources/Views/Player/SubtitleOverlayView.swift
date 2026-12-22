@@ -7,7 +7,7 @@ extension AetherBackend {
     /// Untertitel-Ebene über der Surface: zeichnet die Cues der aktiven Spur, egal wer sie gewählt hat
     /// (Auto-Auswahl, Spur-Panel, Addon-Untertitel).
     func subtitleLayer(controlsInset: CGFloat) -> some View {
-        SubtitleOverlayView(engine: engine, output: output, controlsInset: controlsInset)
+        SubtitleOverlayView(engine: engine, output: output, controlsInset: controlsInset, offset: subtitleOffset)
     }
 }
 
@@ -21,6 +21,8 @@ struct SubtitleOverlayView: View {
     let output: OutputFormatTracker
     /// 0 = Steuerleiste verborgen, sonst ihre gemessene Höhe.
     var controlsInset: CGFloat
+    /// Subtitle offset; the engine does not publish it, and while paused no clock tick would show a change.
+    var offset: Double
 
     /// Wave U: size, outline, margin and background come from the profile (`SubtitleStyle`, default = the old
     /// fixed look: font 48, outline 2.5, 70 pt margin, soft shadow). HDR/DV sources use the HDR brightness.
@@ -88,6 +90,7 @@ struct SubtitleOverlayView: View {
             let track = engine.subtitleTracks.first { $0.id == id }
             nativeRendered = track?.isNativelyRenderedSubtitle ?? false
         }
+        .onChange(of: offset) { refresh(window: engine.subtitleCues, carry: carry, at: engine.clock.sourceTime) }
         .onReceive(output.$name) { f in
             let now = SubtitleStyle.isHDR(formatName: f)
             if now != hdr { hdr = now }

@@ -120,9 +120,9 @@ private func url(_ code: Int, kind: String = "vodSourceFailed") -> PlaybackFailu
     #expect(d.next(for: refused(500)).1 == .nextSource)
 }
 
-@Test func rateLimitAndUnsupportedNeverRetry() {
+// 429 waits once and then stops: PlaybackLeftoversTests.
+@Test func unsupportedNeverRetries() {
     var p = RecoveryPlanner()
-    if case .giveUp = p.next(for: refused(429)).1 {} else { Issue.record("429 muss Meldung sein") }
     #expect(p.next(for: PlaybackFailure(kind: "hlsFormatUnsupported")).1 == .nextSource)
     #expect(p.total == 0)
 }

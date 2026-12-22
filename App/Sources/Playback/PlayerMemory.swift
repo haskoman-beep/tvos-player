@@ -30,6 +30,16 @@ final class PlayerMemory: ObservableObject {
         RemoteLog.info("player", "Spur-Wahl gemerkt für \(key): \(book.memory(for: key)?.logText ?? "-")")
     }
 
+    /// Audio stream a file last started with (`TrackMemoryBook.startAudioKey`).
+    func startAudio(profile: UUID, file: String) -> Int? { trackBook(profile).startAudio(file: file) }
+
+    func rememberStartAudio(_ stream: Int, file: String, profile: UUID) {
+        var book = trackBook(profile)
+        guard book.rememberStartAudio(stream, file: file) else { return }
+        tracks = (profile, book)
+        save(book, name: Self.trackName(profile))
+    }
+
     func clearTrackMemory(profile: UUID) {
         tracks = (profile, TrackMemoryBook())
         storage?.remove(Self.trackName(profile))

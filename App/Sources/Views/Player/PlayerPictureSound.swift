@@ -173,7 +173,7 @@ enum AddonSubtitleFiles {
         if !cleaned { cleaned = true; await Task.detached(priority: .utility) { cleanup() }.value }
         let results = await withTaskGroup(of: (String, URL?, String?).self) { group in
             for s in wanted {
-                group.addTask { await fetch(s.url, format: s.formatHint) }
+                group.addTask { await fetch(s.url, format: s.formatHint, language: s.languageCode) }
             }
             var out: [(String, URL?, String?)] = []
             for await r in group { out.append(r) }
@@ -190,7 +190,7 @@ enum AddonSubtitleFiles {
     }
 
     /// Laden, umwandeln, schreiben. Notiz nur bei Umwandlung oder Fehler.
-    nonisolated static func fetch(_ address: String, format: String) async -> (String, URL?, String?) {
+    nonisolated static func fetch(_ address: String, format: String, language: String?) async -> (String, URL?, String?) {
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http"
         else { return (address, nil, nil) }
         var r = URLRequest(url: url, timeoutInterval: timeout)
@@ -201,7 +201,7 @@ enum AddonSubtitleFiles {
             guard !data.isEmpty else { return (address, nil, "leer") }
             // Gepackt (gzip/zip): nicht anfassen, die Engine bekommt die Adresse.
             if data.starts(with: [0x1F, 0x8B]) || data.starts(with: [0x50, 0x4B]) { return (address, nil, "gepackt") }
-            let decoded = SubtitleCharset.decode(data)
+            let decoded = SubtitleCharset.decode(data, language: language)
             let dir = directory
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let file = dir.appendingPathComponent(UUID().uuidString).appendingPathExtension(format)

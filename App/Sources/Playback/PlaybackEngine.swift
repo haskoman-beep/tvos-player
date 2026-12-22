@@ -108,6 +108,8 @@ struct LoadPrefs {
     var audio: AudioShapingSettings? = nil
     /// Bildmodus (Welle C-c); nil = Engine-Standard.
     var display: DisplayModeSettings? = nil
+    /// Audio track to start with (track id); the engine checks it and makes its own choice if the file has no such track.
+    var audioTrack: Int? = nil
 }
 
 /// AetherEngine-Backend.
@@ -215,6 +217,7 @@ final class AetherBackend: PlaybackEngine {
         o.maxAnalyzeDuration = 5_000_000
         o.skipsContainerAttachments = true
         applyAudioOptions(prefs, to: &o)   // Ton/„Inhalt anpassen“ (PlayerAudioOptions.swift)
+        let audioIndex = prefs.audioTrack.flatMap { Int32(exactly: $0) }
         stopped = false
         output.reset(assertsDolbyVision: prefs.display?.panelPresentsDolbyVision ?? false)
         // Plattencache: nur die Adresse tauschen; jeder Fehler dort → direkte Adresse.
@@ -225,13 +228,13 @@ final class AetherBackend: PlaybackEngine {
         }
         if let s = routed.session { cacheSession = s }
         armPlaceholderWatch()
-        do { MainThreadWatchdog.note("Engine load"); _ = try await engine.load(url: routed.url, startPosition: start, options: o) }
+        do { MainThreadWatchdog.note("Engine load"); _ = try await engine.load(url: routed.url, startPosition: start, options: o, audioSourceStreamIndex: audioIndex) }
         catch where routed.session != nil && !Task.isCancelled && !stopped {
             RemoteLog.error("cache", "Laden über den Plattencache fehlgeschlagen (\(error)) → direkte Adresse")
             if let s = routed.session { await DiskCacheProxy.shared.giveUp(url, token: s) }
             cacheSession = nil
             MainThreadWatchdog.note("Engine load")
-            _ = try await engine.load(url: url, startPosition: start, options: o)
+            _ = try await engine.load(url: url, startPosition: start, options: o, audioSourceStreamIndex: audioIndex)
         }
         await settleProfile5(url: url, options: o)   // X0/I1: DV P5 keeps old playback (XRayProfile5.swift)
     }

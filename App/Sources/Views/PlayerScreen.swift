@@ -104,7 +104,7 @@ struct PlayerScreen: View {
                                                            guard let n = request.nextRequest else { return }
                                                            Task { _ = await model.streams(type: n.type, id: n.id) }
                                                        },
-                                                       addonSubtitles: { await model.addonSubtitles(for: request, media: url, headers: headers, enabled: !isTrailer) },
+                                                       addonSubtitles: { media, headers in await model.addonSubtitles(for: request, media: media, headers: headers, enabled: !isTrailer) },
                                                        onTracksShown: { tracksOpen = $0 },
                                                        // Task 3.5 (W-B-2): leaving always releases, panel open or not.
                                                        onLeaving: {
@@ -120,6 +120,10 @@ struct PlayerScreen: View {
                                                        trackMemory: memoryKey.flatMap { PlayerMemory.shared.trackMemory(profile: sessionProfile, key: $0) },
                                                        onRemember: memoryKey.map { [sessionProfile] key -> (TrackMemoryChange) -> Void in
                                                            { change in PlayerMemory.shared.remember(change, key: key, profile: sessionProfile) }
+                                                       },
+                                                       startAudioTrack: startAudioKey.flatMap { PlayerMemory.shared.startAudio(profile: sessionProfile, file: $0) },
+                                                       onStartAudio: startAudioKey.map { [sessionProfile] key -> (Int) -> Void in
+                                                           { PlayerMemory.shared.rememberStartAudio($0, file: key, profile: sessionProfile) }
                                                        },
                                                        sideExtras: isTrailer ? nil : extras) }
             else {
@@ -165,6 +169,9 @@ struct PlayerScreen: View {
     /// Task 3.1: the profile this playback started in (the active one until `onAppear` ran).
     private var sessionProfile: UUID { session?.profile ?? model.profile.id }
 
+    /// This file's key for the audio track it starts with; nil = trailer or a source without a file name.
+    private var startAudioKey: String? { isTrailer ? nil : TrackMemoryBook.startAudioKey(id: request.id, file: releaseName) }
+
     /// Spur-Wahl je Serie/Film (Welle D-a): nil = aus (Einstellung) oder Trailer.
     private var memoryKey: String? {
         guard model.profile.player.rememberTracks, !isTrailer || ownProgress != nil else { return nil }
@@ -199,7 +206,8 @@ struct PlayerControls<E: PlaybackEngine>: View {
     /// Kurz vor Ende: Quellen der nächsten Folge vorab holen.
     var onNextSoon: () -> Void = {}
     /// Untertitel aus Addons holen (nil = keine; Ergebnis nil = kein Untertitel-Addon installiert).
-    var addonSubtitles: (@MainActor () async -> [AddonSubtitle]?)? = nil
+    /// Address and headers of the link that plays (a fresh one after a re-resolve).
+    var addonSubtitles: (@MainActor (URL, [String: String]) async -> [AddonSubtitle]?)? = nil
     /// Spur-Panel auf/zu (für PlayerScreen: onDisappear bei offenem Panel ist kein Verlassen).
     var onTracksShown: (Bool) -> Void = { _ in }
     /// Task 3.5 (W-B-2): the player is leaving (called once from `leave`, after the exit step started).
@@ -212,9 +220,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
     @State var life = PlaybackLifecycle()
     @State var lifeTask: Task<Void, Never>?
     @State private var failureNotice: String?
-    @State private var resolvedURL: URL?
+    @State var resolvedURL: URL?
     /// Ladewünsche mit den Kopfzeilen der neu aufgelösten Quelle (nil = `prefs`).
-    @State private var resolvedPrefs: LoadPrefs?
+    @State var resolvedPrefs: LoadPrefs?
     /// Nach dem Hintergrund: Engine hat das Bild freigegeben, Neuaufbau erst beim Play-Druck (PlayerLifecycle.swift).
     @State var restorePending = false
     @State var restoring = false
@@ -239,6 +247,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
     var trackMemory: TrackMemory? = nil
     var onRemember: ((TrackMemoryChange) -> Void)? = nil
     /// Wave P-b: side panel and pause card (PlayerSidePanel.swift, PlayerPauseCard.swift); nil = trailer.
+    /// Audio track this file started with last time; `onStartAudio` reports a new one (PlayerCore `TrackMemoryBook`).
+    var startAudioTrack: Int? = nil
+    var onStartAudio: ((Int) -> Void)? = nil
     var sideExtras: PlayerExtras? = nil
     @State var sideOpen = false
     @State var sideAfterClose: (@MainActor () -> Void)?
@@ -548,7 +559,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
             }
             defer { engine.endPlaceholderWatch(watch) }
             // Wiederholter Start nach neu aufgelöstem Link: dessen Adresse und Kopfzeilen.
-            try await engine.load(resolvedURL ?? url, start: start, prefs: resolvedPrefs ?? prefs)
+            var loadPrefs = resolvedPrefs ?? prefs
+            loadPrefs.audioTrack = startAudioTrack
+            try await engine.load(resolvedURL ?? url, start: start, prefs: loadPrefs)
             // Während des Ladens verlassen (oder Start vom Lade-Wächter abgebrochen): nicht mehr wählen und nicht starten.
             guard !Task.isCancelled, !leaving else { return }
             stabilityLoadEnded()
@@ -593,6 +606,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                     if wholeStart { startAudioReload = (target: best.id, at: ContinuousClock.now, sawLoading: false) }
                     jumpAudio.begin(best.id, now: Date())
                     engine.selectAudio(best.id)
+                    onStartAudio?(best.id)   // the next start of this file loads only once
                 } else if wholeStart {
                     startAudioReload = nil
                     RemoteLog.metric(.playerAudioReload, ms: 0, fields: ["neu": "nein"])
@@ -1047,6 +1061,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
         let reload = beginReload(openSeek: openSeek != nil)
         let sub = reload.choice.subtitle, subByUser = reload.choice.subtitleByUser, external = reload.choice.external
         let audioLanguage = reload.choice.audioLanguage, audioBefore = reload.choice.audio
+        // The track that was playing, so the fresh load does not start with the engine's choice and load again.
+        var reloadPrefs = resolvedPrefs ?? prefs
+        reloadPrefs.audioTrack = audioBefore?.audioID
         recoverTask?.cancel()
         recoverGen &+= 1
         let gen = recoverGen
@@ -1070,6 +1087,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 RemoteLog.info("player", "Frischer Link · load ab \(Int(pos))s")
                 var freshPrefs = prefs
                 freshPrefs.headers = fresh.headers
+                freshPrefs.audioTrack = audioBefore?.audioID
                 do {
                     try await engine.load(fresh.url, start: pos, prefs: freshPrefs)
                     resolvedURL = fresh.url; resolvedPrefs = freshPrefs; reloaded = true
@@ -1080,7 +1098,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                     if reload.fromEngine { try await engine.recover() }
                     else {
                         RemoteLog.info("player", "Neu laden mit load ab \(Int(pos))s (\(openSeek != nil ? "offener Sprung" : "voriger Versuch gescheitert"))")
-                        try await engine.load(resolvedURL ?? url, start: pos, prefs: resolvedPrefs ?? prefs); reloaded = true
+                        try await engine.load(resolvedURL ?? url, start: pos, prefs: reloadPrefs); reloaded = true
                     }
                 }
                 catch {
@@ -1088,7 +1106,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                     guard !Task.isCancelled, !leaving else { return }
                     guard reload.fromEngine else { await escalate(after: error); return }
                     RemoteLog.error("player", "reloadAtCurrentPosition fehlgeschlagen: \(error) → load ab \(Int(pos))s")
-                    do { try await engine.load(resolvedURL ?? url, start: pos, prefs: resolvedPrefs ?? prefs); reloaded = true }
+                    do { try await engine.load(resolvedURL ?? url, start: pos, prefs: reloadPrefs); reloaded = true }
                     catch { await escalate(after: error); return }
                 }
             }

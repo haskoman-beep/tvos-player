@@ -129,7 +129,8 @@ public enum PlaybackErrorClassifier {
         let kind = f.kind ?? ""
         switch kind {
         case "sourceRateLimited": return .rateLimited
-        case "sourceCertificateRejected": return .certificate
+        // The engine files a failed handshake (-1200) here too; that one says nothing about the certificate.
+        case "sourceCertificateRejected": return f.code.flatMap(urlClass) ?? .certificate
         case "storageExhausted": return .storage
         case "sourceRefused": return httpClass(f.code)
         default: break
@@ -174,7 +175,8 @@ public enum PlaybackErrorClassifier {
         case -1001: .timeout                                     // timedOut
         case -1005, -1009, -1018, -1020: .network                // connectionLost, notConnected, roaming, dataNotAllowed
         case -1003, -1004, -1006: .hostUnreachable               // cannotFindHost, cannotConnect, dnsLookupFailed
-        case -1206 ... -1200: .certificate                       // secureConnectionFailed … clientCertificateRequired
+        case -1200: .hostUnreachable                             // secureConnectionFailed: may be temporary, one retry
+        case -1206 ... -1201: .certificate                       // certificateHasBadDate … clientCertificateRequired
         default: nil
         }
     }
@@ -209,8 +211,8 @@ public struct RecoveryPlanner: Sendable {
         switch step {
         case .retrySame, .reresolve:
             if total >= maxAttempts {
-                // Budget aufgebraucht: wo die Klasse sonst weiterschaltet, nächste Quelle; Netz → Meldung.
-                step = cls == .network ? .giveUp(message: Self.message(cls)) : .nextSource
+                // Budget aufgebraucht: das Ende der eigenen Leiter (nächste Quelle; Netz und Drosselung → Meldung).
+                step = Self.ladder(cls, attempt: .max, canReresolve: canReresolve)
             } else {
                 attempts[cls] = n + 1; total += 1; playedSinceAttempt = 0
             }
@@ -261,7 +263,10 @@ public struct RecoveryPlanner: Sendable {
             return .nextSource
         case .unsupported:
             return .nextSource
-        case .rateLimited, .certificate, .storage:
+        case .rateLimited:
+            // Another source hits the same limit: wait once, then say so.
+            return n < 1 ? .retrySame(delay: 10) : .giveUp(message: message(cls))
+        case .certificate, .storage:
             return .giveUp(message: message(cls))
         case .unknown:
             return n < 1 ? .retrySame(delay: 0) : .nextSource

@@ -6,9 +6,12 @@ import Foundation
 /// (umfasst ISO-8859-1 für alle druckbaren Zeichen). Danach werden doppelt kodierte Zeichen repariert
 /// („Ã¤“ → „ä“, „â€ž“ → „„“), nur bei genug typischen Treffern in der Datei (siehe `repairMojibake`).
 /// Ergebnis ist immer UTF-8 ohne BOM.
+///
+/// CP1250/1251/1253 cannot be told from CP1252 by the bytes alone; the subtitle's language decides (only for
+/// languages listed in `legacySource`, everything else stays CP1252).
 public enum SubtitleCharset {
     public enum Source: String, Sendable, Equatable {
-        case utf8, utf8BOM, utf16LE, utf16BE, cp1252
+        case utf8, utf8BOM, utf16LE, utf16BE, cp1252, cp1250, cp1251, cp1253
     }
 
     public struct Decoded: Sendable, Equatable {
@@ -21,15 +24,15 @@ public enum SubtitleCharset {
     }
 
     /// Erkennen, umwandeln, reparieren.
-    public static func decode(_ data: Data) -> Decoded {
+    public static func decode(_ data: Data, language: String? = nil) -> Decoded {
         let bytes = [UInt8](data)
-        let (raw, source) = detect(bytes)
+        let (raw, source) = detect(bytes, legacy: legacySource(language))
         let (fixed, n) = repairMojibake(raw, minimumHits: source == .cp1252 ? 1 : 2)
         return Decoded(text: fixed, source: source, repaired: n)
     }
 
     /// Nur die Erkennung und Umwandlung (ohne Reparatur).
-    static func detect(_ b: [UInt8]) -> (String, Source) {
+    static func detect(_ b: [UInt8], legacy: Source = .cp1252) -> (String, Source) {
         if b.starts(with: [0xEF, 0xBB, 0xBF]) {
             let rest = Array(b.dropFirst(3))
             return (decodeUTF8(rest) ?? decodeCP1252(rest), .utf8BOM)
@@ -38,7 +41,37 @@ public enum SubtitleCharset {
         if b.starts(with: [0xFE, 0xFF]) { return (decodeUTF16(Array(b.dropFirst(2)), littleEndian: false), .utf16BE) }
         if let le = utf16WithoutBOM(b) { return (decodeUTF16(b, littleEndian: le), le ? .utf16LE : .utf16BE) }
         if let s = decodeUTF8(b) { return (s, .utf8) }
+        if let table = legacyTables[legacy] { return (decode(b, high: table), legacy) }
         return (decodeCP1252(b), .cp1252)
+    }
+
+    // MARK: CP1250 / CP1251 / CP1253
+
+    /// The Windows code page a language's old subtitle files use. Serbian is left out: it is written in both scripts.
+    static func legacySource(_ language: String?) -> Source {
+        switch MediaLabels.languageCode(language) {
+        case "pl", "cs", "sk", "hu", "sl", "hr", "ro": .cp1250
+        case "ru", "uk", "bg", "be", "mk": .cp1251
+        case "el": .cp1253
+        default: .cp1252
+        }
+    }
+
+    /// Characters of the bytes 0x80–0xFF; a byte without a character keeps its own number (as in `cp1252High`).
+    private static let legacyTables: [Source: [Unicode.Scalar]] = {
+        func table(_ encoding: String.Encoding) -> [Unicode.Scalar] {
+            (UInt8(0x80)...0xFF).map { byte in
+                String(bytes: [byte], encoding: encoding)?.unicodeScalars.first ?? Unicode.Scalar(byte)
+            }
+        }
+        return [.cp1250: table(.windowsCP1250), .cp1251: table(.windowsCP1251), .cp1253: table(.windowsCP1253)]
+    }()
+
+    private static func decode(_ bytes: [UInt8], high: [Unicode.Scalar]) -> String {
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(bytes.count)
+        for x in bytes { scalars.append(x < 0x80 ? Unicode.Scalar(x) : high[Int(x) - 0x80]) }
+        return String(scalars)
     }
 
     // MARK: UTF-8
