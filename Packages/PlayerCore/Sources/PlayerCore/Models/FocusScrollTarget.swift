@@ -15,6 +15,20 @@ import Foundation
 // card at rest sits at the 80 pt content margin; a card revealed by a left move now lands on that line too.
 // Since 22 Dec 2026 `WholeCards` decides the horizontal stop (whole cards only).
 
+/// The row the focus entered while the hero info collapses. The list grows during that animation and SwiftUI proposes
+/// a new target per frame; these belong to no focus move and must not move the list to another row.
+public struct FocusScrollPin: Hashable, Sendable {
+    /// Expand animation (at most 0.3 s) plus a margin for late frames.
+    public static let duration: Double = 0.5
+    public var row: UUID
+    public var until: Double
+
+    public init(row: UUID, until: Double) {
+        self.row = row
+        self.until = until
+    }
+}
+
 public enum FocusScrollTarget {
     /// Moves closer than this are no direction (points).
     public static let directionSlack: Double = 0.5
@@ -41,7 +55,7 @@ public enum FocusScrollTarget {
     /// centre, a correction larger than half the visible height (not a focus scroll of that row; also the way up to
     /// the hero buttons), or a row taller than the visible height (b8 review 5: its bottom would leave the list).
     public static func rowTop(proposed: Double, height: Double, rows: [(UUID, HomeRowSpan)],
-                              maxOffset: Double) -> VerticalDecision {
+                              maxOffset: Double, pin: FocusScrollPin? = nil, now: Double = 0) -> VerticalDecision {
         let probe = proposed + height / 2
         func keep(_ o: VerticalOutcome, _ row: (UUID, HomeRowSpan)? = nil) -> VerticalDecision {
             VerticalDecision(outcome: o, target: proposed, probeY: probe, row: row?.0, span: row?.1)
@@ -50,8 +64,13 @@ public enum FocusScrollTarget {
         guard proposed > HeadingSnap.tolerance else { return keep(.veryTop) }
         let end = max(0, maxOffset)
         func top(_ span: HomeRowSpan) -> Double { min(max(span.minY, 0), end) }
-        if let r = rows.first(where: { abs(top($0.1) - proposed) <= HeadingSnap.tolerance }) {
+        let held = pin.flatMap { p in now < p.until ? rows.first { $0.0 == p.row } : nil }
+        if let r = rows.first(where: { abs(top($0.1) - proposed) <= HeadingSnap.tolerance }),
+           held == nil || held?.0 == r.0 {
             return keep(.atRowTop, r)
+        }
+        if let r = held {
+            return VerticalDecision(outcome: .pinned, target: top(r.1), probeY: probe, row: r.0, span: r.1)
         }
         guard proposed < end - HeadingSnap.tolerance else { return keep(.atEnd) }
         guard let row = row(at: probe, rows: rows) else { return keep(.noRow) }
@@ -88,11 +107,12 @@ public enum FocusScrollTarget {
         case tooFar = "Korrektur über halbe Höhe"
         case tooTall = "Reihe höher als die Liste"
         case retargeted = "auf Reihenoberkante"
+        case pinned = "Info klappt ein, Reihe gehalten"
     }
 
     public struct VerticalDecision: Hashable, Sendable {
         public var outcome: VerticalOutcome
-        /// Final target (= proposed unless `retargeted`).
+        /// Final target (= proposed unless `retargeted` or `pinned`).
         public var target: Double
         /// Centre of the proposed visible rect (content y) used to pick the row; nil when the call ended before
         /// (b8 review 1).

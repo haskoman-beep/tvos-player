@@ -182,3 +182,24 @@ private let homeRows: [(UUID, HomeRowSpan)] = [
     #expect(x(1600, anchored: true) == nil)       // tvOS 27
     #expect(x(1600, height: 569) == nil)          // focus scroll: the visible rect
 }
+
+@Test func collapsingInfoKeepsTheListOnTheEnteredRow() {
+    // Device log 22 Dec (session 0CAE26FA): the list grows while the hero info collapses, and SwiftUI proposes a new
+    // target per frame. 715 was snapped to the second row (867), the focused card left the list and lost the focus.
+    let first = UUID(), second = UUID()
+    let rows = [(first, HomeRowSpan(minY: 176, maxY: 803)), (second, HomeRowSpan(minY: 867, maxY: 1493))]
+    let pin = FocusScrollPin(row: first, until: 100.5)
+    for (y, h) in [(715.0, 627.0), (445, 357), (753, 626), (867, 627)] {
+        let d = FocusScrollTarget.rowTop(proposed: y, height: h, rows: rows, maxOffset: 7000, pin: pin, now: 100.2)
+        #expect(d.outcome == .pinned)
+        #expect(d.target == 176)
+        #expect(d.row == first)
+    }
+    // Up to the hero buttons, and already in place: left alone.
+    #expect(FocusScrollTarget.rowTop(proposed: 0, height: 627, rows: rows, maxOffset: 7000, pin: pin, now: 100.2).outcome == .veryTop)
+    #expect(FocusScrollTarget.rowTop(proposed: 176, height: 627, rows: rows, maxOffset: 7000, pin: pin, now: 100.2).outcome == .atRowTop)
+    // Over, or the row's frame is unknown: the usual rule.
+    #expect(FocusScrollTarget.rowTop(proposed: 715, height: 627, rows: rows, maxOffset: 7000, pin: pin, now: 100.6).target == 867)
+    let gone = FocusScrollPin(row: UUID(), until: 100.5)
+    #expect(FocusScrollTarget.rowTop(proposed: 715, height: 627, rows: rows, maxOffset: 7000, pin: gone, now: 100.2).target == 867)
+}

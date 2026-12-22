@@ -106,9 +106,9 @@ import PlayerCore
         } else {
             decision = FocusScrollTarget.rowTop(proposed: y, height: height,
                                                 rows: usableRowSpans.map { ($0.key, $0.value) },
-                                                maxOffset: scroll.maxOffset)
+                                                maxOffset: scroll.maxOffset, pin: pin, now: now)
         }
-        let retargeted = decision.outcome == .retargeted
+        let retargeted = decision.outcome == .retargeted || decision.outcome == .pinned
         // Build 8: the heading checks compare against this target (no snap while the list is on its way), and a
         // retargeted row change is owned by this scroll (`showHeading` adds none).
         flight = FocusScrollFlight(target: decision.target, at: now, row: retargeted ? decision.row : nil)
@@ -307,6 +307,21 @@ import PlayerCore
 
     /// b7 review 5: uptime of the last rescued up/down press (`HomeView.rescueFailedMove`).
     @ObservationIgnored private var lastRescue: Double?
+    /// The row held at the list's top while the hero info collapses (`FocusScrollPin`).
+    @ObservationIgnored private var pin: FocusScrollPin?
+
+    /// A row gained the focus. `collapsing`: from the hero buttons, the info collapses now; the list stays on this
+    /// row meanwhile. Any other row, or the next up/down press (`focusEvent`), ends the hold: the user moved on.
+    func holdRow(_ id: UUID, collapsing: Bool) {
+        if collapsing {
+            pin = FocusScrollPin(row: id, until: Self.now + FocusScrollPin.duration)
+        } else if pin?.row != id {
+            pin = nil
+        }
+    }
+
+    /// The list is held on this row while the info collapses.
+    func holds(row id: UUID) -> Bool { pin.map { $0.row == id && Self.now < $0.until } ?? false }
 
     /// b7 review 5: a rescue scrolls the list itself; `focusScrollTarget` keeps out of its way for
     /// `FocusScrollTarget.rescueQuiet`.
@@ -418,6 +433,9 @@ import PlayerCore
         }
         if !failed {
             updateSerial &+= 1
+            // The next press moved the focus on while the info still collapses: the list follows it again. (The press
+            // that entered the row comes before `holdRow`; moves by the system itself have no up/down heading.)
+            if context.focusHeading.contains(.up) || context.focusHeading.contains(.down) { pin = nil }
             // The rescue's own claim cleared its request before this update; anything still waiting is outdated.
             let moved = onMoveAfterRescue
             onMoveAfterRescue = nil

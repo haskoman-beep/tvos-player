@@ -359,7 +359,9 @@ struct HomeView: View {
         // Build 8 (one owner per row change): a focus scroll already retargeted to this row's top
         // (`HomeFocusScroll`) moves the list there; no second scroll of our own. Otherwise this is the fallback and
         // scrolls at once. Should the focus scroll be retargeted after this, both head for the same row top.
-        let owned = !inPlace && topWatch.focusScrollOwns(row: id)
+        // While the info collapses the held row (`holdRow`) owns it too: SwiftUI repeats a `scrollTo` with every size
+        // change of the list, which pulled the list back after a quick second press and left no card focused.
+        let owned = !inPlace && (topWatch.focusScrollOwns(row: id) || topWatch.holds(row: id))
         if !inPlace, !owned {
             DispatchQueue.main.async {
                 withAnimation(.easeOut(duration: 0.25)) { scroll(id) }   // motion-ok: focus scroll
@@ -423,6 +425,7 @@ struct HomeView: View {
                 delete: { deleteCandidate = row }),
                 onFocusInside: { inside in
                     if row.id == firstRow { topWatch.report(.firstRow, inside) }
+                    if inside { topWatch.holdRow(row.id, collapsing: hero && !collapse.collapsed) }
                     if hero { focus.row(row.id, focused: inside) }   // F-A-12
                     if inside { focusedRows.insert(row.id) } else { focusedRows.remove(row.id) }
                     if inside { topWatch.noteRowReported(row.id) }   // Phase 0a.1: row jump diagnosis
