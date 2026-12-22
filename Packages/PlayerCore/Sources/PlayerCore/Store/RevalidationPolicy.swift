@@ -29,9 +29,9 @@ public struct RevalidationPolicy: Sendable, Equatable {
     /// Noch zeigbar (frisch oder veraltet).
     public func isUsable(storedAt: Date, now: Date = Date()) -> Bool { state(storedAt: storedAt, now: now) != .expired }
 
-    /// Quellenlisten: 90 s frisch (Detailseite → Quellenliste ohne neue Abfrage), bis 30 min sofort sichtbar
+    /// Quellenlisten: 90 s frisch (Detailseite → Quellenliste ohne neue Abfrage), bis 10 min (N-18) sofort sichtbar
     /// und im Hintergrund erneuert (TorBox-Links und Cache-Status veralten), danach neu laden.
-    public static let streams = RevalidationPolicy(freshFor: 90, usableFor: 30 * 60)
+    public static let streams = RevalidationPolicy(freshFor: 90, usableFor: 10 * 60)
 
     /// Hintergrund-Erneuerung erlaubt? Nicht nach einer frisch leeren Antwort (`emptyUntil` liegt in der Zukunft)
     /// und nicht in der Pause nach „alle Addons leer“ (vermutlich Ratenbegrenzung): sonst verschärft jedes

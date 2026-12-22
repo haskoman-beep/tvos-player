@@ -58,6 +58,15 @@ public enum MetaImageChoice {
         m.logo = pick(addon: addon?.logo, tmdb: l?.logo, base: base?.logo, preferAddon: useAddon)
         m.background = pick(addon: addon?.background, tmdb: base?.background ?? l?.background, base: nil, preferAddon: useAddon)
         m.imdbRating = addon?.imdbRating ?? base?.imdbRating
+        m.videos = episodes(base: m.videos, addon: addon?.videos)
         return m
+    }
+
+    /// Package C (A-3): the base's episodes; only when it has none (a new series Cinemeta does not list yet) those of
+    /// the metadata addon, if at least one names season and episode.
+    public static func episodes(base: [MetaVideo]?, addon: [MetaVideo]?) -> [MetaVideo]? {
+        guard base?.isEmpty ?? true, let addon,
+              addon.contains(where: { $0.season != nil && $0.episode != nil }) else { return base }
+        return addon
     }
 }

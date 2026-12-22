@@ -14,8 +14,8 @@ private func st(_ name: String, _ desc: String = "") -> StreamItem {
 @Test func cachedBestLapsesWhenKeptEntriesExpireOnRead() throws {
     let t0 = Date(timeIntervalSince1970: 1_000_000)
     let maxAge = RevalidationPolicy.streams.usableFor
-    // Old state, 20 min ago: A with 1080p, B with 2160p DV Atmos.
-    let before = t0.addingTimeInterval(-20 * 60)
+    // Old state, 5 min ago: A with 1080p, B with 2160p DV Atmos.
+    let before = t0.addingTimeInterval(-5 * 60)
     let previous: [(addon: String, stream: StreamItem)] = [("A", st("[TB⚡] 1080p", "German")),
                                                           ("B", st("[TB⚡] 2160p", "German DV Atmos"))]
     // New search: A answers, B fails → B's entry is kept with its old fetch time.
@@ -34,14 +34,14 @@ private func st(_ name: String, _ desc: String = "") -> StreamItem {
     // Right after the store, reading yields the whole list: the kept values hold.
     let read0 = StreamListMerge.usable(list, fetchedAt: fetchedAt, storedAt: at, now: t0, maxAge: maxAge)
     #expect(cached.isCurrent(usableEntries: read0.count))
-    // 9 min later B's fetch is 29 min old: still shown, values hold.
-    let read9 = StreamListMerge.usable(list, fetchedAt: fetchedAt, storedAt: at, now: t0.addingTimeInterval(9 * 60), maxAge: maxAge)
-    #expect(cached.isCurrent(usableEntries: read9.count))
-    // 11 min later it is 31 min old: reading drops it, the kept values lapse; computed again they carry no DV/Atmos.
-    let read11 = StreamListMerge.usable(list, fetchedAt: fetchedAt, storedAt: at, now: t0.addingTimeInterval(11 * 60), maxAge: maxAge)
-    #expect(read11.count == 1)
-    #expect(!cached.isCurrent(usableEntries: read11.count))
-    let again = try #require(BestQuality.from(RankedStream.rank(read11)))
+    // 4 min later B's fetch is 9 min old: still shown, values hold.
+    let read4 = StreamListMerge.usable(list, fetchedAt: fetchedAt, storedAt: at, now: t0.addingTimeInterval(4 * 60), maxAge: maxAge)
+    #expect(cached.isCurrent(usableEntries: read4.count))
+    // 6 min later it is 11 min old: reading drops it, the kept values lapse; computed again they carry no DV/Atmos.
+    let read6 = StreamListMerge.usable(list, fetchedAt: fetchedAt, storedAt: at, now: t0.addingTimeInterval(6 * 60), maxAge: maxAge)
+    #expect(read6.count == 1)
+    #expect(!cached.isCurrent(usableEntries: read6.count))
+    let again = try #require(BestQuality.from(RankedStream.rank(read6)))
     #expect(!again.dolbyVision)
     #expect(!again.atmos)
     #expect(again.resolution == "1080p")

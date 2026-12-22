@@ -8,10 +8,13 @@ public protocol HTTPFetching: Sendable {
     func data(from url: URL) async throws -> Data
     /// Fix round 1: with explicit limits (addon timeout); fetchers without limits ignore them.
     func data(from url: URL, limits: HTTPLimits) async throws -> Data
+    /// Package C (A-1): never answered from, nor written to, the URL cache; fetchers without one ignore the difference.
+    func freshData(from url: URL, limits: HTTPLimits) async throws -> Data
 }
 
 public extension HTTPFetching {
     func data(from url: URL, limits: HTTPLimits) async throws -> Data { try await data(from: url) }
+    func freshData(from url: URL, limits: HTTPLimits) async throws -> Data { try await data(from: url, limits: limits) }
 }
 
 /// Task 2.3: kept for existing callers; goes through the shared `HTTPClient` with JSON limits.
@@ -22,6 +25,9 @@ public struct URLSessionFetcher: HTTPFetching {
     }
     public func data(from url: URL, limits: HTTPLimits) async throws -> Data {
         try await HTTPClientFetcher().data(from: url, limits: limits)
+    }
+    public func freshData(from url: URL, limits: HTTPLimits) async throws -> Data {
+        try await HTTPClientFetcher().freshData(from: url, limits: limits)
     }
 }
 
@@ -221,7 +227,8 @@ public struct AddonClient: Sendable {
 
     public func streams(_ addon: InstalledAddon, type: String, id: String) async throws -> [StreamItem] {
         let url = try resourceURL(addon, "stream", type: type, id: id)
-        let r = try JSONDecoder().decode(StreamsResponse.self, from: try await http.data(from: url, limits: addonLimits))
+        // Package C (A-1, NET-04): stream links expire and may carry keys, so they never go through the URL cache.
+        let r = try JSONDecoder().decode(StreamsResponse.self, from: try await http.freshData(from: url, limits: addonLimits))
         if r.skipped > 0 { log("streams", "\(addon.manifest.name) \(type)/\(id): \(AddonNotices.skippedText(r.skipped))") }
         if r.streams.count > AddonListCaps.streams {
             log("streams", "\(addon.manifest.name) \(type)/\(id): \(r.streams.count) Streams, gekappt auf \(AddonListCaps.streams)")

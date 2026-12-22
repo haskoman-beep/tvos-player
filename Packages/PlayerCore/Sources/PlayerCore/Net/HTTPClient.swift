@@ -240,15 +240,24 @@ final class ReaderBox: @unchecked Sendable {
 /// `HTTPFetching` (addon JSON) on top of `HTTPClient`: JSON limits, non-2xx throws `AddonError.http`.
 public struct HTTPClientFetcher: HTTPFetching {
     let client: HTTPClient
+    /// For `freshData`: a client without a URL cache.
+    let uncached: HTTPClient
     let limits: HTTPLimits
-    public init(client: HTTPClient = LimitedHTTPClient.shared, limits: HTTPLimits = .json) {
-        self.client = client; self.limits = limits
+    public init(client: HTTPClient = LimitedHTTPClient.shared, uncached: HTTPClient = LimitedHTTPClient.ephemeral,
+                limits: HTTPLimits = .json) {
+        self.client = client; self.uncached = uncached; self.limits = limits
     }
     public func data(from url: URL) async throws -> Data {
         try await data(from: url, limits: limits)
     }
     public func data(from url: URL, limits: HTTPLimits) async throws -> Data {
-        let (d, resp) = try await client.data(URLRequest(url: url), limits: limits, fresh: false)
+        try await Self.body(client, url, limits, fresh: false)
+    }
+    public func freshData(from url: URL, limits: HTTPLimits) async throws -> Data {
+        try await Self.body(uncached, url, limits, fresh: true)
+    }
+    private static func body(_ client: HTTPClient, _ url: URL, _ limits: HTTPLimits, fresh: Bool) async throws -> Data {
+        let (d, resp) = try await client.data(URLRequest(url: url), limits: limits, fresh: fresh)
         if !(200..<300).contains(resp.statusCode) { throw AddonError.http(resp.statusCode) }
         return d
     }

@@ -85,6 +85,7 @@ public struct DetailStages: Sendable, Equatable {
     public static func lateAddon(_ current: MetaDetail, addon: MetaDetail) -> MetaDetail {
         var merged = current
         if let rating = addon.imdbRating { merged.imdbRating = rating }
+        merged.videos = MetaImageChoice.episodes(base: current.videos, addon: addon.videos)
         return merged
     }
 }

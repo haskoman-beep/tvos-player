@@ -412,14 +412,17 @@ struct DetailView: View {
         // Cut off by leaving the page, the merge may lack parts; the next appearance merges again (or from cache).
         guard !Task.isCancelled, !fullMerged else { return }
         fullMerged = true
-        if let m { setMeta(m) }
+        if let m { setMetaKeepingSeason(m) }
         stages.addonSettled = true
         markLoad(.meta)
         // Not awaited: the late answer may take the addon's whole limit; the rest of the page does not wait for it.
         Task {
             guard let late = await model.lateAddonMeta(type: type, imdb: id), let current = meta else { return }
-            setMeta(DetailStages.lateAddon(current, addon: late))
-            RemoteLog.info("detail", "Addon nach der Wartezeit: nur die Bewertung übernommen")
+            let next = DetailStages.lateAddon(current, addon: late)
+            let episodes = (next.videos?.count ?? 0) - (current.videos?.count ?? 0)
+            setMetaKeepingSeason(next)
+            RemoteLog.info("detail", "Addon nach der Wartezeit: \(episodes > 0 ? "Bewertung und \(episodes) Folgen" : "nur die Bewertung") übernommen")
+            if episodes > 0 { await translateSeason() }
         }
     }
 
@@ -455,6 +458,14 @@ struct DetailView: View {
 
     /// Series: the season of the next unwatched episode (§3.2 „Weiter: S2 F5“), else of the last watched one; once,
     /// when the episodes come.
+    /// Package C (A-3): episodes that come only with the metadata addon arrive after the season was chosen (from an
+    /// empty list: season 1); then the first season there is takes its place.
+    private func setMetaKeepingSeason(_ m: MetaDetail) {
+        let hadSeasons = !seasons.isEmpty
+        setMeta(m)
+        if !hadSeasons, seasonChosen, let first = seasons.first, !seasons.contains(season) { season = first }
+    }
+
     private func chooseSeasonIfReady() {
         guard !seasonChosen, stages.showsEpisodes else { return }
         seasonChosen = true

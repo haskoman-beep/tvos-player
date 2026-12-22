@@ -8,7 +8,7 @@ import UIKit
 /// eingeschaltet – Sendung an den am Fernseher gewählten Log-Empfänger im Heimnetz (Bonjour `_playerlog._tcp`).
 /// Task 1.5 (SEC-2): Fern-Log standardmäßig aus; gesendet wird nur an den Dienstnamen aus den Geräte-Einstellungen,
 /// jede Sendung trägt `X-Player-Sig` (HMAC-SHA256 mit dem Geheimnis von der Handy-Seite). Bis zur Sendung bleiben
-/// die letzten 500 Zeilen im Speicher.
+/// die letzten 2000 Zeilen im Speicher (`LogOutbox`); was darüber hinaus verloren geht, steht als Zeile im Log.
 /// Wave 2 task 7 (SEC-07): each connection first asks `POST /hello` with a fresh nonce; only when the receiver proves
 /// the shared secret (`X-Receiver-Proof`) do the lines follow on the same connection, signed together with the time
 /// (`X-Player-Time`) against replay. Without a valid proof nothing is sent and the status shows
@@ -17,7 +17,7 @@ import UIKit
 final class RemoteLog {
     static let shared = RemoteLog()
     private let os = Logger(subsystem: "de.haskoman.player", category: "app")
-    private var pending: [LogLine] = []
+    private var pending = LogOutbox()
     private var ring: LogRing
     private var ringDirty = false
     private let ringURL: URL?
@@ -200,15 +200,13 @@ final class RemoteLog {
         ring.append(line)
         ringDirty = true
         pending.append(line)
-        if pending.count > 500 { pending.removeFirst(pending.count - 500) }
     }
 
     func flush() {
-        guard !sending, !pending.isEmpty, let key = secret,
+        guard !sending, let batch = pending.next(), let key = secret,
               let name = RemoteLogTarget.pick(enabled: enabled, receiver: receiver, secret: key, found: Array(found.keys)),
               let target = found[name] else { return }
-        let batch = pending
-        guard let body = try? JSONEncoder().encode(batch) else { return }
+        guard let body = try? JSONEncoder().encode(batch.lines) else { return }
         sending = true
         self.attempt += 1
         let attempt = self.attempt
@@ -222,31 +220,31 @@ final class RemoteLog {
                 c.send(content: Data(hello.utf8), completion: .contentProcessed { err in
                     guard err == nil else {
                         c.cancel()
-                        Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name) }
+                        Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, sent: nil, confirmed: nil, receiver: name) }
                         return
                     }
                     RemoteLog.readHead(c) { answer in
                         guard let answer else {
                             // No answer at all (connection lost): try again with the next flush.
                             c.cancel()
-                            Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name) }
+                            Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, sent: nil, confirmed: nil, receiver: name) }
                             return
                         }
                         guard LogSignature.receiverConfirmed(response: answer, nonce: nonce, secret: key) else {
                             c.cancel()
-                            Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: false, receiver: name) }
+                            Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, sent: nil, confirmed: false, receiver: name) }
                             return
                         }
                         RemoteLog.sendLines(c, body: body, secret: key) { ok in
                             Task { @MainActor in
-                                RemoteLog.shared.finished(attempt: attempt, ok: ok, count: batch.count, confirmed: true, receiver: name)
+                                RemoteLog.shared.finished(attempt: attempt, sent: ok ? batch : nil, confirmed: true, receiver: name)
                             }
                         }
                     }
                 })
             case .failed, .waiting:
                 c.cancel()
-                Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name) }
+                Task { @MainActor in RemoteLog.shared.finished(attempt: attempt, sent: nil, confirmed: nil, receiver: name) }
             default: break
             }
         }
@@ -256,7 +254,7 @@ final class RemoteLog {
             MainActor.assumeIsolated {
                 guard RemoteLog.shared.sending, RemoteLog.shared.attempt == attempt else { return }
                 c.cancel()
-                RemoteLog.shared.finished(attempt: attempt, ok: false, count: 0, confirmed: nil, receiver: name)
+                RemoteLog.shared.finished(attempt: attempt, sent: nil, confirmed: nil, receiver: name)
             }
         }
     }
@@ -294,15 +292,18 @@ final class RemoteLog {
 
     /// `confirmed`: result of `/hello` (nil when the connection failed or timed out before an answer).
     /// Only the first call for the current attempt counts.
-    private func finished(attempt: Int, ok: Bool, count: Int, confirmed: Bool?, receiver name: String) {
+    /// `sent`: the batch the receiver took, nil when it did not arrive.
+    private func finished(attempt: Int, sent: LogOutbox.Batch?, confirmed: Bool?, receiver name: String) {
         guard sending, attempt == self.attempt else { return }
-        if ok { pending.removeFirst(min(count, pending.count)) }
+        if let sent { pending.confirm(sent) }
         if let confirmed, confirmed == unconfirmed {
             unconfirmed = !confirmed
             if confirmed { RemoteLog.info("log", "Empfänger \(name) bestätigt") }
             else { RemoteLog.error("log", "Empfänger \(name) nicht bestätigt, Zeilen bleiben im Puffer") }
         }
         sending = false
+        // Package C (A-5): a backlog goes out at once instead of 500 lines every 5 s.
+        if let sent, sent.lines.count >= LogOutbox.defaultBatchLimit { flush() }
     }
 
     // MARK: Verlauf auf dem Gerät

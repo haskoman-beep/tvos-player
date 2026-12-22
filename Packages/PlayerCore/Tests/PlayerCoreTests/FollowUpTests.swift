@@ -77,7 +77,7 @@ import Testing
     #expect(!check(true, after: 30))            // noch frisch
     #expect(check(true, after: 120))            // veraltet, lückenhaft → Erneuerung übernehmen
     #expect(!check(false, after: 120))          // vollständig: alter Stand bleibt unter dem Fokus
-    #expect(!check(true, after: 31 * 60))       // abgelaufen: normaler Neuladeweg
+    #expect(!check(true, after: 11 * 60))       // abgelaufen: normaler Neuladeweg
     #expect(!check(true, after: 120, emptyUntil: now.addingTimeInterval(200)))
     #expect(!check(true, after: 120, allEmptyAt: now))
 }

@@ -24,7 +24,7 @@ private func stored(_ o: StreamCacheUpdate.Outcome<String>) -> (at: Date, list: 
 
 @Test func cacheUpdatePartialKeepsFailedAddonAndIsFreshOnlyBriefly() {
     let now = Date()
-    let t0 = now.addingTimeInterval(-600)
+    let t0 = now.addingTimeInterval(-300)
     let old: [Entry] = [("A", "a1"), ("B", "b1")]
     // B mit Zeitüberschreitung: b1 bleibt (alte Abrufzeit), der Stand ist nur 60 s frisch, danach veraltet.
     let o = StreamCacheUpdate.apply(fresh: [("A", "a2")], answered: ["A"], failed: ["B"],
@@ -35,7 +35,7 @@ private func stored(_ o: StreamCacheUpdate.Outcome<String>) -> (at: Date, list: 
     let at = s!.at
     #expect(RevalidationPolicy.streams.state(storedAt: at, now: now.addingTimeInterval(59)) == .fresh)
     #expect(RevalidationPolicy.streams.state(storedAt: at, now: now.addingTimeInterval(61)) == .stale)
-    #expect(RevalidationPolicy.streams.isUsable(storedAt: at, now: now.addingTimeInterval(20 * 60)))
+    #expect(RevalidationPolicy.streams.isUsable(storedAt: at, now: now.addingTimeInterval(8 * 60)))
 }
 
 @Test func cacheUpdateOnlyFailedAddonsAreKept() {
@@ -60,28 +60,28 @@ private func stored(_ o: StreamCacheUpdate.Outcome<String>) -> (at: Date, list: 
     #expect(stored(o2) == nil)
 }
 
-@Test func cacheUpdateRepeatedPartialDropsFailedAddonAfter30Minutes() {
+@Test func cacheUpdateRepeatedPartialDropsFailedAddonAfterTenMinutes() {
     let t0 = Date()
     var cache: (at: Date, list: [Entry]) = (t0, [("A", "a0"), ("B", "b0")])
     var fetched: [String: Date] = ["A": t0, "B": t0]
-    // B fällt ab Minute 5 dauerhaft aus; alle 5 min eine neue Suche.
-    for minutes in stride(from: 5.0, through: 25, by: 5) {
+    // B fällt ab Minute 2 dauerhaft aus; alle 2 min eine neue Suche.
+    for minutes in stride(from: 2.0, through: 8, by: 2) {
         let now = t0.addingTimeInterval(minutes * 60)
         let s = stored(StreamCacheUpdate.apply(fresh: [("A", "a\(Int(minutes))")], answered: ["A"], failed: ["B"],
                                                previous: cache, previousFetchedAt: fetched, now: now))!
         #expect(s.list.contains("b0"))
         cache = (s.at, s.list.map { $0 == "b0" ? ("B", $0) : ("A", $0) }); fetched = s.fetchedAt
     }
-    // Beim Lesen nach 31 min: b0 nicht mehr zeigen (M-A), obwohl der Stand selbst noch zeigbar ist.
-    let read = t0.addingTimeInterval(31 * 60)
+    // Beim Lesen nach 11 min: b0 nicht mehr zeigen (M-A), obwohl der Stand selbst noch zeigbar ist.
+    let read = t0.addingTimeInterval(11 * 60)
     #expect(RevalidationPolicy.streams.isUsable(storedAt: cache.at, now: read))
     let shown = StreamListMerge.usable(cache.list, fetchedAt: fetched, storedAt: cache.at, now: read,
                                        maxAge: RevalidationPolicy.streams.usableFor)
-    #expect(shown.map(\.stream) == ["a25"])
-    // Nächste Suche nach 31 min: b0 fällt auch beim Zusammenführen weg.
-    let s = stored(StreamCacheUpdate.apply(fresh: [("A", "a31")], answered: ["A"], failed: ["B"],
+    #expect(shown.map(\.stream) == ["a8"])
+    // Nächste Suche nach 11 min: b0 fällt auch beim Zusammenführen weg.
+    let s = stored(StreamCacheUpdate.apply(fresh: [("A", "a11")], answered: ["A"], failed: ["B"],
                                            previous: cache, previousFetchedAt: fetched, now: read))!
-    #expect(s.list == ["a31"])
+    #expect(s.list == ["a11"])
 }
 
 @Test func usableFallsBackToStoredAt() {

@@ -66,6 +66,14 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   Dolby Digital Plus 5.1 by default, and MDBList lists cannot be imported.
 
 ### Fixed
+- Source lists always come fresh from the addon and no longer from the system's URL cache, so an expired link is
+  really renewed. While the player waits for a renewed link it gives up after 10 seconds at most and tries the next
+  source. A source list is shown for 10 minutes instead of 30 before it is loaded again.
+- Collection import: an unreadable entry no longer stops the whole import. It is skipped and named in the summary.
+- An addon manifest with one unreadable type or ID prefix keeps the readable ones.
+- A series Cinemeta lists without episodes shows the episodes of the metadata addon.
+- Remote log: lines that arrive while others are being sent are no longer deleted, the buffer holds 2000 lines, and
+  lost lines are reported.
 - Leaving the player after Dolby Vision no longer stays black for 6 seconds.
 - If a source fails and the first new attempt fails too, playback continues at the same position with the same audio
   and subtitles (it could start at the beginning), also at the target of a jump that was still loading.

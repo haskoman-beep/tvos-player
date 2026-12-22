@@ -32,9 +32,10 @@ public struct AddonManifest: Codable, Sendable, Equatable {
         description = try? c.decodeIfPresent(String.self, forKey: .description)
         // Wave W-a: one unreadable resource or catalog no longer empties the whole list.
         resources = c.lenientList(AddonResource.self, .resources)?.items ?? []
-        types = (try? c.decode([String].self, forKey: .types)) ?? []
+        // Package C (A-8): one unreadable type or prefix no longer switches the addon off or opens it for every ID.
+        types = c.lenientStrings(.types) ?? []
         catalogs = c.lenientList(CatalogDescriptor.self, .catalogs)?.items ?? []
-        idPrefixes = try? c.decodeIfPresent([String].self, forKey: .idPrefixes)
+        idPrefixes = c.lenientStrings(.idPrefixes)
         logo = try? c.decodeIfPresent(String.self, forKey: .logo)
     }
 
@@ -69,8 +70,8 @@ public struct AddonResource: Codable, Sendable, Equatable {
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
-        types = try? c.decodeIfPresent([String].self, forKey: .types)
-        idPrefixes = try? c.decodeIfPresent([String].self, forKey: .idPrefixes)
+        types = c.lenientStrings(.types)
+        idPrefixes = c.lenientStrings(.idPrefixes)
     }
 
     public func encode(to encoder: Encoder) throws {

@@ -412,7 +412,10 @@ final class CollectionLinkStore: ObservableObject {
             let collections = r.collections.map { PreviewPack.apply(packIndex, to: $0) }
             probe = ImportSummary.videos(collections)
             let base = ImportSummary.of(collections)
-            line = { n in var s = base; s.sound = n; return s.line }
+            // Package C (A-2): only what could not be read; other notes stay in the import log.
+            let unread = parsedResult.warnings.filter { $0.key.hasSuffix("unlesbar") }
+            if !unread.isEmpty { RemoteLog.error("import", "Collections: übersprungen\(ImportSummary.note(unread))") }
+            line = { n in var s = base; s.sound = n; return s.line + ImportSummary.note(unread) }
         case .pack(let entries, let skipped):
             guard !entries.isEmpty else {
                 model.lastError = "Import: Das Preview Pack enthält keine abspielbaren Videos (mp4/mov/m3u8 über https)."

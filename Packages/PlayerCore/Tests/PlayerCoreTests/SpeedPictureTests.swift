@@ -105,7 +105,7 @@ private func entries(_ rows: [String: (count: Int, at: Date)]) -> [String: Timed
     let t = Date(timeIntervalSince1970: 100)
     #expect(p.isUsable(storedAt: t, now: t + 1000) && !p.isUsable(storedAt: t, now: t + 2000))
     #expect(RevalidationPolicy(freshFor: 100, usableFor: 10).usableFor == 100)
-    #expect(RevalidationPolicy.streams.freshFor == 90 && RevalidationPolicy.streams.usableFor == 1800)
+    #expect(RevalidationPolicy.streams.freshFor == 90 && RevalidationPolicy.streams.usableFor == 600)
 }
 
 // MARK: ImageTarget / ImageURLVariant

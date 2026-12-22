@@ -12,9 +12,15 @@ public struct NuvioImportResult: Sendable {
 /// Liest den Collections-Export von Nuvio (`nuvio-collections-*.json`).
 public enum NuvioImport {
     public static func parse(_ data: Data) throws -> NuvioImportResult {
-        let raw = try JSONDecoder().decode([RawCollection].self, from: data)
+        // Package C (A-2): an unreadable entry is skipped and counted; only a file without any readable one fails.
+        let list = try JSONDecoder().decode(LossyList<RawCollection>.self, from: data)
+        guard !list.items.isEmpty || list.failed == 0 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "no readable collection"))
+        }
+        let raw = list.items
         var skipped = 0
         var warnings: [String: Int] = [:]
+        if list.failed > 0 { warnings["Sammlung unlesbar"] = list.failed }
         var pending: [CatalogSource] = []
         var order: [String] = []
         var byTitle: [String: MediaCollection] = [:]
@@ -22,8 +28,11 @@ public enum NuvioImport {
         for rc in raw {
             var folders: [Folder] = []
             let ctitle = rc.title ?? "?"
+            if rc.unreadable > 0 { warnings["Kachel unlesbar", default: 0] += rc.unreadable }
             for rf in rc.folders ?? [] {
                 var sources: [CatalogSource] = []
+                skipped += rf.unreadable
+                if rf.unreadable > 0 { warnings["Quelle unlesbar", default: 0] += rf.unreadable }
                 // `catalogSources` = altes Feld für Addon-Kataloge (ohne `provider`).
                 for rs in (rf.sources ?? []) + (rf.catalogSources ?? []) {
                     guard let s = map(rs, warn: { warnings[$0, default: 0] += 1 }) else { skipped += 1; continue }
@@ -205,7 +214,7 @@ public enum NuvioImport {
                 return nil
             }
         case "trakt":
-            guard let l = r.traktListId else { return nil }
+            guard let l = r.traktListId, !l.string.isEmpty else { return nil }
             let mt = mediaType(r.mediaType)
             return CatalogSource(id: r.id ?? "trakt-\(l.string)", title: title, kind: .trakt(user: nil, list: l.string),
                                  mediaType: mt, sortBy: r.sortBy)
@@ -225,20 +234,64 @@ public enum NuvioImport {
 
     // MARK: Roh-Format (nur die Felder, die wir brauchen; Rest wird ignoriert)
 
-    struct RawCollection: Decodable { var id: String?; var title: String?; var folders: [RawFolder]? }
+    /// Package C (A-2): read leniently, numbers as text; `unreadable` counts skipped folders (or sources below).
+    struct RawCollection: Decodable {
+        var id: String?; var title: String?; var folders: [RawFolder]?
+        var unreadable = 0
+
+        enum CodingKeys: String, CodingKey { case id, title, folders }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.lenientString(.id); title = c.lenientString(.title)
+            let list = c.lenientList(RawFolder.self, .folders)
+            folders = list?.items; unreadable = list?.skipped ?? 0
+        }
+    }
     struct RawFolder: Decodable {
         var id: String?; var title: String?; var coverImageUrl: String?; var titleLogoUrl: String?
         var heroBackdropUrl: String?; var sources: [RawSource]?; var catalogSources: [RawSource]?
         /// Bewegtes Fokusbild (Welle F-g); `focusGifEnabled == false` schaltet es ab.
         var focusGifUrl: String?; var focusGifEnabled: Bool?
-        /// Wave F-o: focus video (mp4) and hero video; `focusVideoWebmUrl` is read but never used (no WebM on tvOS).
-        var focusVideoUrl: String?; var focusVideoWebmUrl: String?; var heroVideoUrl: String?
+        /// Wave F-o: focus video (mp4) and hero video; `focusVideoWebmUrl` is not read (no WebM on tvOS).
+        var focusVideoUrl: String?; var heroVideoUrl: String?
+        var unreadable = 0
+
+        enum CodingKeys: String, CodingKey {
+            case id, title, coverImageUrl, titleLogoUrl, heroBackdropUrl, sources, catalogSources
+            case focusGifUrl, focusGifEnabled, focusVideoUrl, heroVideoUrl
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.lenientString(.id); title = c.lenientString(.title)
+            coverImageUrl = c.lenientString(.coverImageUrl); titleLogoUrl = c.lenientString(.titleLogoUrl)
+            heroBackdropUrl = c.lenientString(.heroBackdropUrl)
+            focusGifUrl = c.lenientString(.focusGifUrl); focusGifEnabled = c.lenientBool(.focusGifEnabled)
+            focusVideoUrl = c.lenientString(.focusVideoUrl); heroVideoUrl = c.lenientString(.heroVideoUrl)
+            let s = c.lenientList(RawSource.self, .sources), old = c.lenientList(RawSource.self, .catalogSources)
+            sources = s?.items; catalogSources = old?.items
+            unreadable = (s?.skipped ?? 0) + (old?.skipped ?? 0)
+        }
     }
     struct RawSource: Decodable {
         var id: String?; var name: String?; var title: String?; var provider: String?
         var tmdbSourceType: String?; var mediaType: String?; var sortBy: String?
         var tmdbId: Scalar?; var traktListId: Scalar?; var addonId: String?; var catalogId: String?; var type: String?; var genre: String?
         var filters: [String: Scalar]?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, title, provider, tmdbSourceType, mediaType, sortBy, tmdbId, traktListId, addonId, catalogId, type, genre, filters
+        }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = c.lenientString(.id); name = c.lenientString(.name); title = c.lenientString(.title)
+            provider = c.lenientString(.provider); tmdbSourceType = c.lenientString(.tmdbSourceType)
+            mediaType = c.lenientString(.mediaType); sortBy = c.lenientString(.sortBy)
+            tmdbId = (try? c.decodeIfPresent(Scalar.self, forKey: .tmdbId)) ?? nil
+            traktListId = (try? c.decodeIfPresent(Scalar.self, forKey: .traktListId)) ?? nil
+            addonId = c.lenientString(.addonId); catalogId = c.lenientString(.catalogId)
+            type = c.lenientString(.type); genre = c.lenientString(.genre)
+            filters = (try? c.decodeIfPresent([String: Scalar].self, forKey: .filters)) ?? nil
+        }
     }
 
     /// Zahl, String oder Bool aus JSON als String.

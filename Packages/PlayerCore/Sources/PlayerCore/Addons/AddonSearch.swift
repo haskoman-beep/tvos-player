@@ -108,6 +108,9 @@ public enum AddonSearch {
     public static let timeoutChoices: [Double] = [8, 12, 15, 20, 30, 45]
     /// Lückenhaftes Ergebnis (ein Addon fehlt) nur so lange frisch, danach veraltet (zeigen, im Hintergrund neu fragen).
     public static let partialCacheSeconds: TimeInterval = 60
+    /// Package C (A-4): longest wait for a renewed link while the player stands still; then the next source is tried.
+    public static let reresolveMaxSeconds: Double = 10
+    public static func reresolveLimit(profile seconds: Double) -> Double { min(max(1, seconds), reresolveMaxSeconds) }
 
     /// Gespeicherter Wert → nächstliegende Auswahl (alte oder fremde Werte zeigen sonst keine Auswahl).
     public static func nearestChoice(_ seconds: Double) -> Double {
