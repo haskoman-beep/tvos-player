@@ -294,12 +294,15 @@ struct HomeRowView: View {
                 let routes = routeTable   // Task 3.8: once per row pass, not once per card
                 let kind = tileKind
                 let titles = titleSlot(kind)
-                Strip(expands: rowExpands(kind), kind: kind) {
+                Strip(expands: rowExpands(kind), kind: kind, ranked: row.style == .top10) {
                     ForEach(displayedEntries) { e in
                         let m = e.item
                         let r = routes[m.id] ?? .detail(m)
-                        listCard(r, item: m, rank: row.style == .top10 ? e.rank : nil, titles: titles, kind: kind) {
-                            cardContent(e, kind: kind, titled: titles != nil)
+                        let rank: Int? = row.style == .top10 ? e.rank : nil
+                        RankedCard(rank: rank) {
+                            listCard(r, item: m, rank: rank, titles: titles, kind: kind) {
+                                cardContent(e, kind: kind, titled: titles != nil)
+                            }
                         }
                     }
                 }
@@ -318,7 +321,7 @@ struct HomeRowView: View {
     }
 
     /// Task 5.1: the card of one entry. The form comes from `tileKind` (card form option), not from the row style
-    /// alone; Top 10 and hero rows keep their own cards.
+    /// alone; hero rows keep their own card. Top 10: a poster, its numeral stands outside the button (`RankedCard`).
     @ViewBuilder private func cardContent(_ e: RowEntry, kind: TileKind, titled: Bool) -> some View {
         let m = e.item
         if row.content == .list(.upcoming) {
@@ -326,7 +329,6 @@ struct HomeRowView: View {
         } else {
             switch row.style {
             case .hero: HeroCard(item: m)
-            case .top10: Top10Card(item: m, rank: e.rank).equatable()
             default:
                 if kind == .landscape { LandscapeCard(item: m).equatable() } else { PosterCard(item: m).equatable() }
             }
@@ -400,22 +402,24 @@ struct HomeRowView: View {
         // Task 5.1: same title room as the loaded cards, so the row does not grow when they arrive.
         let strip = titleSlot(kind)?.strip ?? 0
         let box = focusBox
-        return Strip(expands: rowExpands(kind), kind: kind) {
+        return Strip(expands: rowExpands(kind), kind: kind, ranked: row.style == .top10) {
             ForEach(0..<n, id: \.self) { i in
-                VStack(spacing: 0) {
-                    Button {} label: {
-                        TilePlaceholder(kind: kind, rank: row.style == .top10 ? i + 1 : nil)
-                            // Build 6; third review M1: removed while focused (row loaded) = latched for the hand-over.
-                            .background {
-                                ButtonFocusProbe(report: { f in box.placeholder(i, focused: f) },
-                                                 gone: { box.placeholderGone(i) })
-                            }
+                RankedCard(rank: row.style == .top10 ? i + 1 : nil, loading: true) {
+                    VStack(spacing: 0) {
+                        Button {} label: {
+                            TilePlaceholder(kind: kind)
+                                // Build 6; third review M1: removed while focused (row loaded) = latched for the hand-over.
+                                .background {
+                                    ButtonFocusProbe(report: { f in box.placeholder(i, focused: f) },
+                                                     gone: { box.placeholderGone(i) })
+                                }
+                        }
+                            .modifier(CardButtonStyleModifier())
+                            .focused($focusedPlaceholder, equals: i)
+                            .homeRowMenu(menu)
+                            .accessibilityLabel("\(title), lädt")
+                        if strip > 0 { Color.clear.frame(height: strip).accessibilityHidden(true) }
                     }
-                        .modifier(CardButtonStyleModifier())
-                        .focused($focusedPlaceholder, equals: i)
-                        .homeRowMenu(menu)
-                        .accessibilityLabel("\(title), lädt")
-                    if strip > 0 { Color.clear.frame(height: strip).accessibilityHidden(true) }
                 }
             }
         }
@@ -777,6 +781,8 @@ struct Strip<C: View>: View {
     /// Wave F-k: tile form of the row; sets the room for the focus lift (same for placeholders, status tile and
     /// cards of one row, so the row does not jump when its entries arrive). No default (R1 M4): every row names it.
     let kind: TileKind
+    /// Top 10: numerals in front of the cards; a left move leaves room for them.
+    var ranked = false
     @ViewBuilder let content: C
     /// Wave F-p R1: write-only scroll target of this row (see below); never read.
     @State private var position = ScrollPosition(idType: String.self)
@@ -831,7 +837,8 @@ struct Strip<C: View>: View {
         } action: { _, v in
             scrollBox.geometry = v
         }
-        .scrollTargetBehavior(StripFocusScroll(box: scrollBox, clearance: Double(Theme.Space.edge)))
+        .scrollTargetBehavior(StripFocusScroll(
+            box: scrollBox, clearance: Double(Theme.Space.edge + (ranked ? RankNumeral.leadingRoom(s) : 0))))
         .environment(\.cardScale, s)
         .environment(\.expandPosters, expand)
         // Ohne eigene Animation: läuft in der Transaktion des Aufklappens mit, damit nur eine Bewegung entsteht.
@@ -1009,19 +1016,6 @@ struct HeroCard: View {
     }
 }
 
-struct Top10Card: View {
-    let item: MetaPreview
-    let rank: Int
-    @Environment(\.cardScale) private var scale
-    var body: some View {
-        HStack(alignment: .bottom, spacing: -30 * scale) {
-            Text("\(rank)").font(.system(size: 220 * scale, weight: .black)).foregroundStyle(.white.opacity(0.85))
-                .shadow(radius: 8)
-            PosterCard(item: item)
-        }
-    }
-}
-
 struct FolderTile: View {
     let folder: Folder
     let logoStyle: Bool
@@ -1089,25 +1083,13 @@ struct FolderTile: View {
     }
 }
 
-/// Welle F-f: Platzhalter einer ladenden Reihe in Endgröße (gleiche Maße wie die Karte, Poster mit Plakettenstreifen,
-/// Top 10 mit Rangziffer), damit die Reihe beim Eintreffen der Einträge nicht springt.
+/// Welle F-f: Platzhalter einer ladenden Reihe in Endgröße (gleiche Maße wie die Karte, Poster mit Plakettenstreifen),
+/// damit die Reihe beim Eintreffen der Einträge nicht springt.
 struct TilePlaceholder: View {
     let kind: TileKind
-    var rank: Int? = nil
     @Environment(\.cardScale) private var scale
 
     var body: some View {
-        if let rank {
-            HStack(alignment: .bottom, spacing: -30 * scale) {
-                Text("\(rank)").font(.system(size: 220 * scale, weight: .black)).foregroundStyle(.white.opacity(0.25))
-                tile
-            }
-        } else {
-            tile
-        }
-    }
-
-    private var tile: some View {
         let size = Theme.Tile.size(kind, scale)
         return VStack(spacing: 0) {
             Theme.Tile.placeholder.frame(width: size.width, height: size.height)
