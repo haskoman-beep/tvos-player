@@ -66,19 +66,21 @@ public struct LookChrome: Sendable, Hashable {
     public static let listWidth: CGFloat = 1000
 }
 
-/// Task 5.6: the entries of the settings root in each layout. All three show the same phone entry and the same
+/// Task 5.6: the entries of the settings root in each layout. All three show the same phone entry, the search and the same
 /// categories (same rows below them); they differ only in the headers.
 public enum SettingsLayoutTree {
     public enum Entry: Hashable, Sendable {
         /// „Am Handy einrichten“.
         case phone
+        /// „Einstellung suchen“.
+        case search
         /// Group header (or gap for System) of the two-column layout.
         case group(SettingsGroup)
         case category(SettingsCategory)
     }
 
     public static func entries(_ layout: LookSettingsLayout) -> [Entry] {
-        var out: [Entry] = [.phone]
+        var out: [Entry] = [.phone, .search]
         for c in SettingsCategory.allCases {
             if layout == .spalten, c.startsGroup { out.append(.group(c.group)) }
             out.append(.category(c))

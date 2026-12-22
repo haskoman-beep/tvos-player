@@ -101,6 +101,7 @@ struct SettingsSubpage<Content: View>: View {
         SettingsPage(title: title, summary: summary) { content }
             // Task 5.6: a subpage pushed from the `liste` layout is a page of its own again.
             .environment(\.settingsEmbedded, false)
+            .environment(\.settingsTarget, nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .settingsSurface()
             .onAppear { RemoteLog.info("nav", "Einstellungen › \(title)") }

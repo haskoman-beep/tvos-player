@@ -87,12 +87,12 @@ struct SettingsView: View {
                          entry: { CategoryEntry(title: $0.title, symbol: $0.symbol, tint: $0.tint) },
                          groupLabel: { $0.groupLabel },
                          onExit: { leave("Kategorienspalte") },
-                         header: { phoneTile },
+                         header: { headerTiles },
                          content: { content($0) })
         case .kacheln:
             SettingsTilesView(selected: $selected, leave: { leave("Kachelraster") }, content: { content($0) })
         case .liste:
-            SettingsListView(selected: $selected, leave: { leave("Liste") }, header: { phoneTile }, content: { content($0) })
+            SettingsListView(selected: $selected, leave: { leave("Liste") }, header: { headerTiles }, content: { content($0) })
         }
     }
 
@@ -101,7 +101,23 @@ struct SettingsView: View {
         latched = l
     }
 
-    /// Kopfkachel: genau ein Knopf als Wurzel (Vorgabe von `CategoryList`).
+    /// Kopf: nur Knöpfe als Wurzeln, kein Container (Vorgabe von `CategoryList`: `.focused` gilt dann für jeden).
+    @ViewBuilder private var headerTiles: some View {
+        phoneTile
+        searchTile
+    }
+
+    private var searchTile: some View {
+        NavigationLink {
+            SettingsSearchView()
+        } label: {
+            SettingsRowLabel(symbol: "magnifyingglass", tint: Theme.CategoryTint.system.color, title: SettingsSearchView.title,
+                             detail: SettingsSearchView.detail, accessory: .chevron, reserveDetailSpace: false)
+        }
+        .buttonStyle(ThemeRowButtonStyle(maxWidth: .infinity))
+        .settingsRowAccessibility(title: SettingsSearchView.title, detail: SettingsSearchView.detail, accessory: .chevron)
+    }
+
     private var phoneTile: some View {
         NavigationLink {
             PhoneInputView()
@@ -114,8 +130,15 @@ struct SettingsView: View {
         .settingsRowAccessibility(title: "Am Handy einrichten", detail: "Addons, Schlüssel, Importe", accessory: .chevron)
     }
 
-    @ViewBuilder private func content(_ c: SettingsCategory) -> some View {
-        switch c {
+    private func content(_ c: SettingsCategory) -> some View { SettingsCategoryContent(category: c) }
+}
+
+/// The page of one category (all layouts and the hits of the settings search).
+struct SettingsCategoryContent: View {
+    let category: SettingsCategory
+
+    var body: some View {
+        switch category {
         case .profile: ProfileSettings()
         case .addons: AddonSettings()
         case .sources: SourceCategorySettings()

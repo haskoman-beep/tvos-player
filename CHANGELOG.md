@@ -20,6 +20,8 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
 <!-- Build 1 of the improvement plan (maintainers): CI runs the PlayerCore tests before every build; profile decoding never fails on a single value; fixed measuring points for the remote log. -->
 
 ### Added
+- Settings: „Einstellung suchen“ (find a setting) above the categories. It finds rows by title and by other words
+  („Receiver“, „OLED“), forgives a typo, shows where the row is, and opens its page with the focus on the row.
 - „Profile nicht lesbar“ (profiles not readable): if the stored profiles cannot be read, the app shows this page
   instead of starting with an empty profile, and saves nothing until you choose „Erneut versuchen“ (try again),
   „Diese Fassung laden“ (load an older version) or „Neu anfangen“ (start over). The unreadable state is always kept

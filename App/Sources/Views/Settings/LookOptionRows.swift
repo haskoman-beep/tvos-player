@@ -138,7 +138,8 @@ private struct LookOptionRow: View {
         }
         .buttonStyle(ThemeRowButtonStyle())
         .settingsRowAccessibility(title: entry.label, detail: detail,
-                                  accessory: .value(overridden ? "\(value), angepasst" : value))
+                                  accessory: .value(overridden ? "\(value), angepasst" : value),
+                                  searchKey: SettingsSearch.lookKey(entry.key))
         .settingsUnavailable(!enabled)
         .contextMenu {
             if overridden {

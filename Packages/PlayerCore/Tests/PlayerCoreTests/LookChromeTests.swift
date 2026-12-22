@@ -16,12 +16,12 @@ import Testing
     }
     // Two columns keep today's group headers (System only with a gap), tiles have none, the list names each
     // category (its rows follow under the header).
-    #expect(columns == [.phone, .group(.content), .category(.profile), .category(.addons), .category(.sources),
+    #expect(columns == [.phone, .search, .group(.content), .category(.profile), .category(.addons), .category(.sources),
                         .group(.interface), .category(.home), .category(.appearance),
                         .group(.playback), .category(.playback), .category(.audio), .category(.picture),
                         .group(.system), .category(.system)])
-    #expect(SettingsLayoutTree.entries(.kacheln) == [.phone] + SettingsCategory.allCases.map { .category($0) })
-    #expect(SettingsLayoutTree.entries(.liste) == [.phone] + SettingsCategory.allCases.map { .category($0) })
+    #expect(SettingsLayoutTree.entries(.kacheln) == [.phone, .search] + SettingsCategory.allCases.map { .category($0) })
+    #expect(SettingsLayoutTree.entries(.liste) == [.phone, .search] + SettingsCategory.allCases.map { .category($0) })
 }
 
 @Test func clockTextUsesLocale24h() {

@@ -2,7 +2,7 @@ import SwiftUI
 import PlayerCore
 
 /// Task 5.6 (D-19): settings layout `kacheln`. Title „Einstellungen“ (`pageTitle`), below a grid of 4 columns,
-/// gap 26, tiles 230 high with the radius `cornerRadius + 6` (`LookChrome`). The phone entry comes first, then the
+/// gap 26, tiles 230 high with the radius `cornerRadius + 6` (`LookChrome`). The phone entry comes first, then the search and the
 /// nine categories (`SettingsLayoutTree.entries(.kacheln)`). A tile opens its category as a page of its own; Menu
 /// there goes back to the grid, Menu on the grid leaves the settings (`leave`, N2).
 struct SettingsTilesView<Content: View>: View {
@@ -22,6 +22,7 @@ struct SettingsTilesView<Content: View>: View {
                 Text("Einstellungen").textRole(.pageTitle).accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: LookChrome.tileSpacing) {
                     phoneTile
+                    searchTile
                     ForEach(SettingsCategory.allCases) { c in
                         categoryTile(c)
                     }
@@ -46,6 +47,17 @@ struct SettingsTilesView<Content: View>: View {
         .buttonStyle(SettingsTileButtonStyle(radius: theme.chrome.tileRadius))
         .accessibilityLabel("Am Handy einrichten")
         .accessibilityHint("Addons, Schlüssel, Importe")
+    }
+
+    private var searchTile: some View {
+        NavigationLink {
+            SettingsSearchView()
+        } label: {
+            SettingsTileLabel(symbol: "magnifyingglass", tint: Theme.CategoryTint.system.color, title: SettingsSearchView.title)
+        }
+        .buttonStyle(SettingsTileButtonStyle(radius: theme.chrome.tileRadius))
+        .accessibilityLabel(SettingsSearchView.title)
+        .accessibilityHint(SettingsSearchView.detail)
     }
 
     private func categoryTile(_ c: SettingsCategory) -> some View {

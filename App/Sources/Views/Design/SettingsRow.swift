@@ -141,12 +141,14 @@ struct SettingsToggleRow: View {
 
 extension View {
     /// Einheitliche VoiceOver-Texte einer Zeile: Titel als Label, Wert als Wert, Beschreibung als Hinweis.
-    func settingsRowAccessibility(title: String, detail: String?, accessory: SettingsRowAccessory) -> some View {
+    /// `searchKey`: how the settings search finds the row, when not by its title (`SettingsSearchEntry.rowKey`).
+    func settingsRowAccessibility(title: String, detail: String?, accessory: SettingsRowAccessory, searchKey: String? = nil) -> some View {
         // Auf dem Knopf selbst gesetzt (kein eigenes Element), damit die Aktivierung erhalten bleibt.
         self
             .accessibilityLabel(title)
             .accessibilityValue(accessory.valueText ?? "")
             .accessibilityHint(DesignText.accessibilityLabel([detail]))
+            .modifier(SettingsTargetModifier(key: searchKey ?? title))
     }
 }
 

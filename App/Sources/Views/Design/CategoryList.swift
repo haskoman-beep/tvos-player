@@ -26,9 +26,9 @@ enum CategoryGroupLabel: Equatable {
 ///   nicht auf dem geometrisch nächsten.
 /// - Menu (N3): aus der rechten Spalte auf den aktiven Eintrag, aus der linken Spalte `onExit`.
 ///
-/// `header` steht über den Einträgen (z. B. die Kopfkachel „Am Handy einrichten“). **Die Wurzel des Kopfs muss
-/// selbst genau ein Knopf sein** (z. B. eine `SettingsRow`), kein Container mit einem Knopf darin: nur dann greift
-/// `.focused(_, equals: .header)`. Sonst bliebe `focused == nil`, Menu auf dem Kopf spränge auf den aktiven
+/// `header` steht über den Einträgen (z. B. „Am Handy einrichten“ und „Einstellung suchen“). **Jede Wurzel des Kopfs
+/// muss selbst ein Knopf sein** (z. B. eine `SettingsRow`), kein Container mit Knöpfen darin: nur dann greift
+/// `.focused(_, equals: .header)` für jeden. Sonst bliebe `focused == nil`, Menu auf dem Kopf spränge auf den aktiven
 /// Eintrag statt `onExit`, und „runter“ vom Kopf würde auf den aktiven Eintrag umgelenkt.
 struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
     let items: [Item]
