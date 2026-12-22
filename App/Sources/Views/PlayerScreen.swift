@@ -298,6 +298,8 @@ struct PlayerControls<E: PlaybackEngine>: View {
     @State private var startAudioReload: (target: Int, at: ContinuousClock.Instant, sawLoading: Bool)?
     @State private var hideTask: Task<Void, Never>?
     @State private var loadError: String?
+    /// Shown on the error card while a longer wait before the next attempt runs.
+    @State private var retryHint: String?
     @State private var tick = 0
     /// Task 3.2: which start steps run after each successful load (PlayerCore `StartSequence`).
     /// Intern auch für PlayerScrub.swift und PlayerSidePanel.swift (Nutzersprung verwirft den Sync-Sprung).
@@ -338,16 +340,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 .opacity(upNextFullScreen ? 0 : 1)
             PlayerLoadingSteps(engine: engine)
             PlayerNetworkBanner(text: stab.networkNotice)
-            if let e = loadError ?? engine.errorText {
-                // Auch auf dem Bildschirm ohne Schlüssel/volle Adressen (Fotos, Bildschirmfotos).
-                // Task 5.4: an overlay card; the state colour only on the symbol (A5: never colour alone).
-                OverlayCard {
-                    HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.Tone.error.color)
-                        Text("Fehler: \(LogRedact.text(e))").textRole(.rowTitle)
-                    }
-                }
-            }
+            if let e = loadError ?? engine.errorText { errorCard(e) }
             // F-h3: Leiste unten bzw. Menü decken den unteren Rand; dann keine Steuerleiste darunter.
             if showOverlay && !panelCoversBottom && !pauseCard.isVisible && !upNextFullScreen {
                 // Höhe der Steuerleiste (Titel, Folge, Plaketten, Zeitleiste, Hinweis) → controlsInset der Untertitel.
@@ -534,6 +527,20 @@ struct PlayerControls<E: PlaybackEngine>: View {
         .onPlayerLifecycle { handlePhase($0) }
         .playbackErrorAlert($failureNotice, chooseOther: { leaveWithModeSwitch() },
                             retry: { recoveryPlan.reset(); life.userResumed(); recover("Erneut versuchen", manual: true) })
+    }
+
+    /// Auch auf dem Bildschirm ohne Schlüssel/volle Adressen (Fotos, Bildschirmfotos).
+    /// Task 5.4: an overlay card; the state colour only on the symbol (A5: never colour alone).
+    private func errorCard(_ e: String) -> some View {
+        OverlayCard {
+            HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.Tone.error.color)
+                VStack(alignment: .leading, spacing: theme.space.xs) {
+                    Text("Fehler: \(LogRedact.text(e))").textRole(.rowTitle)
+                    if let retryHint { Text(retryHint).textRole(.rowDetail) }
+                }
+            }
+        }
     }
 
     /// Laden, Ton- und UT-Wahl, Start. Läuft als `loadTask` genau einmal je Player.
@@ -996,8 +1003,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
         var step = planned
         if case .giveUp = planned {
             // Trailer: nie stehen bleiben (zurück zur Detailseite mit Hinweis); Nutzerwunsch: trotzdem versuchen.
-            if fallsBackOnLoadError { step = .nextSource } else if manual { step = .retrySame(delay: 0) }
-        }
+            if fallsBackOnLoadError { step = .nextSource } else if manual { step = planned.forManualRetry }
+        } else if manual { step = planned.forManualRetry }
+        retryHint = step.waitHint(for: cls)
         RemoteLog.info("player", "Fehler eingeordnet: \(cls.rawValue) (\(failure.logText)) → \(step) · Versuch \(recoveryPlan.total)/\(recoveryPlan.maxAttempts) · bei \(Int(lastGoodTime))s")
         // Start hängt noch in engine.load (Lade-Wächter, Netz): abbrechen; neu gestartet wird unten bzw. nach dem Netz.
         // Auch eine angesetzte, noch nicht begonnene Wiederholung (`startPending`, Wartezeit/frischer Link) zählt.
@@ -1026,6 +1034,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             loadTask = Task {
                 if case .retrySame(let delay) = step, delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
                 guard !Task.isCancelled, !leaving else { return }
+                retryHint = nil
                 if step == .reresolve {
                     let fresh = await reresolve?()
                     guard !Task.isCancelled, !leaving else { return }
@@ -1063,7 +1072,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         let audioLanguage = reload.choice.audioLanguage, audioBefore = reload.choice.audio
         // The track that was playing, so the fresh load does not start with the engine's choice and load again.
         var reloadPrefs = resolvedPrefs ?? prefs
-        reloadPrefs.audioTrack = audioBefore?.audioID
+        reloadPrefs.audioTrack = audioBefore?.audioID ?? startAudioTrack
         recoverTask?.cancel()
         recoverGen &+= 1
         let gen = recoverGen
@@ -1075,6 +1084,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 RemoteLog.info("player", "Neu laden in \(Int(delay)) s")
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, !leaving else { return }
+                retryHint = nil
             }
             if step == .reresolve {
                 let fresh = await reresolve?()
@@ -1087,7 +1097,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 RemoteLog.info("player", "Frischer Link · load ab \(Int(pos))s")
                 var freshPrefs = prefs
                 freshPrefs.headers = fresh.headers
-                freshPrefs.audioTrack = audioBefore?.audioID
+                freshPrefs.audioTrack = audioBefore?.audioID ?? startAudioTrack
                 do {
                     try await engine.load(fresh.url, start: pos, prefs: freshPrefs)
                     resolvedURL = fresh.url; resolvedPrefs = freshPrefs; reloaded = true

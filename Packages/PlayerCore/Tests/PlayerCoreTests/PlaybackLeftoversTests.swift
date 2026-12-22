@@ -70,7 +70,27 @@ private func wish(_ lang: String, forced: Bool = false, sdh: Bool = false) -> Tr
     #expect(p.next(for: PlaybackFailure(kind: "vodSourceFailed", domain: "NSURLErrorDomain", code: -1001)).1 == .nextSource)
 }
 
+@Test func pressingRetryNeverWaitsForTheThrottle() {
+    #expect(RecoveryStep.retrySame(delay: 10).forManualRetry == .retrySame(delay: 2))
+    #expect(RecoveryStep.retrySame(delay: 0).forManualRetry == .retrySame(delay: 0))
+    #expect(RecoveryStep.giveUp(message: "x").forManualRetry == .retrySame(delay: 0))
+    #expect(RecoveryStep.nextSource.forManualRetry == .nextSource)
+    #expect(RecoveryStep.reresolve.forManualRetry == .reresolve)
+}
+
+@Test func longWaitsHaveAHint() {
+    #expect(RecoveryStep.retrySame(delay: 10).waitHint(for: .rateLimited) == "Dienst drosselt gerade. Neuer Versuch in 10 Sekunden …")
+    #expect(RecoveryStep.retrySame(delay: 2).waitHint(for: .timeout) == nil)
+    #expect(RecoveryStep.nextSource.waitHint(for: .timeout) == nil)
+}
+
 // MARK: Subtitle charset by language
+
+@Test func damagedUTF8StaysUTF8InLegacyLanguages() {
+    let text = "Kérem, őrizze meg a nyugalmát, és üljön le! Köszönöm szépen, viszontlátásra."
+    let d = SubtitleCharset.decode(Data(Array(text.utf8) + [0xFF]), language: "hu")
+    #expect(d.text.hasPrefix(text) && d.source == .utf8)
+}
 
 @Test func legacyCharsetFollowsTheSubtitleLanguage() {
     // "Zażółć gęślą" in CP1250, "Привет" in CP1251, "Γειά" in CP1253.

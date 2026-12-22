@@ -41,6 +41,8 @@ public enum SubtitleCharset {
         if b.starts(with: [0xFE, 0xFF]) { return (decodeUTF16(Array(b.dropFirst(2)), littleEndian: false), .utf16BE) }
         if let le = utf16WithoutBOM(b) { return (decodeUTF16(b, littleEndian: le), le ? .utf16LE : .utf16BE) }
         if let s = decodeUTF8(b) { return (s, .utf8) }
+        // A UTF-8 file with a few broken bytes: reading it as a legacy page would garble every special character.
+        if legacy != .cp1252, isDamagedUTF8(b) { return (String(decoding: b, as: UTF8.self), .utf8) }
         if let table = legacyTables[legacy] { return (decode(b, high: table), legacy) }
         return (decodeCP1252(b), .cp1252)
     }
@@ -66,6 +68,17 @@ public enum SubtitleCharset {
         }
         return [.cp1250: table(.windowsCP1250), .cp1251: table(.windowsCP1251), .cp1253: table(.windowsCP1253)]
     }()
+
+    /// Bytes above 0x7F are nearly all part of valid UTF-8 sequences (at least ten good ones per bad byte).
+    private static func isDamagedUTF8(_ b: [UInt8]) -> Bool {
+        var good = 0, bad = 0, i = 0
+        while i < b.count {
+            guard b[i] >= 0x80 else { i += 1; continue }
+            if let need = continuationCount(b[i]), i + need < b.count,
+               b[(i + 1)...(i + need)].allSatisfy({ (0x80...0xBF).contains($0) }) { good += 1; i += need + 1 } else { bad += 1; i += 1 }
+        }
+        return good >= bad * 10 && good > 0
+    }
 
     private static func decode(_ bytes: [UInt8], high: [Unicode.Scalar]) -> String {
         var scalars = String.UnicodeScalarView()

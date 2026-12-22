@@ -85,6 +85,21 @@ public enum RecoveryStep: Equatable, Sendable {
     case giveUp(message: String)
     /// Kein Netz: Meldung zeigen und weitermachen, sobald das Netz zurück ist (`RecoveryPlanner.networkRestored`).
     case waitForNetwork(message: String)
+
+    /// The user asked for a new attempt: no long wait (each press would start it again), and no giving up.
+    public var forManualRetry: RecoveryStep {
+        switch self {
+        case .retrySame(let delay): .retrySame(delay: min(delay, 2))
+        case .giveUp: .retrySame(delay: 0)
+        default: self
+        }
+    }
+
+    /// Text for a wait long enough to look like a standstill; nil = no hint.
+    public func waitHint(for cls: PlaybackErrorClass) -> String? {
+        guard case .retrySame(let delay) = self, delay >= 5 else { return nil }
+        return "\(cls.label). Neuer Versuch in \(Int(delay)) Sekunden …"
+    }
 }
 
 /// Umstände eines Fehlers, die die Engine nicht kennt (aus der App: Netzpfad, Ton-Route).
