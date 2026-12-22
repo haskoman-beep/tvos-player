@@ -10,8 +10,10 @@ import PlayerCore
 /// Fokus der Startseite. Kacheln melden sich über `set`, die Hero-Knöpfe über `leaveRows`.
 @MainActor @Observable
 final class HomeFocus {
-    /// Zuletzt (entprellt) fokussierte Kachel.
+    /// Card the hero shows while the focus is in the rows; nil: the slide stays (until the first card has rested).
     private(set) var item: MetaPreview?
+    /// The card shown last; `item` again when the focus comes back to it (`HeroBackdropFollow.visible`).
+    @ObservationIgnored private var lastItem: MetaPreview?
     /// Fokus liegt in den Reihen (nicht auf den Hero-Knöpfen).
     private(set) var inRows = false
     @ObservationIgnored private var pending: Task<Void, Never>?
@@ -80,6 +82,7 @@ final class HomeFocus {
         HeroBackdropPreloader.focusMoved(to: m.heroPicture)
         // Task 5.2: no token = nothing to show (option off, or this card is shown already): prefetch only.
         let token = follow.focus(m.id, follows: followsBackdrop)
+        syncItem()
         let restMs: Int = rest.moved(at: landed, wantsSwap: token != nil)
         let restBase: Int = rest.base   // review 1: the stamp names the base this wait was computed with
         let stop = FocusRest.stop(alreadyShown: token == nil, backdropRest: restMs,
@@ -105,7 +108,8 @@ final class HomeFocus {
                         BackdropSwapStamp.last = (pic, landed, cached, restBase)
                         HeroBackdropPreloader.swapped(pic, inMemory: cached)
                     }
-                    self.item = m
+                    self.lastItem = m
+                    self.syncItem()
                     // b5r: rest waited and how many cards of the burst got no swap (next device test).
                     let skipped: Int = self.rest.swapped()
                     let burst: String = skipped > 0 ? " · \(skipped) Karten davor ohne Wechsel" : ""
@@ -118,6 +122,11 @@ final class HomeFocus {
             self.pending = nil
             onRest()
         }
+    }
+
+    private func syncItem() {
+        let new = follow.visible != nil && follow.visible == lastItem?.id ? lastItem : nil
+        if new != item { item = new }
     }
 
     /// Task 4.1a (F-A-12): a row gained or lost the focus. When no row holds it for 300 ms (sidebar, top bar, the
@@ -148,16 +157,16 @@ final class HomeFocus {
     }
 
     /// P2 fix round: the home page is visible again; rows that still hold the focus report it on appear and
-    /// cancel the check started here.
+    /// cancel the check started here. They need more than 500 ms for that, so this check waits longer.
     func resume() {
         suspended = false
-        checkOutside()
+        checkOutside(returning: true)
     }
 
-    private func checkOutside() {
+    private func checkOutside(returning: Bool = false) {
         guard !suspended, focusedRows.isEmpty, inRows, outside == nil else { return }
         outside = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .milliseconds(HomeOutsideRest.milliseconds(returning: returning)))
             guard !Task.isCancelled, let self else { return }
             self.outside = nil
             guard self.focusedRows.isEmpty, self.inRows else { return }
@@ -175,6 +184,27 @@ final class HomeFocus {
         follow.leave()
         rest.reset()
         if inRows { inRows = false }
+        syncItem()
+    }
+}
+
+/// A page lies on top of the home page. Known as soon as the page is pushed; `onDisappear` comes only after the
+/// transition (and not at all when a second page follows at once), too late for the check of `HomeFocus.checkOutside`.
+@MainActor @Observable final class HomeCover {
+    static let shared = HomeCover()
+    var covered = false
+}
+
+/// Tells `HomeFocus` about `HomeCover`; a view of its own, so the home page does not render again for it.
+struct HomeCoverWatch: View {
+    let focus: HomeFocus
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: HomeCover.shared.covered) { _, covered in
+                if covered { focus.suspend() } else { focus.resume() }
+            }
     }
 }
 
@@ -292,10 +322,11 @@ extension Route {
 /// Vollbild-Hintergrund: das Bild (`HeroPicture`) unter den Verläufen nach links und unten.
 struct HeroBackdrop: View {
     let url: String?
+    var fallback: String? = nil
 
     var body: some View {
         ZStack {
-            HeroPicture(url: url)
+            HeroPicture(url: url, fallback: fallback)
             HeroScrim()
         }
         .ignoresSafeArea()
@@ -463,14 +494,21 @@ struct HeroScrim: View {
 /// bisher; Bewegung aus: ohne Überblendung). Task 5.2: shared by full screen, banner, carousel card and the
 /// carousel's next title (`logs` false: no `bilder: Hintergrund` line for that one). Always `ImageTarget.heroBackdrop`
 /// (1920×1080 px), so every variant hits the same cache entry and the slide prefetch.
+/// When the picture does not load, the poster (`fallback`) or an empty background replaces the previous title's picture;
+/// once the network is back the picture is tried again.
 struct HeroPicture: View {
     let url: String?
+    var fallback: String? = nil
     var logs = true
     @Environment(\.theme) private var theme
     @State private var shown: Shown?
     /// Preload fix, fix round 1: the address `load()` works on, claimed before its await (it may join a running
     /// preload, which must not be discarded under it).
     @State private var loading: String?
+    /// Raised when the network comes back while this view does not show `url`.
+    @State private var retry = 0
+
+    private struct LoadKey: Equatable { var url: String?; var fallback: String?; var retry: Int }
 
     private struct Shown: Equatable {
         let url: String
@@ -494,7 +532,10 @@ struct HeroPicture: View {
             }
         }
         .allowsHitTesting(false)
-        .task(id: url) { await load() }
+        .task(id: LoadKey(url: url, fallback: fallback, retry: retry)) { await load() }
+        .onReceive(NetworkReturn.shared.$generation.dropFirst()) { _ in
+            if url != nil, shown?.url != url { retry += 1 }
+        }
         // Covered (detail page, playback): do not pin the backdrop bitmap outside the cache budget. P3 review 2 (M2):
         // since device test 1 it is ≈ 7.9 MiB, below `RemoteImage.releaseBytes`, so it is released without a size
         // check. On return `.task(id:)` runs again and takes it from the memory cache (`aus Speicher` in the
@@ -524,12 +565,21 @@ struct HeroPicture: View {
     }
 
     private func load() async {
-        claimLoading(url)
-        guard let s = url, let u = URL(string: s) else {
-            withAnimation(fade) { show(nil) }
-            return
+        let addresses = TilePosterChoice.candidates([url, fallback])
+        for s in addresses {
+            if await load(s) || Task.isCancelled { return }
+            if logs { TilePosterLog.note(url: s, next: s == addresses.last ? "kein Bild" : "Poster", kind: "Hintergrund") }
         }
-        if shown?.url == s { return }
+        // No address, or none of them loads: never keep the picture of another title.
+        claimLoading(nil)
+        withAnimation(fade) { show(nil) }
+    }
+
+    /// True once `s` is on screen; false when it does not load (or the load was cancelled).
+    private func load(_ s: String) async -> Bool {
+        claimLoading(s)
+        guard let u = URL(string: s) else { return false }
+        if shown?.url == s { return true }
         let target = ImageTarget.heroBackdrop   // P3 device test 1: at most 1920×1080 px (user decision)
         let started = ContinuousClock.now
         // Speichercache-Treffer nach dem Freigeben (Rückkehr): sofort, ohne Überblendung.
@@ -537,15 +587,16 @@ struct HeroPicture: View {
             show(Shown(url: s, image: hit))
             if logs { logBackdropSwap(s) }
             if logs { PictureArrivalLog.backdrop.note(hit, fromMemory: true, waitMs: 0, fades: false) }   // P3
-            return
+            return true
         }
         // P3: from memory or loaded (disk/network + decode), and how long until the crossfade starts.
         let inMemory = ImagePipeline.shared.cachedImage(u, target: target, count: false) != nil
-        guard let img = await ImagePipeline.shared.image(u, target: target), !Task.isCancelled else { return }
+        guard let img = await ImagePipeline.shared.image(u, target: target), !Task.isCancelled else { return false }
         let waited = Metric.ms(started.duration(to: ContinuousClock.now))
         if logs { PictureArrivalLog.backdrop.note(img, fromMemory: inMemory, waitMs: waited, fades: true) }
         if logs { logBackdropSwap(s) }
         withAnimation(fade) { show(Shown(url: s, image: img)) }
+        return true
     }
 }
 

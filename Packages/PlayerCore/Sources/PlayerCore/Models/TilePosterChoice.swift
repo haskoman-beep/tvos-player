@@ -6,9 +6,12 @@ import Foundation
 /// instead of an empty grey card.
 public enum TilePosterChoice {
     /// Addresses to try, best first, without empty or repeated entries.
-    public static func candidates(addon: String?, poster: String?) -> [String] {
+    public static func candidates(addon: String?, poster: String?) -> [String] { candidates([addon, poster]) }
+
+    /// The same rule for any list of addresses (landscape cards: scene picture, backdrop, poster).
+    public static func candidates(_ addresses: [String?]) -> [String] {
         var out: [String] = []
-        for s in [addon, poster] {
+        for s in addresses {
             guard let s = s?.trimmingCharacters(in: .whitespaces), !s.isEmpty, !out.contains(s) else { continue }
             out.append(s)
         }
@@ -17,7 +20,11 @@ public enum TilePosterChoice {
 
     /// First address that has not failed; nil when none is left.
     public static func current(addon: String?, poster: String?, failed: Set<String>) -> String? {
-        candidates(addon: addon, poster: poster).first { !failed.contains($0) }
+        current([addon, poster], failed: failed)
+    }
+
+    public static func current(_ addresses: [String?], failed: Set<String>) -> String? {
+        candidates(addresses).first { !failed.contains($0) }
     }
 
     /// Log text after a failed address: what the tile shows next („nächstes Poster“ or „Titel“).

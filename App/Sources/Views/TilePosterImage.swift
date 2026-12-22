@@ -39,6 +39,10 @@ struct TilePosterImage: View {
         .background(alignment: .bottomLeading) {
             if showsTitle { Text(item.name).font(.caption).padding(10) }
         }
+        // The network is back: addresses that failed meanwhile get another chance.
+        .onReceive(NetworkReturn.shared.$generation.dropFirst()) { _ in
+            if !failed.urls.isEmpty { failed = Failed() }
+        }
         .task(id: key) {
             guard addonOn else { loaded = nil; return }
             // Runde 2: jedes nicht abgebrochene Ergebnis übernehmen, auch nil (Addon weg → TMDB-Poster).
@@ -50,6 +54,23 @@ struct TilePosterImage: View {
     private struct TaskKey: Hashable { var id: String; var on: Bool; var profile: UUID; var addon: String? }
     private struct Loaded { var key: TaskKey; var url: String? }
     private struct Failed { var item: String? = nil; var urls: Set<String> = [] }
+}
+
+/// Picture of a landscape card: the first of `urls` that loads (e.g. scene picture, then poster). All of them get another
+/// chance once the network is back.
+struct FallbackImage: View {
+    let urls: [String?]
+    var maxPixels: Int? = nil
+    var fixedTarget: ImageTarget? = nil
+    @State private var failed: Set<String> = []
+
+    var body: some View {
+        RemoteImage(url: TilePosterChoice.current(urls, failed: failed), maxPixels: maxPixels, fixedTarget: fixedTarget,
+                    onFailure: { failed.insert($0) })
+            .onReceive(NetworkReturn.shared.$generation.dropFirst()) { _ in
+                if !failed.isEmpty { failed = [] }
+            }
+    }
 }
 
 /// Build 4 follow-up S2: tile picture swaps (TMDB poster → addon poster), one `bilder` line per 10 s with activity:
@@ -108,10 +129,10 @@ final class PictureArrivalLog {
 enum TilePosterLog {
     private static var lines = 0
 
-    static func note(url: String, next: String) {
+    static func note(url: String, next: String, kind: String = "Kachelbild") {
         lines += 1
         guard lines <= 5 else { return }
         let host = URL(string: url)?.host ?? "?"
-        RemoteLog.info("bilder", "Kachelbild nicht geladen (\(host)), zeige \(next)")
+        RemoteLog.info("bilder", "\(kind) nicht geladen (\(host)), zeige \(next)")
     }
 }

@@ -144,6 +144,7 @@ struct RootView: View {
         .onExitCommand(perform: tabBarExit)
         // Wave F-m: after every pop (any tab) the guard checks that the top bar still follows the visible page.
         .modifier(TabBarGuardHook(tab: tab, depth: depth(tab), navigation: chrome.navigationStyle))
+        .onChange(of: path.isEmpty) { _, empty in HomeCover.shared.covered = !empty }
     }
 
     private var tabBarExit: (() -> Void)? {
@@ -224,6 +225,10 @@ struct RootView: View {
                                 @ViewBuilder root: () -> V) -> some View {
         let r = root()
         let push: (Route) -> Void = { route in
+            guard DoublePress.allows(route, tab: t, depth: p.wrappedValue.count) else {
+                RemoteLog.info("nav", "Doppelter Druck: \(route.logName) ist schon offen")
+                return
+            }
             RemoteLog.info("nav", "→ \(route.logName)")
             if case .detail(let m) = route { DetailNavStamp.last = (m.id, ProcessInfo.processInfo.systemUptime) }   // W3: head time
             StreamListAutostarts.shared.pushed(route)   // Task 3.4: a new list may autostart again
@@ -242,6 +247,16 @@ struct RootView: View {
 /// W3: press time of the last push to a detail page; `DetailView` reads and clears it on its first appearance.
 @MainActor enum DetailNavStamp {
     static var last: (id: String, uptime: TimeInterval)?
+}
+
+/// A quick double press on a card or button opens its page once (PlayerCore `RepeatedPush`).
+@MainActor enum DoublePress {
+    private struct Page: Hashable { var tab: AppTab; var route: Route }
+    private static var guardRule = RepeatedPush<Page>()
+
+    static func allows(_ route: Route, tab: AppTab, depth: Int) -> Bool {
+        guardRule.allows(Page(tab: tab, route: route), depth: depth, now: ProcessInfo.processInfo.systemUptime)
+    }
 }
 
 struct RouteView: View {

@@ -66,6 +66,16 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   Dolby Digital Plus 5.1 by default, and MDBList lists cannot be imported.
 
 ### Fixed
+- Home page: back from a detail page, the hero no longer jumps to the slideshow and back; entering the rows on another
+  card no longer shows the previous card first.
+- Pictures: a hero backdrop that does not load is replaced by the poster instead of leaving the previous title's
+  picture; landscape cards, calendar tiles and expanded cards fall back to the poster too; tiles that failed during a
+  network gap load again once the network is back.
+- Search: a slow answer to an older text no longer replaces newer hits; „Keine Treffer“ (no hits) and a failed search
+  with „Erneut suchen“ (search again) are shown; back from a detail page the hits stay without a new search.
+- A quick double press opens the same page only once.
+- Home page: rows are found again when an up or down press was dropped (the lookup did not know SwiftUI's focus items),
+  so the focus rescue and its log lines work.
 - Dolby Vision films that switch the audio track right at the start (for example profile 7 with TrueHD): subtitles use
   the HDR look again, and the info column no longer shows SDR as the output.
 - Source lists always come fresh from the addon and no longer from the system's URL cache, so an expired link is

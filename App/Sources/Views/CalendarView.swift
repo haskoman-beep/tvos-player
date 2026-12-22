@@ -93,7 +93,7 @@ struct CalendarTile: View {
     var body: some View {
         let size = Theme.Tile.size(.landscape, scale)
         ZStack(alignment: .bottomLeading) {
-            RemoteImage(url: episode.still ?? episode.background ?? episode.poster, maxPixels: 900)
+            FallbackImage(urls: [episode.still, episode.background, episode.poster], maxPixels: 900)
                 .frame(width: size.width, height: size.height).clipped()
             ImageScrim(strength: .strong)   // Task 5.1 (D-8): two text lines
             VStack(alignment: .leading, spacing: Theme.Space.xs / 2) {
@@ -120,7 +120,7 @@ struct UpcomingTodayCard: View {
         Group {
             if landscape {
                 let size = Theme.Tile.size(.landscape, scale)
-                RemoteImage(url: item.background ?? item.poster, maxPixels: 900)
+                FallbackImage(urls: [item.background, item.poster], maxPixels: 900)
                     .frame(width: size.width, height: size.height).clipped()
                     .overlay(alignment: .bottomLeading) {
                         if titleOnPicture {

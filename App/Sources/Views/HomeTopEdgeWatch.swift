@@ -199,12 +199,44 @@ import PlayerCore
     /// step of the lookup failed (Phase 0a.2).
     private func lookup(_ item: UIFocusItem?, in sv: UIScrollView, spans: [UUID: HomeRowSpan]) -> HomeRowLookup {
         guard let item else { return .miss(.noItem) }
-        guard let view = item as? UIView else {
+        if let view = item as? UIView {
+            guard view.window != nil else { return .miss(.offWindow) }
+            guard view.isDescendant(of: sv) else { return .miss(.outsideList) }
+        }
+        guard Self.isInside(item, sv) else { return .miss(.outsideList) }
+        guard let y = Self.contentMidY(of: item, in: sv) else {
             return .miss(.notView(type: String(String(describing: type(of: item)).prefix(60))))
         }
-        guard view.window != nil else { return .miss(.offWindow) }
-        guard view.isDescendant(of: sv) else { return .miss(.outsideList) }
-        return HomeRowLookup.locate(y: Double(view.convert(view.bounds, to: sv).midY), spans: spans)
+        return HomeRowLookup.locate(y: y, spans: spans)
+    }
+
+    /// SwiftUI's focus items are no views; their place in the page is known through the focus environments above them.
+    private static func isInside(_ item: UIFocusItem, _ sv: UIScrollView) -> Bool {
+        var env: UIFocusEnvironment? = item
+        var steps = 0
+        while let e = env, steps < 64 {
+            if e === sv { return true }
+            if let view = e as? UIView { return view.isDescendant(of: sv) }
+            env = e.parentFocusEnvironment
+            steps += 1
+        }
+        return false
+    }
+
+    /// Centre of a focus item in the list content; nil when no container says where its frame lies. A view is
+    /// measured itself, any other item has its frame in the coordinate space of the container that holds it.
+    private static func contentMidY(of item: UIFocusItem, in sv: UIScrollView) -> Double? {
+        if let view = item as? UIView { return Double(view.convert(view.bounds, to: sv).midY) }
+        var env = item.parentFocusEnvironment
+        var steps = 0
+        while let e = env, steps < 64 {
+            if let container = e.focusItemContainer {
+                return Double(container.coordinateSpace.convert(item.frame, to: sv).midY)
+            }
+            env = e.parentFocusEnvironment
+            steps += 1
+        }
+        return nil
     }
 
     /// Phase 0a.2: rate limit and tally of the `Reihenwechsel ungeprüft (UIKit)` lines (summary on `stop()`).
@@ -411,9 +443,8 @@ import PlayerCore
     private func rescueLater(_ context: UIFocusUpdateContext) {
         let up = context.focusHeading.contains(.up)
         guard up || context.focusHeading.contains(.down), onFailedMove != nil,
-              let view = context.previouslyFocusedItem as? UIView, let sv = TabBarGuard.shared.knownScrollView,
-              view.window != nil, view.isDescendant(of: sv) else { return }
-        let y = Double(view.convert(view.bounds, to: sv).midY)
+              let item = context.previouslyFocusedItem, let sv = TabBarGuard.shared.knownScrollView,
+              sv.window != nil, Self.isInside(item, sv), let y = Self.contentMidY(of: item, in: sv) else { return }
         guard let row = HomeMoveRescue.row(atContentY: y, spans: usableRowSpans.map { ($0.key, $0.value) }),
               throttle.allow("rescue \(up ? "up" : "down") \(row.uuidString)", now: Self.now) else { return }
         let serial = updateSerial

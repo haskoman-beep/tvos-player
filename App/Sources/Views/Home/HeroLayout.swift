@@ -7,6 +7,8 @@ struct HeroContent {
     var item: MetaPreview?
     /// Picture of `item` (scene image, else poster).
     var picture: String?
+    /// The poster, when the scene image does not load.
+    var pictureFallback: String?
     /// Status text when there is no item (F-A-4: the hero frame stays).
     var status: String?
     var info: HeroInfoStyle
@@ -83,7 +85,7 @@ struct HeroLayout: View {
         let item = shown
         let picture = item?.heroPicture
         let status = item == nil ? slides.phase.statusText(empty: HeroSlides.emptyText) : nil
-        return HeroContent(item: item, picture: picture, status: status, info: infoStyle(),
+        return HeroContent(item: item, picture: picture, pictureFallback: item?.heroPictureFallback, status: status, info: infoStyle(),
                            collapsed: collapse.collapsed)
     }
 

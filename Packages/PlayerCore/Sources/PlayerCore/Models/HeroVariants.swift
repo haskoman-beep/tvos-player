@@ -214,6 +214,9 @@ public enum HeroCarousel {
 public struct HeroBackdropFollow: Sendable {
     /// ID the backdrop shows for the rows (nil: still the slide).
     public private(set) var shown: String?
+    /// ID to draw while the focus is in the rows (nil: the slide stays). Leaving the rows clears it, so entering them on
+    /// another card does not bring up the old card first; the focus back on the old card shows it at once.
+    public private(set) var visible: String?
     private var serial = 0
     private var waiting: (token: Int, id: String)?
 
@@ -224,7 +227,8 @@ public struct HeroBackdropFollow: Sendable {
     public mutating func focus(_ id: String, follows: Bool) -> Int? {
         serial += 1
         waiting = nil
-        guard follows, id != shown else { return nil }
+        guard follows else { return nil }
+        guard id != shown else { visible = id; return nil }
         waiting = (serial, id)
         return serial
     }
@@ -234,17 +238,29 @@ public struct HeroBackdropFollow: Sendable {
         guard let w = waiting, w.token == token else { return nil }
         waiting = nil
         shown = w.id
+        visible = w.id
         return w.id
     }
 
-    /// Focus left the rows: a waiting stop is dropped; what is shown stays for a return.
+    /// Focus left the rows: a waiting stop is dropped; what was shown stays known for a return.
     public mutating func leave() {
         serial += 1
         waiting = nil
+        visible = nil
     }
+}
+
+/// How long no row may hold the focus before the home page counts as left (slideshow runs on, backdrop back to the
+/// slide). Back from a covering page the rows report their focus late (device logs: 540–590 ms), so that check waits
+/// longer; otherwise the hero jumps to the slide and back on every return.
+public enum HomeOutsideRest {
+    public static func milliseconds(returning: Bool) -> Int { returning ? 900 : 300 }
 }
 
 extension MetaPreview {
     /// W4 task 2: the picture the hero shows for this item, its backdrop, else its poster.
     public var heroPicture: String? { background ?? poster }
+
+    /// The poster, when `heroPicture` is another picture (shown if that one does not load).
+    public var heroPictureFallback: String? { background == nil || poster == background ? nil : poster }
 }

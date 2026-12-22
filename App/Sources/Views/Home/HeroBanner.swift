@@ -39,7 +39,7 @@ struct HeroPanel: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            HeroPicture(url: content.picture)
+            HeroPicture(url: content.picture, fallback: content.pictureFallback)
             HeroScrim()
             info
         }

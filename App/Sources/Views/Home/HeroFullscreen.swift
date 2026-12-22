@@ -8,7 +8,7 @@ struct HeroFullscreen: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            HeroBackdrop(url: content.picture)
+            HeroBackdrop(url: content.picture, fallback: content.pictureFallback)
             if let item = content.item {
                 HeroInfo(item: item, style: content.info)
                     .padding(.leading, Theme.Space.edge).padding(.top, Theme.Space.s)

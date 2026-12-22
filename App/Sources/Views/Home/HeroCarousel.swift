@@ -38,7 +38,7 @@ private struct HeroCarouselPeek: View {
 
     var body: some View {
         if let item {
-            HeroPicture(url: item.heroPicture, logs: false)
+            HeroPicture(url: item.heroPicture, fallback: item.heroPictureFallback, logs: false)
                 .frame(width: HeroMetrics.infoMetrics.carouselWidth, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: theme.radius.panel, style: .continuous))
                 .opacity(0.6)

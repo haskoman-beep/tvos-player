@@ -915,7 +915,7 @@ private struct ExpandedPoster: View {
                 // Mit Hero: gleiche Variante wie der Vollbild-Hintergrund (gleiche Adresse), ein Download, ein Bitmap.
                 // Ohne Hero: nach gezeichneter Größe.
                 // P3 device test 1: the hero's 1920×1080 target (`ImageTarget.heroBackdrop`), so it stays one bitmap.
-                RemoteImage(url: item.background ?? item.poster, fixedTarget: heroShared ? .heroBackdrop : nil)
+                FallbackImage(urls: [item.background, item.poster], fixedTarget: heroShared ? .heroBackdrop : nil)
                     .frame(width: g.size.width, height: g.size.height).clipped()
                 ImageScrim()   // Task 5.1 (D-8): one scrim under text on pictures
                 Group {
@@ -943,7 +943,7 @@ struct LandscapeCard: View {
     var body: some View {
         let size = Theme.Tile.size(.landscape, scale)
         if cards.legacy {
-            RemoteImage(url: item.background ?? item.poster, maxPixels: 900)
+            FallbackImage(urls: [item.background, item.poster], maxPixels: 900)
                 .frame(width: size.width, height: size.height).clipped()
                 .overlay(alignment: .bottomLeading) {
                     Text(item.name).font(.headline).shadow(radius: 6).padding(.horizontal, 14).padding(.bottom, 24)
@@ -964,23 +964,30 @@ private struct LandscapePicture: View {
     let item: MetaPreview
     let size: CGSize
     let titleOnPicture: Bool
+    /// Scene picture that did not load: the card then looks like one without a scene picture.
+    @State private var failed: String?
+
+    private var scene: String? { item.background == failed ? nil : item.background }
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            if let bg = item.background {
-                RemoteImage(url: bg, maxPixels: 900).frame(width: size.width, height: size.height).clipped()
+            if let bg = scene {
+                RemoteImage(url: bg, maxPixels: 900, onFailure: { failed = $0 }).frame(width: size.width, height: size.height).clipped()
             } else {
                 TilePosterImage(item: item, showsTitle: false).frame(width: size.width, height: size.height).clipped()
                 ImageScrim()
             }
             if titleOnPicture {
-                if item.background != nil { ImageScrim() }
+                if scene != nil { ImageScrim() }
                 Text(item.name).textRole(.rowTitleEmphasis).lineLimit(2)
                     .frame(maxWidth: size.width * PosterQualityBadges.leadingContentMaxFraction, alignment: .leading)
                     .padding(.horizontal, Theme.Space.s).padding(.bottom, Theme.Space.m)
             }
         }
         .frame(width: size.width, height: size.height)
+        .onReceive(NetworkReturn.shared.$generation.dropFirst()) { _ in
+            if failed != nil { failed = nil }
+        }
     }
 }
 
@@ -988,7 +995,7 @@ struct HeroCard: View {
     let item: MetaPreview
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            RemoteImage(url: item.background ?? item.poster)
+            FallbackImage(urls: [item.background, item.poster])
                 .frame(width: Theme.Tile.width(.hero, 1), height: Theme.Tile.height(.hero, 1)).clipped()
             LinearGradient(colors: [.black.opacity(0.85), .clear], startPoint: .bottom, endPoint: .center)
             VStack(alignment: .leading, spacing: Theme.Space.s) {
