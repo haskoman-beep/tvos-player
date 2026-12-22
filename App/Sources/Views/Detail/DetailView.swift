@@ -896,6 +896,7 @@ struct DetailView: View {
                     }
                     .buttonStyle(ThemeButton(.secondary, selected: s == season))
                     .accessibilityAddTraits(s == season ? .isSelected : [])
+                    .hiddenOutsideRow()
                 }
             }
             .padding(.vertical, Theme.Space.l)
@@ -916,15 +917,12 @@ struct DetailView: View {
     /// Task 5.3 (`episodes = reihe`, default): a horizontal row of 16:9 cards; entry and a season change scroll it
     /// to the first unwatched episode (`DetailLook.episodeRowStart`).
     private func episodeRow(_ eps: [MetaVideo], imdb: String) -> some View {
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: Theme.Space.l) {
-                ForEach(eps) { v in
-                    episodeButton(v, imdb: imdb, isFirst: v.id == eps.first?.id) { EpisodeCardLabel(data: $0) }
-                }
+        WholeCardRow(alignment: .top, gap: Theme.Space.l, padding: Theme.Focus.tileRowPadding) {
+            ForEach(eps) { v in
+                episodeButton(v, imdb: imdb, isFirst: v.id == eps.first?.id) { EpisodeCardLabel(data: $0) }
+                    .wholeCard()
             }
-            .padding(.vertical, Theme.Focus.tileRowPadding)
         }
-        .scrollClipDisabled()
         .buttonStyle(ThemeTileButtonStyle())
     }
 

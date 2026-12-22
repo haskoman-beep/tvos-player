@@ -46,18 +46,15 @@ struct DetailExtras: View {
             }
             if !info.recommendations.isEmpty {
                 Text("Ähnliche Titel").textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 40) {
-                        ForEach(info.recommendations) { m in
-                            NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))
-                                .modifier(RestPrefetch(route: .detail(m)))
-                                .tileMenu(m)   // Wave L
-                        }
+                // Wave F-k: same room for the card lift as the home rows (poster at factor 1), at least 44.
+                WholeCardRow(gap: 40, padding: similarPadding) {
+                    ForEach(info.recommendations) { m in
+                        NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))
+                            .modifier(RestPrefetch(route: .detail(m)))
+                            .tileMenu(m)   // Wave L
+                            .wholeCard()
                     }
-                    // Wave F-k: same room for the card lift as the home rows (poster at factor 1), at least 44.
-                    .padding(.vertical, similarPadding)
                 }
-                .scrollClipDisabled()
                 // Wave F-k R1: these tiles prefetch their sources too (badge); log line per page, after 2 s of rest.
                 .environment(\.prefetchRow, PrefetchRow(key: "similar", title: "Ähnliche Titel"))
                 .task(id: info.recommendations.map(\.id)) { noteSimilarBadges() }

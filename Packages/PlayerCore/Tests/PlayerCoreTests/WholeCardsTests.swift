@@ -38,3 +38,13 @@ import Testing
     #expect(WholeCards.hidden > 0.01)                             // UIKit skips views below that for the focus
     #expect(o(140, 428) > 0.4 && o(140, 428) < 0.6)               // fades while the row moves
 }
+
+@Test func trailingMarginMakesTheLastStopACardStart() {
+    // Detail page: 1760 wide row, episode cards 432 wide, 48 apart: three fit (1392).
+    let g = WholeCards(width: 432, gap: 48)
+    #expect(g.trailingMargin(container: 1760) == 368)
+    let content = 10 * 480.0 - 48
+    #expect((content + 368 - 1760).truncatingRemainder(dividingBy: 480) == 0)
+    #expect(g.trailingMargin(container: 0) == 0)                  // not laid out yet
+    #expect(WholeCards(width: 0, gap: 48).trailingMargin(container: 1760) == 0)
+}

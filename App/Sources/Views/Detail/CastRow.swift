@@ -33,19 +33,16 @@ struct CastRow: View {
 
     private func portraits(circles: Bool) -> some View {
         let spacing: CGFloat = circles ? 26 : theme.space.m
-        return ScrollView(.horizontal) {
-            // Tile style lifts by `focus.tileScale`; the vertical room keeps tile and shadow out of the next row.
-            LazyHStack(alignment: .top, spacing: spacing) {
-                ForEach(cast) { c in
-                    Button { navigate(.person(id: c.id, name: c.name)) } label: {
-                        CastPortrait(member: c, circle: circles)
-                    }
-                    .buttonStyle(ThemeTileButtonStyle())
+        // Tile style lifts by `focus.tileScale`; the vertical room keeps tile and shadow out of the next row.
+        return WholeCardRow(alignment: .top, gap: spacing, padding: Theme.Focus.tileRowPadding) {
+            ForEach(cast) { c in
+                Button { navigate(.person(id: c.id, name: c.name)) } label: {
+                    CastPortrait(member: c, circle: circles)
                 }
+                .buttonStyle(ThemeTileButtonStyle())
+                .wholeCard()
             }
-            .padding(.vertical, Theme.Focus.tileRowPadding)
         }
-        .scrollClipDisabled()
     }
 }
 

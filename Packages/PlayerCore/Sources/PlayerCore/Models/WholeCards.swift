@@ -41,6 +41,11 @@ public struct WholeCards: Sendable, Equatable {
         }
     }
 
+    /// Room behind the last card of a row `container` wide, so its last stop is a card start too.
+    public func trailingMargin(container: Double) -> Double {
+        container > 0 ? max(0, container - visibleWidth(room: container)) : 0
+    }
+
     private func start(atOrAfter x: Double) -> Double? {
         switch cards {
         case .even(let w):

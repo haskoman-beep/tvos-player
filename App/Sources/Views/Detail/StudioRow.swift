@@ -33,7 +33,7 @@ struct StudioRow: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Theme.Space.m) {
-                ForEach(entries) { e in plate(e.studio) }
+                ForEach(entries) { e in plate(e.studio).hiddenOutsideRow() }
             }
             // Tile style lifts by `focus.tileScale` (as `CastRow`); the vertical room keeps tile and shadow clear.
             .padding(.vertical, Theme.Focus.tileRowPadding)
