@@ -79,7 +79,7 @@ struct HomeView: View {
                     }
                     .modifier(TopEdgeScroll(watch: topWatch, proxy: proxy))
                     .scrollClipDisabled()
-                    .mask(alignment: .top) { Color.black.padding(.top, -room).padding(.bottom, -bottom) }
+                    .mask(alignment: .top) { Color.black.padding(.top, -room).padding(.bottom, -bottom).padding(.horizontal, -Theme.Space.edge) }
                     .padding(.top, room)
                     .padding(.bottom, bottom)
                     .ignoresSafeArea(edges: .bottom)
@@ -225,6 +225,9 @@ struct HomeView: View {
                     .padding(.top, -listEdgeBand(rows))
                     // Wave F-m: the mask reaches into the room below the list too (lifted card stays opaque).
                     .padding(.bottom, -listBottomRoom(rows))
+                    // The list's frame ends at the safe area (80 pt), the rows draw to the screen edge: without this
+                    // the lifted card at the right and the next card were cut hard at x 1840.
+                    .padding(.horizontal, -Theme.Space.edge)
                 }
                 // P2 (follow-up 2): list top (collapsing info) and the wave F-m room below the list.
                 .modifier(heroListFrame(rows, look: look))
