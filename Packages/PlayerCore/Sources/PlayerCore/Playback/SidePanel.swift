@@ -5,13 +5,14 @@ import Foundation
 
 /// Pages of the side panel.
 public enum SidePanelPage: String, Equatable, Hashable, Sendable, CaseIterable {
-    case episodes, chapters, sources, info
+    case episodes, chapters, sources, sleep, info
 
     public var title: String {
         switch self {
         case .episodes: "Folgen"
         case .chapters: "Kapitel"
         case .sources: "Andere Quelle"
+        case .sleep: "Schlaf-Timer"
         case .info: "Infos"
         }
     }
@@ -22,6 +23,7 @@ public enum SidePanelPage: String, Equatable, Hashable, Sendable, CaseIterable {
         case .episodes: "Folgen"
         case .chapters: "Kapitel"
         case .sources: "Quelle"
+        case .sleep: "Timer"
         case .info: "Infos"
         }
     }
@@ -51,20 +53,23 @@ public struct SidePanelAvailability: Equatable, Sendable {
     public var currentChapter: String?
     /// Sources in the list including the running one; nil = the player cannot switch here (no source list).
     public var sourceCount: Int?
+    /// State of the sleep timer („Aus“, „noch 30 min“); nil = no entry.
+    public var sleepTimer: String?
     /// Short technical summary ("4K · Dolby Vision · Dolby Atmos"); nil or empty = still loading.
     public var infoSummary: String?
 
     public init(episodeCount: Int = 0, seasonCount: Int = 0, currentSeason: Int? = nil, currentEpisode: Int? = nil,
-                chapterCount: Int = 0, currentChapter: String? = nil, sourceCount: Int? = nil, infoSummary: String? = nil) {
+                chapterCount: Int = 0, currentChapter: String? = nil, sourceCount: Int? = nil, sleepTimer: String? = nil,
+                infoSummary: String? = nil) {
         self.episodeCount = episodeCount; self.seasonCount = seasonCount
         self.currentSeason = currentSeason; self.currentEpisode = currentEpisode
         self.chapterCount = chapterCount; self.currentChapter = currentChapter
-        self.sourceCount = sourceCount; self.infoSummary = infoSummary
+        self.sourceCount = sourceCount; self.sleepTimer = sleepTimer; self.infoSummary = infoSummary
     }
 }
 
 public enum SidePanelMenu {
-    /// Start list in a fixed order: Folgen · Kapitel · Andere Quelle · Infos. Infos is always there.
+    /// Start list in a fixed order: Folgen · Kapitel · Andere Quelle · Schlaf-Timer · Infos. Infos is always there.
     public static func entries(_ a: SidePanelAvailability) -> [SidePanelEntry] {
         var out: [SidePanelEntry] = []
         if a.episodeCount > 1 {
@@ -81,6 +86,7 @@ public enum SidePanelMenu {
             out.append(.init(page: .sources, title: SidePanelPage.sources.title,
                              detail: n - 1 == 1 ? "1 weitere" : "\(n - 1) weitere"))
         }
+        if let t = a.sleepTimer { out.append(.init(page: .sleep, title: SidePanelPage.sleep.title, detail: t)) }
         let info = a.infoSummary.flatMap { $0.isEmpty ? nil : $0 } ?? "Technik der laufenden Quelle"
         out.append(.init(page: .info, title: SidePanelPage.info.title, detail: info))
         return out

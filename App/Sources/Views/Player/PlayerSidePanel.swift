@@ -208,7 +208,7 @@ extension PlayerExtras {
     /// Pages the start list will show (for the hint), without the stills.
     func pages(chapters: Int) -> [SidePanelPage] {
         SidePanelMenu.entries(SidePanelAvailability(episodeCount: isSeries ? episodes.count : 0, chapterCount: chapters,
-                                                    sourceCount: links?.sources().count)).map(\.page)
+                                                    sourceCount: links?.sources().count, sleepTimer: "")).map(\.page)
     }
 }
 
@@ -219,6 +219,7 @@ extension PlayerExtras {
 struct PlayerSidePanel<E: PlaybackEngine>: View {
     @ObservedObject var engine: E
     @ObservedObject var extras: PlayerExtras
+    @ObservedObject private var sleep = SleepTimerSession.shared
     var sourceURL: URL?
     /// The user is scrubbing (then the preview session is theirs; the chapter stills do not end it).
     var scrubbing: () -> Bool = { false }
@@ -240,6 +241,7 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
         case episode(String)
         case chapter(Int)
         case source(String)
+        case sleep(SleepTimer.Choice)
         case info(String)
     }
 
@@ -261,6 +263,7 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
             chapterCount: chapters.count,
             currentChapter: SideChapters.rows(chapters, position: engine.currentTime).first(where: \.isCurrent)?.title,
             sourceCount: extras.links == nil ? nil : sources.count,
+            sleepTimer: sleep.timer.detail(isSeries: extras.request?.season != nil),
             infoSummary: SideInfo.summary(infoRows)))
     }
 
@@ -311,6 +314,7 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
         case .episodes: episodePage
         case .chapters: chapterPage
         case .sources: sourcePage
+        case .sleep: sleepPage
         case .info: infoPage
         }
     }
@@ -471,6 +475,28 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
         .focusSection()
     }
 
+    // MARK: Schlaf-Timer
+
+    private var sleepPage: some View {
+        let series = extras.request?.season != nil
+        let current = sleep.timer.choice
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(SleepTimer.choices, id: \.self) { c in
+                Button {
+                    sleep.set(c, titleID: extras.request?.id)
+                    dismiss()
+                } label: {
+                    SideRowLabel(title: SleepTimer.name(c, isSeries: series),
+                                 detail: c == current && c != .off ? sleep.timer.detail(isSeries: series) : nil,
+                                 mark: c == current, isActive: c == current)
+                }
+                .buttonStyle(SideRowLabel.style)
+                .focused($focus, equals: .sleep(c))
+            }
+        }
+        .focusSection()
+    }
+
     // MARK: Infos
 
     private var infoPage: some View {
@@ -504,6 +530,7 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
             return (rows.first(where: \.isCurrent) ?? rows.first).map { .chapter($0.index) }
         case .sources:
             return SideSources.initialFocus(ids: sources.map(\.stream.id), current: extras.links?.stream.id).map { .source($0) }
+        case .sleep: return .sleep(sleep.timer.choice)
         case .info:
             return infoRows.first.map { .info($0.label) }
         }

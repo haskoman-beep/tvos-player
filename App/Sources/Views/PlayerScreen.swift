@@ -34,6 +34,7 @@ struct PlayerScreen: View {
     var sideLinks: PlayerSideLinks? = nil
     /// Wave P-b: held position of a source switch; wins over the saved progress and its thresholds.
     var startOverride: Double? = nil
+    @ObservedObject private var sleep = SleepTimerSession.shared
     @StateObject private var extras = PlayerExtras()   // Wave P-b: side panel and pause card data
     @State private var sideExit: SidePanelExit?
     @State private var backend: AetherBackend?
@@ -65,6 +66,13 @@ struct PlayerScreen: View {
         guard !isTrailer, request.type == "series", let season = request.season, season > 0,
               let base = request.id.split(separator: ":").first else { return nil }
         return parseRuntimeMinutes(model.cachedMeta(type: "series", imdb: String(base), log: false)?.runtime)
+    }
+
+    /// Next episode by itself (nil = none: trailer, setting off, „Noch da?“ due, sleep timer „Ende der Folge“).
+    private var nextTitle: String? {
+        guard !isTrailer, !holdsUpNext, model.profile.autoplayNext else { return nil }
+        guard sleep.timer.choice != .endOfTitle || !sleep.timer.stopsNext(titleID: request.id) else { return nil }
+        return request.nextRequest?.title
     }
 
     private func lookUpRuntime() -> Double? {
@@ -99,7 +107,7 @@ struct PlayerScreen: View {
                                                        onEnded: { tracksOpen = false; onEnded($0) },
                                                        onFallback: { tracksOpen = false; onFallback($0) },
                                                        onPause: { if !isTrailer { model.scrobblePause(request) } },
-                                                       nextTitle: !isTrailer && !holdsUpNext && model.profile.autoplayNext ? request.nextRequest?.title : nil,
+                                                       nextTitle: nextTitle,
                                                        onNextSoon: {
                                                            guard let n = request.nextRequest else { return }
                                                            Task { _ = await model.streams(type: n.type, id: n.id) }
@@ -277,6 +285,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
     @State var addonTrackURLs: [Int: String] = [:]
     /// Player wird verlassen (Menü, Ende, nächste Quelle): onDisappear ist dann echt, auch bei offenem Panel.
     @State var leaving = false
+    @ObservedObject private var sleep = SleepTimerSession.shared
+    /// Seconds of the sleep timer's notice (last minute while playing), else nil.
+    @State private var sleepNotice: Int?
     @State private var upNext: Int?
     @State private var upNextCancelled = false
     /// Review M1: uptime of the last „Abbrechen“; a Select that tvOS also hands to the surface right after is dropped.
@@ -347,6 +358,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 overlay.transition(.opacity)
             }
             if let n = upNext, nextTitle != nil { upNextCard(n) }
+            SleepTimerNotice(seconds: sleepNotice, selectTaken: skip.holdsFocus || upNextHoldsFocus)
             SkipSegmentButton(controller: skip, engine: engine, lookup: skipLookup,
                               onBeforeSkip: {
                                   guard !leaving else { return false }   // geordneter Ausstieg: kein Sprung auf die stoppende Engine
@@ -392,7 +404,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
             if upNext != nil, nextTitle != nil {
                 onUserInput(); RemoteLog.info("player", "Up-next: Jetzt abspielen (Fläche, ohne Knopf-Fokus)"); startNext(); return
             }
-            onUserInput(); togglePlay()
+            onUserInput()
+            if sleepNotice != nil { extendSleep(); return }   // the notice offers Select; Play/Pause still pauses
+            togglePlay()
         }
         .onMoveCommand { dir in
             MainThreadWatchdog.note("Taste Pfeil")
@@ -452,6 +466,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             }
             driveFractionJump()
             if tick % 10 == 0 && engine.isPlaying { saveProgress() }
+            sleepTick()
             upNextTick()
             stabilityTick(blocked: failureNotice != nil || loadError != nil)
             idleTick(failed: failureNotice != nil || loadError != nil)
@@ -465,6 +480,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         .onChange(of: stability.isOnline) { _, on in stabilityNetworkChanged(on) }
         .onAppear {
             surfaceFocused = true
+            if loadTask == nil { sleep.titleStarted(sleepTitleID) }
             scrub.attach(engine: engine,
                          canScrub: { !leaving && !showTracks && upNext == nil && !skip.holdsFocus && failureNotice == nil
                                      && !restorePending && !restoring && jumpsPossible },
@@ -504,7 +520,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         .onChange(of: engine.isEnded) { _, ended in
             guard ended else { return }
             if engine.duration > 0 { report(engine.duration, engine.duration) }
-            finishAtEnd(autoplay: !upNextCancelled)   // HDMI-Modus halten oder geordneter Ausstieg (PlayerExit.swift)
+            finishAtEnd(autoplay: !upNextCancelled && !sleepStopsAtEnd())   // HDMI-Modus halten oder geordneter Ausstieg (PlayerExit.swift)
         }
         .onChange(of: showTracks) { _, open in if !open { coverBottom = 0; lastPanelClose = ProcessInfo.processInfo.systemUptime }; onTracksShown(open) }
         .onChange(of: scrub.isActive) { _, a in if a { onUserInput() }; poke() }
@@ -736,6 +752,10 @@ struct PlayerControls<E: PlaybackEngine>: View {
     /// Welle B-b), sonst 20 s vor Ende; 2 min vor Ende bzw. 100 s vor der Karte vorladen, dann nächste Folge.
     private func upNextTick() {
         guard nextTitle != nil, engine.duration > 300, engine.errorText == nil else { return }
+        if sleep.timer.stopsNext(titleID: sleepTitleID) {   // the pause is due within a minute: no new episode
+            if upNext != nil { withAnimation(theme.motion.gated(.default)) { upNext = nil } }
+            return
+        }
         let now = engine.currentTime, rem = engine.duration - now
         // Abspann-Zeitpunkt bei jedem Takt neu lesen (Kapitel/IntroDB kommen später); nie später als die alte Regel.
         let cardAt = min(skip.upNextAt ?? .greatestFiniteMagnitude, engine.duration - 20)
@@ -752,6 +772,41 @@ struct PlayerControls<E: PlaybackEngine>: View {
             upNextFocusMissed = false
             withAnimation(theme.motion.gated(.default)) { upNext = UpNextCountdown.seconds }
         }
+    }
+
+    // MARK: Sleep timer (PlayerSleepTimer.swift)
+
+    /// Title for „Ende der Folge“; nil in a trailer.
+    private var sleepTitleID: String? { sideExtras?.request?.id }
+
+    private func sleepTick() {
+        guard !leaving else { return }
+        switch sleep.timer.step(isPlaying: engine.isPlaying, isLoading: engine.isLoading) {
+        case .none: break
+        case .drop: sleep.finish("abgelaufen, war schon pausiert")
+        case .pause:
+            sleep.finish("abgelaufen, Pause bei \(Int(engine.currentTime))s")
+            engine.pause()
+            saveProgress()
+            onPause()
+            poke()
+        }
+        let seconds = engine.isPlaying ? sleep.timer.warningSeconds() : nil
+        guard seconds != sleepNotice else { return }
+        if sleepNotice == nil { RemoteLog.info("player", "Schlaf-Timer: Hinweis, Pause in \(seconds ?? 0) s") }
+        withAnimation(theme.motion.gated(.default)) { sleepNotice = seconds }
+    }
+
+    private func extendSleep() {
+        sleep.extend()
+        withAnimation(theme.motion.gated(.default)) { sleepNotice = nil }
+    }
+
+    /// The title ended: does the sleep timer keep the next one from starting? Then it is done.
+    private func sleepStopsAtEnd() -> Bool {
+        guard sleep.timer.stopsNext(titleID: sleepTitleID) else { return false }
+        sleep.finish("Titel zu Ende, nächste Folge startet nicht")
+        return true
     }
 
     private func startNext() {
