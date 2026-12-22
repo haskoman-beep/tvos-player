@@ -13,19 +13,11 @@ import Foundation
 // Horizontal: moving left, the focus engine scrolls just far enough to show the focused card's frame, i.e. to the
 // row's leading edge (x ≈ 0). The lifted card (scale, glow/shadow) reaches past the screen edge there. The first
 // card at rest sits at the 80 pt content margin; a card revealed by a left move now lands on that line too.
+// Since 22 Dec 2026 `WholeCards` decides the horizontal stop (whole cards only).
 
 public enum FocusScrollTarget {
     /// Moves closer than this are no direction (points).
     public static let directionSlack: Double = 0.5
-
-    /// Horizontal strip, scroll target x (the visible rect's leading edge in content coordinates). Only a target that
-    /// moves toward the leading end (`proposed` < `current`) changes: it goes `clearance` further, so the revealed
-    /// card sits `clearance` inside the leading edge; never past `minimum` (the start position; Build 8: 0,
-    /// the target rect is inset-adjusted).
-    public static func leading(proposed: Double, current: Double, clearance: Double, minimum: Double) -> Double {
-        guard proposed < current - directionSlack, clearance > 0 else { return proposed }
-        return max(min(minimum, proposed), proposed - clearance)
-    }
 
     /// Horizontal strip, programmatic scroll to a card (expanding poster): the new target x, nil = not such a scroll
     /// or nothing to correct. The target is then the card's frame, lower than the strip; a focus scroll proposes the

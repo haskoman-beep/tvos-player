@@ -2,20 +2,7 @@ import Foundation
 import Testing
 @testable import PlayerCore
 
-// MARK: Build 7: focus scroll targets (row top, leading clearance)
-
-@Test func leftMoveKeepsTheContentMargin() {
-    // Focus scroll to the leading edge (card at x 0) → card on the 80 pt line.
-    #expect(FocusScrollTarget.leading(proposed: 412, current: 700, clearance: 80, minimum: -80) == 332)
-    // First card: back to the start position, never past it.
-    #expect(FocusScrollTarget.leading(proposed: 0, current: 300, clearance: 80, minimum: -80) == -80)
-    #expect(FocusScrollTarget.leading(proposed: -40, current: 300, clearance: 80, minimum: -80) == -80)
-    // Moving right or standing still: unchanged.
-    #expect(FocusScrollTarget.leading(proposed: 900, current: 700, clearance: 80, minimum: -80) == 900)
-    #expect(FocusScrollTarget.leading(proposed: 700.2, current: 700, clearance: 80, minimum: -80) == 700.2)
-    // Already before the start (other coordinates): left alone.
-    #expect(FocusScrollTarget.leading(proposed: -120, current: 300, clearance: 80, minimum: -80) == -120)
-}
+// MARK: Build 7: focus scroll targets (row top)
 
 @Test func focusScrollLogLines() {
     #expect(FocusScrollTarget.rowLine(proposed: 3545, adjusted: 3628, row: HomeRowSpan(minY: 3628, maxY: 4060))
@@ -34,14 +21,6 @@ import Testing
     #expect(FocusScrollTarget.mayRetarget(now: 101, lastRescue: 100))
     // Clock went backwards (other uptime source): no lock-out.
     #expect(FocusScrollTarget.mayRetarget(now: 50, lastRescue: 100))
-}
-
-@Test func startClampUsesTheRealLeadingInset() {
-    // b7 review 2: with no leading inset the start is 0; a left move to the first card never overscrolls.
-    #expect(FocusScrollTarget.leading(proposed: 0, current: 300, clearance: 80, minimum: 0) == 0)
-    #expect(FocusScrollTarget.leading(proposed: 40, current: 300, clearance: 80, minimum: 0) == 0)
-    // Right move counted from the original target: unchanged.
-    #expect(FocusScrollTarget.leading(proposed: 340, current: 300, clearance: 80, minimum: -80) == 340)
 }
 
 // MARK: Build 8: vertical row from the proposed rect, probe, flight
@@ -189,12 +168,6 @@ private let homeRows: [(UUID, HomeRowSpan)] = [
     #expect(p.total == 31)
     #expect(p.detailed == 1)
     #expect(p.summaryLine() == "Fokus-Scroll senkrecht: 31 Aufrufe bei 0 Reihenwechseln · Ziel ganz oben 30 · auf Reihenoberkante 1")
-}
-
-@Test func stripStartIsZeroInTargetSpace() {
-    // b7-1 log: "vorher" = "Versatz" + 160 in all 7 lines, the target rect is inset-adjusted: the start is 0.
-    #expect(FocusScrollTarget.leading(proposed: 60, current: 400, clearance: 80, minimum: 0) == 0)
-    #expect(FocusScrollTarget.leading(proposed: 2384, current: 2960, clearance: 80, minimum: 0) == 2304)
 }
 
 /// tvOS 26 (device 26.6, simulator 26.2): the scroll to an expanding poster has the card's frame as its target and no

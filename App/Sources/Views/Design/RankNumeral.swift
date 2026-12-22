@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreText
+import PlayerCore
 
 /// Top 10 rows: the rank as an outlined numeral as tall as the poster, standing on the page itself (no card behind
 /// it). The poster next to it is the card and covers the numeral's trailing edge.
@@ -26,11 +27,9 @@ struct RankNumeral: View {
     /// How far the poster covers the numeral.
     static func overlap(_ scale: CGFloat) -> CGFloat { 56 * scale }
 
-    /// Room a single digit takes in front of its poster. Moving left, the focus engine reveals the focused poster
-    /// only; the strip scrolls this much further, so its numeral is not cut at the screen edge.
-    static func leadingRoom(_ scale: CGFloat) -> CGFloat {
-        let widest = (1...9).map { RankGlyphs.shape($0).aspect }.max() ?? 0
-        return max(0, widest * Theme.Tile.height(.poster, scale) - overlap(scale))
+    /// Width of a card with its numeral (`RankedCard`).
+    static func cellWidth(_ rank: Int, _ scale: CGFloat) -> CGFloat {
+        RankGlyphs.shape(rank).aspect * Theme.Tile.height(.poster, scale) - overlap(scale) + Theme.Tile.width(.poster, scale)
     }
 }
 
@@ -56,6 +55,18 @@ struct RankedCard<Card: View>: View {
             } else {
                 card
             }
+        }
+        .hiddenUnlessWhole()
+    }
+}
+
+extension View {
+    /// Card of a `Strip`: hidden while it does not fit on the screen as a whole (`WholeCards`), fades as the row moves.
+    func hiddenUnlessWhole() -> some View {
+        visualEffect { content, proxy in
+            let frame = proxy.frame(in: .global)
+            return content.opacity(WholeCards.opacity(minX: Double(frame.minX), maxX: Double(frame.maxX),
+                                                      leading: Double(2 * Theme.Space.edge), trailing: 1904))
         }
     }
 }

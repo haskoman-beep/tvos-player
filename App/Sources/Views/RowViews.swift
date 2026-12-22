@@ -263,6 +263,7 @@ struct HomeRowView: View {
                     ForEach(folders) { f in
                         card(.folder(f)) { FolderTile(folder: f, logoStyle: row.style == .logoTiles,
                                                               sound: model.profile.appearance.tileAnimationSound) }
+                            .hiddenUnlessWhole()
                     }
                 }
                 .task(id: line + (packLine ?? "")) {
@@ -294,7 +295,7 @@ struct HomeRowView: View {
                 let routes = routeTable   // Task 3.8: once per row pass, not once per card
                 let kind = tileKind
                 let titles = titleSlot(kind)
-                Strip(expands: rowExpands(kind), kind: kind, ranked: row.style == .top10) {
+                Strip(expands: rowExpands(kind), kind: kind, ranks: row.style == .top10 ? displayedEntries.map(\.rank) : nil) {
                     ForEach(displayedEntries) { e in
                         let m = e.item
                         let r = routes[m.id] ?? .detail(m)
@@ -402,7 +403,7 @@ struct HomeRowView: View {
         // Task 5.1: same title room as the loaded cards, so the row does not grow when they arrive.
         let strip = titleSlot(kind)?.strip ?? 0
         let box = focusBox
-        return Strip(expands: rowExpands(kind), kind: kind, ranked: row.style == .top10) {
+        return Strip(expands: rowExpands(kind), kind: kind, ranks: row.style == .top10 ? Array(1...max(1, n)) : nil) {
             ForEach(0..<n, id: \.self) { i in
                 RankedCard(rank: row.style == .top10 ? i + 1 : nil, loading: true) {
                     VStack(spacing: 0) {
@@ -781,8 +782,8 @@ struct Strip<C: View>: View {
     /// Wave F-k: tile form of the row; sets the room for the focus lift (same for placeholders, status tile and
     /// cards of one row, so the row does not jump when its entries arrive). No default (R1 M4): every row names it.
     let kind: TileKind
-    /// Top 10: numerals in front of the cards; a left move leaves room for them.
-    var ranked = false
+    /// Top 10: the ranks whose numerals stand in front of the cards (they count for the card's width).
+    var ranks: [Int]? = nil
     @ViewBuilder let content: C
     /// Wave F-p R1: write-only scroll target of this row (see below); never read.
     @State private var position = ScrollPosition(idType: String.self)
@@ -806,6 +807,13 @@ struct Strip<C: View>: View {
         let room = rowRoom(a, scale: s)
         let pad = room.pad
         let gap = room.gap
+        // Whole cards only: the row stops at card starts, and its trailing margin makes the last stop one too.
+        let width = Double(PosterSize.tileSize(kind, scale: s).width)
+        let whole = ranks.map { r in
+            WholeCards(widths: r.map { Double(RankNumeral.cellWidth($0, s)) }, gap: Double(gap))
+        } ?? WholeCards(width: width, gap: Double(gap))
+        let start = 2 * Theme.Space.edge   // safe area + margin: the row title's line
+        let trailing = max(0, 1920 - Theme.Space.edge - start - CGFloat(whole.visibleWidth(room: Double(1920 - Theme.Space.edge - start))))
         // Wave F-p: an expanding poster moves to the leading edge with one programmatic scroll, only when it expands
         // after its 350 ms rest. Before, `.scrollPosition(id:anchor:)` held a two-way `String?` binding that stayed on
         // the last expanded card; the row re-renders on every focus move, and the bound position competed with the
@@ -827,18 +835,17 @@ struct Strip<C: View>: View {
         // Rand 80 (§4.3): Reihentitel, Hero-Info und erste Kachel starten auf einer Linie.
         .contentMargins(.leading, Theme.Space.edge, for: .scrollContent)
         // Platz rechts, damit auch die letzten Karten aufgeklappt (640·s) an den linken Rand rücken können.
-        .contentMargins(.trailing, expand ? max(Theme.Space.edge, 1920 - Theme.Space.edge - 640 * s) : Theme.Space.edge,
+        .contentMargins(.trailing, expand ? max(Theme.Space.edge, 1920 - Theme.Space.edge - 640 * s) : trailing,
                         for: .scrollContent)
         .scrollPosition($position)
-        // Build 7 device test ("Poster links abgeschnitten"): a left move ends with the card on the 80 pt line, not at
-        // the screen edge where its lift is cut.
+        // Build 7 device test ("Poster links abgeschnitten"), whole cards since 22 Dec: every stop is a card start.
         .onScrollGeometryChange(for: StripScrollBox.Geometry.self) { g in
             StripScrollBox.Geometry(offsetX: Double(g.contentOffset.x), insetLeading: Double(g.contentInsets.leading))
         } action: { _, v in
             scrollBox.geometry = v
         }
         .scrollTargetBehavior(StripFocusScroll(
-            box: scrollBox, clearance: Double(Theme.Space.edge + (ranked ? RankNumeral.leadingRoom(s) : 0))))
+            box: scrollBox, whole: whole))
         .environment(\.cardScale, s)
         .environment(\.expandPosters, expand)
         // Ohne eigene Animation: läuft in der Transaktion des Aufklappens mit, damit nur eine Bewegung entsteht.
@@ -1199,12 +1206,11 @@ final class StripScrollBox: @unchecked Sendable {
 
 /// Build 7 device test ("Poster immer noch links abgeschnitten, wenn nach links geklickt"): moving left, the focus
 /// engine scrolls only until the card's frame shows, i.e. to the screen edge, where the lifted card (scale, glow,
-/// shadow) is cut. A target toward the leading end goes `clearance` (the 80 pt content margin) further, never past the
-/// start position (`FocusScrollTarget.leading`); right moves and programmatic scrolls toward the trailing end are
-/// unchanged. Device check: `nav: Fokus-Scroll links mit Rand …` lines show it is called.
+/// shadow) is cut. The target moves to a card start (`WholeCards.target`), in both directions, so a row never stops
+/// with a cut card. Device check: `nav: Fokus-Scroll links mit Rand …` lines show it is called.
 struct StripFocusScroll: ScrollTargetBehavior {
     let box: StripScrollBox
-    let clearance: Double
+    let whole: WholeCards
 
     func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
         guard context.axes.contains(.horizontal), Thread.isMainThread else { return }   // b7 review 4
@@ -1213,7 +1219,7 @@ struct StripFocusScroll: ScrollTargetBehavior {
         // `target`), so a right move or a resize can never count as a left move.
         let current = Double(context.originalTarget.rect.minX)
         let box = self.box
-        let clearance = self.clearance
+        let whole = self.whole
         // Expanding poster (`CardAnchorAction`): tvOS 26 scrolls the card to the screen edge and cuts it there.
         let height = Double(target.rect.height), container = Double(context.containerSize.height)
         let anchored = target.anchor != nil
@@ -1228,8 +1234,8 @@ struct StripFocusScroll: ScrollTargetBehavior {
             // content offset, so the b7 clamp `-insetLeading` allowed an overscroll of the first card by the inset.
             guard let g = box.geometry else { return proposed }
             let start = 0.0
-            let x = FocusScrollTarget.leading(proposed: proposed, current: current, clearance: clearance, minimum: start)
-            if x != proposed, StripFocusScrollLog.allow() {
+            let x = whole.target(proposed: proposed, current: current)
+            if x != proposed, x < current, StripFocusScrollLog.allow() {
                 RemoteLog.info("nav", FocusScrollTarget.leadingLine(proposed: proposed, adjusted: x, current: current,
                                                                     offset: g.offsetX, start: start))
             }
