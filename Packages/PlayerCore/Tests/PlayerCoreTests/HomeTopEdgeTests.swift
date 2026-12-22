@@ -238,6 +238,9 @@ private let stuckBar = TabBarState(found: true, minY: -2250, maxY: -2182)
     // A pop or the closed player starts a new visit; the focus triggers continue the current one.
     #expect(TabBarRepair.Trigger.popped.startsVisit && TabBarRepair.Trigger.playerClosed.startsVisit)
     #expect(!TabBarRepair.Trigger.upFailed.startsVisit && !TabBarRepair.Trigger.arrivedAtTop.startsVisit)
+    // A pushed page starts a visit and waits for the end of the transition, like a pop.
+    #expect(TabBarRepair.Trigger.opened.startsVisit)
+    #expect(TabBarRepair.Trigger.opened.delayMilliseconds == TabBarRepair.Trigger.popped.delayMilliseconds)
     // Checks start after the pop transition, after the source list's focus move, and at once on a focus event.
     #expect(TabBarRepair.Trigger.popped.delayMilliseconds >= 500 && TabBarRepair.Trigger.popped.delayMilliseconds <= 1000)
     #expect(TabBarRepair.Trigger.playerClosed.delayMilliseconds > TabBarRepair.Trigger.popped.delayMilliseconds)
@@ -256,6 +259,7 @@ private let stuckBar = TabBarState(found: true, minY: -2250, maxY: -2182)
     #expect(TabBarReachLog.repairExhausted(trigger: .upFailed, page: "Start, Tiefe 0", bar: stuckBar, offset: 207, navigation: .top)
             == "Leiste hängt weiter (nach gescheitertem Hoch, Start, Tiefe 0), alle Reparaturen versucht · Leiste außerhalb des Bildes (y -2250…-2182) · Versatz 207 pt · Menü oben")
     #expect(TabBarRepair.Trigger.arrivedAtTop.logName == "am oberen Rand")
+    #expect(TabBarRepair.Trigger.opened.logName == "nach dem Öffnen")
     #expect(TabBarRepair.Trigger.playerClosed.logName == "nach dem Player")
 }
 

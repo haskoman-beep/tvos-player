@@ -68,6 +68,8 @@ struct GenrePageView: View {
     @State private var retrying: Set<GenreFilter> = []
     /// Review M-1: page on screen; a block that lands after leaving it does not chain the next one.
     @State private var onScreen = false
+    /// The menu bar was bound to this page once after opening.
+    @State private var barChecked = false
     /// Build 7: studio logo address that could not be loaded (header shows the name).
     @State private var headerLogoFailed: String?
     /// Build 8: studio / streaming tile of the home screen (nil for genre pages and detail studio plates).
@@ -135,6 +137,11 @@ struct GenrePageView: View {
         }
         .onAppear {
             onScreen = true
+            if !barChecked {   // after a pop back to this page the guard checks on its own
+                barChecked = true
+                // The bar still follows the scrolled page below: without this the first up from the filter found no target.
+                TabBarGuard.shared.check(.opened)
+            }
             if let brand {
                 RemoteLog.info("genre", BrandPage.openLine(brand, title: folder.title, filter: filter))
             } else {

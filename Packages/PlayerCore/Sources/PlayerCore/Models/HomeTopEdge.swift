@@ -130,7 +130,7 @@ public enum TabBarRepair: Int, Hashable, Sendable, CaseIterable {
 
     /// Wait after a step before the bar is read again (layout and the start of the bar animation).
     public static let checkMilliseconds = 350
-    /// Wait after a pop (transition finished) before the first check.
+    /// Wait after a push or pop (transition finished) before the first check.
     public static let popMilliseconds = 600
     /// Wait after the player cover was dismissed: the source list moves focus to the played row first (about 400 ms).
     public static let playerClosedMilliseconds = 900
@@ -153,15 +153,16 @@ public enum TabBarRepair: Int, Hashable, Sendable, CaseIterable {
 
     /// What started the check.
     public enum Trigger: Hashable, Sendable {
-        case popped, playerClosed, arrivedAtTop, upFailed
+        /// `opened`: a page with focusable controls at its top was pushed; the bar still follows the page below it.
+        case opened, popped, playerClosed, arrivedAtTop, upFailed
 
         /// A new page (or the page after the player) starts a new visit: the steps may run again.
-        public var startsVisit: Bool { self == .popped || self == .playerClosed }
+        public var startsVisit: Bool { self == .opened || self == .popped || self == .playerClosed }
 
         /// Delay before the first check.
         public var delayMilliseconds: Int {
             switch self {
-            case .popped: TabBarRepair.popMilliseconds
+            case .opened, .popped: TabBarRepair.popMilliseconds
             case .playerClosed: TabBarRepair.playerClosedMilliseconds
             case .arrivedAtTop, .upFailed: 0
             }
@@ -169,6 +170,7 @@ public enum TabBarRepair: Int, Hashable, Sendable, CaseIterable {
 
         public var logName: String {
             switch self {
+            case .opened: "nach dem Öffnen"
             case .popped: "nach dem Zurückgehen"
             case .playerClosed: "nach dem Player"
             case .arrivedAtTop: "am oberen Rand"
