@@ -25,6 +25,11 @@ struct PersonView: View {
                                 FocusHighlight { Text(b).font(.callout).foregroundStyle(.white).lineLimit(4).multilineTextAlignment(.leading) }
                             }
                             .buttonStyle(.plain)
+                        } else if person?.credits.isEmpty == false {
+                            // Focus stop above the posters: without it up from the first row had no target, the page
+                            // stayed scrolled and the menu bar out of reach.
+                            FocusHighlight { Text("Keine Biografie vorhanden.").font(.callout).quietHintStyle() }
+                                .quietFocusTarget()
                         }
                         // N6 (Welle F-c): beim Laden unsichtbares Fokusziel, bei Fehler bzw. leerer Seite „Zurück“.
                         if person == nil && !failed { ProgressView().quietFocusTarget() }
@@ -35,6 +40,9 @@ struct PersonView: View {
                     }
                     .frame(maxWidth: 1100, alignment: .leading)
                 }
+                // As wide as the grid, so up from the posters on the right lands here too.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
                 // Getrennt nach Art, jeweils nach Beliebtheit (Reihenfolge aus PersonCredits); leere Abschnitte entfallen.
                 let credits = person?.credits ?? []
                 section("Filme", credits.filter { $0.type == "movie" })
