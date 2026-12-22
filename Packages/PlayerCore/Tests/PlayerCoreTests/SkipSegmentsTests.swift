@@ -85,7 +85,7 @@ private let episodeJSON = #"""
         ChapterMark(name: "Recap", start: 0, duration: 3),              // zu kurz
         ChapterMark(name: "Intro", start: 60, duration: 0),             // Ende = nächstes Kapitel
         ChapterMark(name: "Teil 1", start: 150, duration: 1200),
-        ChapterMark(name: "Opening", start: 1400, duration: 60),        // zweites Intro: nur das erste zählt
+        ChapterMark(name: "Intro 2", start: 1400, duration: 60),        // zweites Intro: nur das erste zählt
         ChapterMark(name: "Credits", start: 2500, duration: 0),         // letztes: bis Dateiende
     ]
     let s = SkipSegments.fromChapters(chapters, duration: 2600)
@@ -93,6 +93,32 @@ private let episodeJSON = #"""
                   SkipSegment(kind: .credits, start: 2500, end: 2600, source: .chapter)])
     // Länger als 240 s → kein Sprungkapitel.
     #expect(SkipSegments.fromChapters([ChapterMark(name: "Intro", start: 0, duration: 300)], duration: 2600).isEmpty)
+}
+
+/// Anime releases name a scene „Intro“ before the song „OP“: the surer name wins, not the earlier chapter.
+@Test func openingBeatsASceneNamedIntro() {
+    let song = SkipSegment(kind: .intro, start: 75, end: 165, source: .chapter)
+    for name in ["OP", "OP1", "Opening", "Opening Theme", "Opening Credits", "Vorspann"] {
+        let s = SkipSegments.fromChapters([
+            ChapterMark(name: "Intro", start: 0, duration: 75),
+            ChapterMark(name: name, start: 75, duration: 90),
+            ChapterMark(name: "Episode", start: 165, duration: 1200),
+        ], duration: 1420)
+        #expect(s == [song], "\(name)")
+    }
+    // A clear name of the wrong length is no opening: the „Intro“ stays.
+    let long = SkipSegments.fromChapters([
+        ChapterMark(name: "Intro", start: 0, duration: 75), ChapterMark(name: "Opening", start: 75, duration: 900),
+    ], duration: 1420)
+    #expect(long == [SkipSegment(kind: .intro, start: 0, end: 75, source: .chapter)])
+}
+
+/// Same for the end: „ED“ is the song, „Outro“ may be the scene after it.
+@Test func endingSongBeatsASceneNamedOutro() {
+    let s = SkipSegments.fromChapters([
+        ChapterMark(name: "Outro", start: 1200, duration: 60), ChapterMark(name: "ED", start: 1260, duration: 90),
+    ], duration: 1420)
+    #expect(s == [SkipSegment(kind: .credits, start: 1260, end: 1350, source: .chapter)])
 }
 
 @Test func mergeChaptersWinPerKind() {

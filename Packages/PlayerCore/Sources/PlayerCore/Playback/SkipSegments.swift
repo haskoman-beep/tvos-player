@@ -91,12 +91,18 @@ public enum SkipSegments {
         keywords[normalizedTitle(title)]
     }
 
-    /// Sprungbereiche aus Kapiteln. Je Art nur der erste passende Bereich.
+    /// Names that can also mean a scene. A chapter with a surer name of the same kind („OP“, „ED“) wins over them.
+    static let vagueTitles: Set<String> = ["intro", "introduction", "outro"]
+
+    /// Sprungbereiche aus Kapiteln. Je Art nur ein Bereich: der erste mit eindeutigem Namen, sonst der erste passende.
     public static func fromChapters(_ chapters: [ChapterMark], duration: Double, isMovie: Bool = false) -> [SkipSegment] {
         let sorted = chapters.sorted { $0.start < $1.start }
-        var out: [SkipSegment] = []
+        var out: [(segment: SkipSegment, vague: Bool)] = []
         for (i, c) in sorted.enumerated() {
-            guard let kind = kind(ofChapterTitle: c.name), !out.contains(where: { $0.kind == kind }) else { continue }
+            guard let kind = kind(ofChapterTitle: c.name) else { continue }
+            let vague = vagueTitles.contains(normalizedTitle(c.name))
+            let earlier = out.firstIndex { $0.segment.kind == kind }
+            if let earlier, vague || !out[earlier].vague { continue }
             let end: Double
             if c.duration > 0 { end = c.start + c.duration }
             else if i + 1 < sorted.count { end = sorted[i + 1].start }
@@ -106,9 +112,10 @@ public enum SkipSegments {
             let longCredits = isMovie && clearCreditsTitles.contains(normalizedTitle(c.name)) && duration > 0
                 && seg.start >= duration * creditsMinFraction && seg.length <= maxCreditsLength
             guard chapterLengthRange.contains(seg.length) || (longCredits && seg.length >= chapterLengthRange.lowerBound) else { continue }
-            out.append(seg)
+            if let earlier { out.remove(at: earlier) }
+            out.append((seg, vague))
         }
-        return out
+        return out.map(\.segment)
     }
 
     /// Je Art gewinnt das Kapitel; IntroDB füllt fehlende Arten. Bereiche außerhalb der Datei fallen weg
