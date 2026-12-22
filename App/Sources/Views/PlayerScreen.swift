@@ -787,6 +787,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         case .pause:
             sleep.finish("abgelaufen, Pause bei \(Int(engine.currentTime))s")
             engine.pause()
+            idle.sleepTimerPaused()   // the Apple TV may go to sleep now, not after the normal pause limit
             saveProgress()
             onPause()
             poke()

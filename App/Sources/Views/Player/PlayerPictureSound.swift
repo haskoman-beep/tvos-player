@@ -59,7 +59,7 @@ extension PlayerControls {
         }
         idle.pauseLimitMinutes = profile.player.screensaverPauseMinutes
         let busy = engine.isPlaying || engine.isLoading || engine.loadActivity.buffering || stab.loadInFlight || restoring
-        PlayerIdleTimer.set(idle.update(busy: busy), token: idleToken)
+        PlayerIdleTimer.set(idle.update(busy: busy, playing: engine.isPlaying), token: idleToken)
     }
 
     /// Über `leave` und beim echten Verschwinden.

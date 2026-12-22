@@ -10,14 +10,23 @@ public struct IdleTimerPolicy: Sendable, Equatable {
     public var pauseLimitMinutes: Int
     /// Beginn der laufenden Pause (nil = spielt oder lädt).
     public private(set) var pausedSince: Date?
+    /// Paused by the sleep timer. `pausing`: the engine may still report playing for a moment.
+    private enum Asleep { case no, pausing, paused }
+    private var asleep = Asleep.no
 
     public init(pauseLimitMinutes: Int = IdleTimerPolicy.defaultPauseMinutes) {
         self.pauseLimitMinutes = max(0, pauseLimitMinutes)
     }
 
     /// Ein Takt: liefert, ob der Bildschirmschoner gerade gesperrt sein soll.
-    /// `busy` = spielt, lädt, springt oder puffert nach.
-    public mutating func update(busy: Bool, now: Date = Date()) -> Bool {
+    /// `busy` = spielt, lädt, springt oder puffert nach; `playing` = spielt (beendet die Freigabe nach dem Schlaf-Timer).
+    public mutating func update(busy: Bool, playing: Bool = false, now: Date = Date()) -> Bool {
+        if asleep == .paused, playing { asleep = .no }
+        if asleep != .no {
+            if !playing { asleep = .paused }
+            pausedSince = nil
+            return false
+        }
         if busy { pausedSince = nil; return true }
         let since = pausedSince ?? now
         pausedSince = since
@@ -25,8 +34,11 @@ public struct IdleTimerPolicy: Sendable, Equatable {
         return now.timeIntervalSince(since) < Double(pauseLimitMinutes) * 60
     }
 
+    /// The sleep timer paused: free at once instead of after the pause limit, until the user plays again.
+    public mutating func sleepTimerPaused() { asleep = .pausing }
+
     /// Player verlassen: Pause vergessen; der Aufrufer gibt den Bildschirmschoner frei.
-    public mutating func reset() { pausedSince = nil }
+    public mutating func reset() { pausedSince = nil; asleep = .no }
 
     public static func choiceLabel(_ minutes: Int) -> String {
         switch minutes {

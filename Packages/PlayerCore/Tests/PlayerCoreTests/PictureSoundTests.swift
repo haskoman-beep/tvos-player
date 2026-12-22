@@ -303,3 +303,17 @@ private func tr(_ id: Int, _ lang: String?, forced: Bool = false, sdh: Bool = fa
     m.apply(.subtitle(tr(4, nil)))
     #expect(m.subtitle == nil)
 }
+
+/// Sleep timer: the pause frees the screen saver at once (not after 30 min), until the user plays again.
+@Test func sleepTimerPauseFreesTheScreenSaverAtOnce() {
+    let t = Date(timeIntervalSince1970: 1_000_000)
+    var p = IdleTimerPolicy(pauseLimitMinutes: 30)
+    func locked(busy: Bool, playing: Bool, _ s: Double) -> Bool { p.update(busy: busy, playing: playing, now: t.addingTimeInterval(s)) }
+    var r = locked(busy: true, playing: true, 0); #expect(r)
+    p.sleepTimerPaused()
+    r = locked(busy: true, playing: true, 0); #expect(!r)        // the engine still reports playing for a moment
+    r = locked(busy: false, playing: false, 1); #expect(!r)
+    r = locked(busy: true, playing: false, 2); #expect(!r)   // refilling the buffer
+    r = locked(busy: true, playing: true, 60); #expect(r)
+    r = locked(busy: false, playing: false, 61); #expect(r)  // a normal pause again
+}
