@@ -215,8 +215,10 @@ public struct HeroBackdropFollow: Sendable {
     /// ID the backdrop shows for the rows (nil: still the slide).
     public private(set) var shown: String?
     /// ID to draw while the focus is in the rows (nil: the slide stays). Leaving the rows clears it, so entering them on
-    /// another card does not bring up the old card first; the focus back on the old card shows it at once.
+    /// another card does not bring up the old card first; entering them on the old card shows it at once.
     public private(set) var visible: String?
+    /// No card had the focus since the rows were entered.
+    private var entering = true
     private var serial = 0
     private var waiting: (token: Int, id: String)?
 
@@ -228,7 +230,10 @@ public struct HeroBackdropFollow: Sendable {
         serial += 1
         waiting = nil
         guard follows else { return nil }
-        guard id != shown else { visible = id; return nil }
+        let first = entering
+        entering = false
+        // The old card passed later on the way waits for its rest like any other.
+        guard id != shown || (visible == nil && !first) else { visible = id; return nil }
         waiting = (serial, id)
         return serial
     }
@@ -247,6 +252,7 @@ public struct HeroBackdropFollow: Sendable {
         serial += 1
         waiting = nil
         visible = nil
+        entering = true
     }
 }
 

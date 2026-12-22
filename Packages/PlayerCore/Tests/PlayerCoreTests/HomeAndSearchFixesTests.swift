@@ -36,6 +36,21 @@ import Testing
     #expect(f.visible == "b")
 }
 
+@Test func passingTheOldCardAfterEnteringElsewhereWaitsForTheRest() {
+    var f = HeroBackdropFollow()
+    show(&f, "b")
+    f.leave()
+    _ = f.focus("a", follows: true)
+    let b = f.focus("b", follows: true)
+    #expect(b != nil && f.visible == nil)
+    let c = f.focus("c", follows: true)
+    #expect(f.visible == nil)
+    let late = b.flatMap { f.rested($0) }
+    #expect(late == nil)
+    let rested = c.flatMap { f.rested($0) }
+    #expect(rested == "c" && f.visible == "c")
+}
+
 @Test func movingInsideTheRowsKeepsTheCardShown() {
     var f = HeroBackdropFollow()
     show(&f, "b")

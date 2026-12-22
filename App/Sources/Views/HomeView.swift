@@ -128,6 +128,7 @@ struct HomeView: View {
                 HomePosterPrefetcher.shared.suspend()   // W4 (4.2): no poster prefetch behind a covering page
                 topWatch.stop()
                 topWatch.onFailedMove = nil   // review N5
+                topWatch.onMoveAfterRescue = nil
                 topWatch.rowTitle = nil
                 FrameMeter.homeVisible(false)
                 focusTarget.drop("verworfen, Startseite verlassen")   // review I1
@@ -155,6 +156,7 @@ struct HomeView: View {
             .onChange(of: rows, initial: true) { _, r in HomePosterPrefetcher.shared.setRows(r) }
             .navigationDestination(item: $manager) { t in HomeManagerView(focusRow: t.row, openBrowser: t.openBrowser) }
             // Task 4.1a (F-A-8): back from the manager (outside the path, no depth change): a new visit with a check.
+            .onChange(of: manager) { _, new in HomeCover.shared.covered = new != nil }   // outside the path too
             .onChange(of: manager) { old, new in if old != nil, new == nil { TabBarGuard.shared.check(.popped) } }
     }
 
@@ -305,6 +307,7 @@ struct HomeView: View {
         case .row:
             guard let target else { return }
             focusTarget.request(.row(target.id))
+            dropRescueTargetOnMove()
             if let scroll = topWatch.scrollToRow {
                 DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll(target.id) } }
             }
@@ -315,6 +318,7 @@ struct HomeView: View {
             topWatch.headingChecks = nil
             headingRow = nil
             focusTarget.request(.add)
+            dropRescueTargetOnMove()
             if let scroll = topWatch.scrollToActionButton {
                 DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll() } }
             }
@@ -325,6 +329,13 @@ struct HomeView: View {
             headingRow = nil
             if let top = topWatch.scrollToTop { withAnimation(.easeOut(duration: 0.2)) { top() } }
             focus.requestHeroFocus()
+        }
+    }
+
+    private func dropRescueTargetOnMove() {
+        let serial = focusTarget.serial
+        topWatch.onMoveAfterRescue = { [focusTarget] in
+            if focusTarget.serial == serial { focusTarget.drop("verworfen, Fokus ist weitergezogen") }
         }
     }
 

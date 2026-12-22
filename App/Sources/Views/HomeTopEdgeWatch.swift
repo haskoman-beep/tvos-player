@@ -312,6 +312,10 @@ import PlayerCore
     /// `FocusScrollTarget.rescueQuiet`.
     func noteRescue() { lastRescue = Self.now }
 
+    /// Set by a rescue whose target row is not built yet: called once with the next focus move. The user moved on, so
+    /// the waiting request must not pull the focus back when the row appears.
+    @ObservationIgnored var onMoveAfterRescue: (() -> Void)?
+
     /// S5: the home list's scroll view as UIKit sees it (read only): raw offset and its end, frame in the window,
     /// adjusted insets, and the safe area top of the page's view controller (cause 2 of the brief: differs it
     /// between launch and the return from a detail page?).
@@ -412,7 +416,13 @@ import PlayerCore
             inBar = nextInBar
             updateRequest()
         }
-        if !failed { updateSerial &+= 1 }
+        if !failed {
+            updateSerial &+= 1
+            // The rescue's own claim cleared its request before this update; anything still waiting is outdated.
+            let moved = onMoveAfterRescue
+            onMoveAfterRescue = nil
+            moved?()
+        }
         if failed { rescueLater(context) } else { noteListMove(context) }
         guard context.focusHeading.contains(.up) else { return }
         // Review F-j M2: up inside the bar itself has no target; that is not a home page failure.
@@ -442,14 +452,15 @@ import PlayerCore
     /// cannot take the focus logs and rescues once a second, a rescue that moved on to the next row is not held back).
     private func rescueLater(_ context: UIFocusUpdateContext) {
         let up = context.focusHeading.contains(.up)
-        guard up || context.focusHeading.contains(.down), onFailedMove != nil,
+        // A press while a page slides in is meant for that page.
+        guard up || context.focusHeading.contains(.down), onFailedMove != nil, !HomeCover.shared.covered,
               let item = context.previouslyFocusedItem, let sv = TabBarGuard.shared.knownScrollView,
               sv.window != nil, Self.isInside(item, sv), let y = Self.contentMidY(of: item, in: sv) else { return }
         guard let row = HomeMoveRescue.row(atContentY: y, spans: usableRowSpans.map { ($0.key, $0.value) }),
               throttle.allow("rescue \(up ? "up" : "down") \(row.uuidString)", now: Self.now) else { return }
         let serial = updateSerial
         Task { @MainActor [weak self] in
-            guard let self, self.updateSerial == serial else { return }
+            guard let self, self.updateSerial == serial, !HomeCover.shared.covered else { return }
             self.onFailedMove?(up, row)
         }
     }
