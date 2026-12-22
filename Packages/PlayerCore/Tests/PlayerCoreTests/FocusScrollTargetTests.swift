@@ -196,3 +196,16 @@ private let homeRows: [(UUID, HomeRowSpan)] = [
     #expect(FocusScrollTarget.leading(proposed: 60, current: 400, clearance: 80, minimum: 0) == 0)
     #expect(FocusScrollTarget.leading(proposed: 2384, current: 2960, clearance: 80, minimum: 0) == 2304)
 }
+
+/// tvOS 26 (device 26.6, simulator 26.2): the scroll to an expanding poster has the card's frame as its target and no
+/// anchor, and ends with the card at the screen edge; the leading inset is taken off. tvOS 27 passes the anchor and
+/// keeps the inset itself.
+@Test func cardTargetKeepsTheLeadingInset() {
+    func x(_ proposed: Double, height: Double = 479, anchored: Bool = false) -> Double? {
+        FocusScrollTarget.card(proposed: proposed, height: height, containerHeight: 569, anchored: anchored, inset: 160)
+    }
+    #expect(x(1600) == 1440)                      // card 5
+    #expect(x(0) == -160)                         // first card: the start position (raw offset)
+    #expect(x(1600, anchored: true) == nil)       // tvOS 27
+    #expect(x(1600, height: 569) == nil)          // focus scroll: the visible rect
+}

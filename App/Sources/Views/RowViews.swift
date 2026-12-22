@@ -1214,6 +1214,14 @@ struct StripFocusScroll: ScrollTargetBehavior {
         let current = Double(context.originalTarget.rect.minX)
         let box = self.box
         let clearance = self.clearance
+        // Expanding poster (`CardAnchorAction`): tvOS 26 scrolls the card to the screen edge and cuts it there.
+        let height = Double(target.rect.height), container = Double(context.containerSize.height)
+        let anchored = target.anchor != nil
+        let card: Double? = MainActor.assumeIsolated {
+            FocusScrollTarget.card(proposed: proposed, height: height, containerHeight: container, anchored: anchored,
+                                   inset: box.geometry?.insetLeading ?? 0)
+        }
+        if let card { target.rect.origin.x = CGFloat(card); return }
         let adjusted: Double = MainActor.assumeIsolated {
             // Build 8: the start is 0. The b7-1 log showed "vorher" = "Versatz" + 160 in all 7 lines with a 160 pt
             // leading inset: the target rect is inset-adjusted (0 = the strip's start position), not the raw

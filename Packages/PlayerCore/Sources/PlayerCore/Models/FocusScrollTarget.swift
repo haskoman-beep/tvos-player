@@ -27,6 +27,15 @@ public enum FocusScrollTarget {
         return max(min(minimum, proposed), proposed - clearance)
     }
 
+    /// Horizontal strip, programmatic scroll to a card (expanding poster): the new target x, nil = not such a scroll
+    /// or nothing to correct. The target is then the card's frame, lower than the strip; a focus scroll proposes the
+    /// visible rect (full height).
+    public static func card(proposed: Double, height: Double, containerHeight: Double, anchored: Bool,
+                            inset: Double) -> Double? {
+        guard !anchored, inset > 0, height > 0, height < containerHeight - 1 else { return nil }
+        return proposed - inset
+    }
+
     /// Build 8 device test (b7-1 log: 0 `Fokus-Scroll auf Reihenoberkante` lines): the b7 rule picked the row from
     /// UIKit's focused item, which can still be the previous row's card while the focus engine computes the scroll
     /// (stale, rejected). The row now comes from the proposed target itself: the focus engine centres the focused
