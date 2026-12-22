@@ -66,6 +66,8 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   Dolby Digital Plus 5.1 by default, and MDBList lists cannot be imported.
 
 ### Fixed
+- Dolby Vision films that switch the audio track right at the start (for example profile 7 with TrueHD): subtitles use
+  the HDR look again, and the info column no longer shows SDR as the output.
 - Source lists always come fresh from the addon and no longer from the system's URL cache, so an expired link is
   really renewed. While the player waits for a renewed link it gives up after 10 seconds at most and tries the next
   source. A source list is shown for 10 minutes instead of 30 before it is loaded again.

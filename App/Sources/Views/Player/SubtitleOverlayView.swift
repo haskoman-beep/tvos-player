@@ -7,7 +7,7 @@ extension AetherBackend {
     /// Untertitel-Ebene über der Surface: zeichnet die Cues der aktiven Spur, egal wer sie gewählt hat
     /// (Auto-Auswahl, Spur-Panel, Addon-Untertitel).
     func subtitleLayer(controlsInset: CGFloat) -> some View {
-        SubtitleOverlayView(engine: engine, controlsInset: controlsInset)
+        SubtitleOverlayView(engine: engine, output: output, controlsInset: controlsInset)
     }
 }
 
@@ -18,6 +18,7 @@ extension AetherBackend {
 /// dadurch nicht mit 10 Hz neu, und auch dieses Overlay nur beim Wechsel eines Cues.
 struct SubtitleOverlayView: View {
     let engine: AetherEngine
+    let output: OutputFormatTracker
     /// 0 = Steuerleiste verborgen, sonst ihre gemessene Höhe.
     var controlsInset: CGFloat
 
@@ -34,7 +35,7 @@ struct SubtitleOverlayView: View {
     @State private var carry: [SubtitleCue] = []
     @State private var trackID: Int?
     @State private var nativeRendered = false
-    /// The TV presents HDR or Dolby Vision (engine `videoFormat`, the output, not the file). An HDR file shown
+    /// The TV presents HDR or Dolby Vision (`OutputFormatTracker`, the output, not the file). An HDR file shown
     /// as SDR or tone-mapped keeps the SDR look.
     @State private var hdr = false
 
@@ -86,8 +87,8 @@ struct SubtitleOverlayView: View {
             let track = engine.subtitleTracks.first { $0.id == id }
             nativeRendered = track?.isNativelyRenderedSubtitle ?? false
         }
-        .onReceive(engine.$videoFormat) { f in
-            let now = SubtitleStyle.isHDR(formatName: "\(f)")
+        .onReceive(output.$name) { f in
+            let now = SubtitleStyle.isHDR(formatName: f)
             if now != hdr { hdr = now }
         }
     }

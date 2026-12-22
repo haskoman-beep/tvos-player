@@ -14,7 +14,7 @@ extension AetherBackend: PlaybackTechInfoSource {
         // Auflösung und Quell-Dynamik aus den Protokollwerten (dieselben wie bei den Player-2-Plaketten).
         PlaybackTechSnapshot(videoWidth: sourceVideoWidth,
                              sourceFormat: sourceVideoFormatName,
-                             outputFormat: "\(engine.videoFormat)",
+                             outputFormat: output.name,
                              dolbyVisionProfile: engine.sourceDVProfile,
                              videoCodec: engine.sourceVideoCodecName,
                              audioPipeline: engine.activeAudioDecoder,

@@ -114,7 +114,10 @@ struct LoadPrefs {
 @MainActor
 final class AetherBackend: PlaybackEngine {
     let engine: AetherEngine
+    /// What the TV presents (PlayerOutputFormat.swift); use this instead of `engine.videoFormat`.
+    let output = OutputFormatTracker()
     private var bag: AnyCancellable?
+    private var outputBag: AnyCancellable?
     /// Plattencache-Sitzung dieser Wiedergabe (nil = direkt); stop() schließt sie.
     /// Intern auch für PlayerAudioOptions.swift (`stopKeepingDisplayMode`); sonst nur hier setzen.
     var cacheSession: String?
@@ -127,6 +130,8 @@ final class AetherBackend: PlaybackEngine {
     init() throws {
         engine = try AetherEngine()
         bag = engine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        output.attach(engine)
+        outputBag = output.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // Keine feste Vorlauf-Reichweite: ohne Versatz liest die Engine eine Fernquelle nicht ein zweites Mal für
         // Cues voraus (AetherEngine-Doku „Cue retention“, AE#1015). Der Untertitel-Versatz im Spur-Panel (Welle D-a,
         // PlayerPictureSound.swift) setzt `setSoftwareSubtitleDelay`: ein negativer Wert (früher) startet bei
@@ -191,7 +196,7 @@ final class AetherBackend: PlaybackEngine {
     }
     var infoText: String {
         let dv = engine.sourceDVProfile.map { "DV P\($0)" } ?? "\(engine.sourceVideoFormat)"
-        return "\(engine.sourceVideoCodecName ?? "?") · \(dv) → \(engine.videoFormat) · Ton \(engine.activeAudioDecoder ?? "-") (\(engine.audioDelivery))"
+        return "\(engine.sourceVideoCodecName ?? "?") · \(dv) → \(output.name) · Ton \(engine.activeAudioDecoder ?? "-") (\(engine.audioDelivery))"
     }
     var sourceVideoWidth: Int? { engine.sourceVideoWidth > 0 ? Int(engine.sourceVideoWidth) : nil }
     /// Quellformat (nicht das auf das Panel geklemmte `videoFormat`): Plakette zeigt, was die Datei ist.
@@ -211,6 +216,7 @@ final class AetherBackend: PlaybackEngine {
         o.skipsContainerAttachments = true
         applyAudioOptions(prefs, to: &o)   // Ton/„Inhalt anpassen“ (PlayerAudioOptions.swift)
         stopped = false
+        output.reset(assertsDolbyVision: prefs.display?.panelPresentsDolbyVision ?? false)
         // Plattencache: nur die Adresse tauschen; jeder Fehler dort → direkte Adresse.
         let routed = await routeCheckingProfile5(url, prefs: prefs, options: &o)   // X0: route + DV P5 pre-check → ladder option (XRayProfile5.swift)
         if let s = routed.session, Task.isCancelled || stopped {
