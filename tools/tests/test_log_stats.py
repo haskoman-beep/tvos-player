@@ -212,6 +212,39 @@ class SegmentTests(unittest.TestCase):
         self.assertIn("poster renewals: lines=2 renewed=5 new=3 same=1 noAnswer=1", r)
         self.assertIn("backdrop preload: started=9 used=4 there=2 inflight=1 discarded=2", r)
 
+    def test_segment_rates(self):
+        blocks = log_stats.segment_report(AB_LINES).split("== Abschnitt ")[1:]
+        self.assertIn("cache evict: 3 perLine=3.0 hit=30 miss=10", blocks[0])
+        self.assertIn("backdrop preload share: used/started=50%", blocks[0])
+        self.assertIn("backdrop preload share: used/started=33%", blocks[2])
+        self.assertNotIn("cache evict", blocks[2])
+
+    def test_window_keeps_only_the_test_period(self):
+        lines = AB_LINES + ["  a line without a time belongs to the one before"]
+        cut = log_stats.window(lines, "10:01:00", "10:01:15")
+        self.assertEqual((cut[0], cut[-1]), (AB_LINES[10], AB_LINES[14]))
+        self.assertEqual(log_stats.window(lines, "10:02:11", None), lines[-2:])
+        self.assertEqual(log_stats.window(lines, None, None), lines)
+
+    def test_window_keeps_the_rest_variant_set_before_it(self):
+        blocks = log_stats.segment_report(AB_LINES, "10:01:10", None)
+        self.assertIn("== Abschnitt 1: ruhe=600 (Zeilen 12–", blocks)
+        self.assertNotIn("ruhe=800 (Zeilen 1–", blocks)
+
+    def test_main_with_a_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "ab.log")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(AB_LINES))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(log_stats.main(["--from", "10:02:00", "--to=10:03", path]), 0)
+            self.assertIn("lines=3 · 10:02:00–10:03:00", out.getvalue())
+            self.assertIn("ruhe=800", out.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(log_stats.main(["--from", "25:99", path]), 2)
+                self.assertEqual(log_stats.main(["--from"]), 2)
+
     def test_repeated_switch_to_the_same_value_does_not_split(self):
         lines = AB_LINES[:11] + [_w4("01:01", "hero: Test Hintergrund-Ruhe 600 ms")] + AB_LINES[11:]
         self.assertEqual([g["ruhe"] for g in log_stats.segments(lines)], [800, 600, 800])

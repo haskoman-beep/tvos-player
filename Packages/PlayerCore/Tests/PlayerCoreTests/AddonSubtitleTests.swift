@@ -51,7 +51,7 @@ private struct SlowHTTP: HTTPFetching {
     #expect(!AddonClient.hasSubtitleAddon([streams]))
 }
 
-@Test func subtitlesIgnoreFailingAndSlowAddons() async throws {
+@Test(.tags(.wallClock)) func subtitlesIgnoreFailingAndSlowAddons() async throws {
     let os = try addon("https://os.example", osManifest)
     let failing = await AddonClient(http: FakeHTTP(routes: [:])).subtitles(from: [os], type: "movie", id: "tt1")
     #expect(failing.isEmpty)

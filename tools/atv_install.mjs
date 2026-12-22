@@ -13,7 +13,8 @@
 // lists its base name, the hash is compared with that entry. The install path runs the same check first and, after
 // "Installation Succeeded", appends "<ISO time>\t<base name>\t<sha256>" to INSTALLED.log beside the IPA.
 //
-// Exit codes: 0 ok · 1 install failed, timeout or connection error · 2 usage (IPA or ATV_BASE missing)
+// Exit codes: 0 ok · 1 install failed, timeout, connection error or closed without a result, no account stored
+//             2 usage (IPA or ATV_BASE missing, WAIT_MIN no number)
 //             3 no Apple TV visible · 4 SHA-256 does not match SHA256SUMS
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -55,24 +56,27 @@ if (checkOnly) { checkIpa(ipaPath); process.exit(0); }
 const BASE = (process.env.ATV_BASE || "").replace(/\/+$/, "");
 if (!BASE) { console.error(`ATV_BASE is not set: give the atvloadly address\n${usage}`); process.exit(2); }
 
+const waitMin = Number(process.env.WAIT_MIN || 0);
+if (!Number.isFinite(waitMin) || waitMin < 0) { console.error(`WAIT_MIN is not a number of minutes: ${process.env.WAIT_MIN}`); process.exit(2); }
+
 const sha = checkIpa(ipaPath);
 
 const j = async (r) => { const x = await r.json(); if (x.code !== 200) throw new Error(JSON.stringify(x)); return x.data; };
 
 // A sleeping Apple TV is invisible to atvloadly: wait up to WAIT_MIN minutes (default 0).
-const waitMin = Number(process.env.WAIT_MIN || 0);
 let dev;
 for (let t = 0; ; t++) {
   const devices = await j(await fetch(`${BASE}/api/devices`));
-  dev = devices.find((d) => d.device_class === "AppleTV" || /tv/i.test(d.name)) || devices[0];
+  dev = devices.find((d) => d.device_class === "AppleTV" || /tv/i.test(d.name));   // never another device
   if (dev) break;
   if (t * 0.5 >= waitMin) { console.error("No Apple TV visible (asleep?). Wake the Apple TV and start again."); process.exit(3); }
   if (t === 0) console.log(`No Apple TV visible, waiting up to ${waitMin} min ...`);
   await new Promise((r) => setTimeout(r, 30000));
 }
 const accounts = await j(await fetch(`${BASE}/api/accounts`));
-const account = Array.isArray(accounts) ? (accounts[0].account || accounts[0].email) : Object.keys(accounts)[0];
-console.log(`Device: ${dev.name} (${dev.ip}) · account stored: ${account ? "yes" : "no"}`);
+const account = Array.isArray(accounts) ? (accounts[0]?.account || accounts[0]?.email) : Object.keys(accounts || {})[0];
+if (!account) { console.error("No Apple ID account stored in atvloadly. Add one there and start again."); process.exit(1); }
+console.log(`Device: ${dev.name} (${dev.ip}) · account stored: yes`);
 
 const fd = new FormData();
 fd.append("files", new Blob([readFileSync(ipaPath)]), basename(ipaPath));
@@ -118,4 +122,5 @@ ws.onmessage = (e) => {
   if (s.includes("Installation Failed")) { clearTimeout(timer); process.exit(1); }
 };
 ws.onerror = (e) => { console.error("WebSocket error", e.message || e); process.exit(1); };
-ws.onclose = () => { clearTimeout(timer); console.log("Connection closed"); };
+// Success and failure exit above; anything else that ends the connection left the old app in place, or an unknown state.
+ws.onclose = () => { clearTimeout(timer); console.error("Connection closed without a result: not installed, or unknown."); process.exit(1); };

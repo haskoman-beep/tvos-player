@@ -42,11 +42,11 @@ jobs:
       # when this list and the tagged tests differ. Plain local `swift test` still runs them with everything else.
       - name: swift test
         env:
-          WALL_CLOCK_TESTS: 'trailerioTimeoutFallsBackQuickly|youtubeResolveGivesUpAtOverallDeadline|searchTimeoutAndStatusPerAddon|redactLongRunIsFastAndCapped|redactLongRunBelowCapIsFastAndMasked'
+          WALL_CLOCK_TESTS: 'trailerioTimeoutFallsBackQuickly|youtubeResolveGivesUpAtOverallDeadline|searchTimeoutAndStatusPerAddon|redactLongRunIsFastAndCapped|redactLongRunBelowCapIsFastAndMasked|subtitlesIgnoreFailingAndSlowAddons|iconSetDownloadHasTotalDeadline|metaFetchWaitAndValue'
         run: cd Packages/PlayerCore && swift test --skip "$WALL_CLOCK_TESTS"
       - name: swift test (wall-clock tests, serial)
         env:
-          WALL_CLOCK_TESTS: 'trailerioTimeoutFallsBackQuickly|youtubeResolveGivesUpAtOverallDeadline|searchTimeoutAndStatusPerAddon|redactLongRunIsFastAndCapped|redactLongRunBelowCapIsFastAndMasked'
+          WALL_CLOCK_TESTS: 'trailerioTimeoutFallsBackQuickly|youtubeResolveGivesUpAtOverallDeadline|searchTimeoutAndStatusPerAddon|redactLongRunIsFastAndCapped|redactLongRunBelowCapIsFastAndMasked|subtitlesIgnoreFailingAndSlowAddons|iconSetDownloadHasTotalDeadline|metaFetchWaitAndValue'
         shell: bash
         run: |
           set -euo pipefail

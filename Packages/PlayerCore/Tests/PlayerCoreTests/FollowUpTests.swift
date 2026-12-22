@@ -123,7 +123,7 @@ private final class Counter: @unchecked Sendable {
     #expect(d.value == 0)
 }
 
-@Test func iconSetDownloadHasTotalDeadline() async throws {
+@Test(.tags(.wallClock)) func iconSetDownloadHasTotalDeadline() async throws {
     #expect(try await RatingIconSet.withDeadline(5) { 3 } == 3)
     let t0 = Date()
     await #expect(throws: RatingIconSet.DownloadError.timedOut) {

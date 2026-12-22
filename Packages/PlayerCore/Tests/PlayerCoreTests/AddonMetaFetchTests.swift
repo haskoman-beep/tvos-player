@@ -61,7 +61,7 @@ private actor Gauge {
     #expect(await t.value == .cancelled)
 }
 
-@Test func metaFetchWaitAndValue() async {
+@Test(.tags(.wallClock)) func metaFetchWaitAndValue() async {
     let slow = Task<Int?, Never> { try? await Task.sleep(nanoseconds: 300_000_000); return 7 }
     #expect(await AddonMetaFetch.wait(for: slow, atMost: 0.02) == nil)
     #expect(await slow.value == 7)   // läuft nach dem Warten weiter

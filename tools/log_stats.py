@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Sums up the measuring lines of Player device logs (files written by tools/logcollector.py).
 
-Usage: python3 tools/log_stats.py <log file>...
+Usage: python3 tools/log_stats.py [--from HH:MM[:SS]] [--to HH:MM[:SS]] <log file>...
+--from/--to keep only the lines of that time of day (UTC, as in the log; both ends included), so an A/B test is not
+mixed with what ran before and after it on the same day.
 Prints one block per file and, with more than one file, a block `gesamt` over all of them.
-Exit 2 without arguments or when a file is missing.
+Exit 2 without a file, with an unreadable time or when a file is missing.
 
 Sections (each only when the log has such lines):
   builds    distinct build labels of `start: App <version> (<label>)`; a start line without one counts as `unbekannt`
@@ -28,9 +30,11 @@ Sections (each only when the log has such lines):
 Segments: when a log holds switch lines of „Hintergrund-Ruhe (Test)“ (`hero: Test Hintergrund-Ruhe N ms`), each
 file's block is followed by one block per rest variant in log order (`== Abschnitt k: ruhe=N (Zeilen a–b) ==`)
 with the wave-4 figures of that part: metric hero.backdrop, pictures Erste Poster, frames Startseite, backdrop rest,
-backdrop preload, home prefetch, poster pauses, poster renewals, cache evict. Not for the `gesamt` block.
+backdrop preload, home prefetch, poster pauses, poster renewals, cache evict (`perLine` = per cache line, comparable between parts of
+different length), share of the started backdrop preloads that were used. Not for the `gesamt` block.
 
 Standard library only; the files are read with errors="replace", so broken bytes never stop it."""
+import argparse
 import collections
 import datetime
 import os
@@ -120,6 +124,30 @@ def desc(values):
 def read_lines(path):
     with open(path, encoding="utf-8", errors="replace") as f:
         return f.read().splitlines()
+
+
+def clock(text):
+    """`HH:MM` or `HH:MM:SS` as `HH:MM:SS`; ValueError for anything else."""
+    fmt = "%H:%M:%S" if text.count(":") == 2 else "%H:%M"
+    return datetime.datetime.strptime(text, fmt).strftime("%H:%M:%S")
+
+
+def window_range(lines, start, end):
+    """First and last+1 index per kept line: the lines whose time of day lies in `start`…`end` (whole seconds, both
+    included, None = open). A line without a time belongs to the line before it."""
+    kept, keep = [], start is None
+    for i, line in enumerate(lines):
+        m = RE_TIMESTAMP.match(line)
+        if m:
+            t = m.group(1)[11:19]
+            keep = (start is None or t >= start) and (end is None or t <= end)
+        if keep:
+            kept.append(i)
+    return kept
+
+
+def window(lines, start, end):
+    return [lines[i] for i in window_range(lines, start, end)]
 
 
 def _picture_bucket():
@@ -445,24 +473,44 @@ SEGMENT_PREFIXES = ("  metric hero.backdrop:", "  metric hero.backdrop [", "  pi
                     "  backdrop preload", "  home prefetch", "  poster pauses", "  poster renewals")
 
 
-def segment_report(lines):
-    """One block per segment (`== Abschnitt k: ruhe=N (Zeilen a–b) ==`); empty without switch lines."""
+def segment_report(lines, start=None, end=None):
+    """One block per segment (`== Abschnitt k: ruhe=N (Zeilen a–b) ==`); empty without switch lines. With a window
+    the variants still come from the whole log (the switch may lie before it); line numbers are those of the log."""
+    kept = set(window_range(lines, start, end))
+    parts = []
+    for g in segments(lines):
+        numbers = [n for n in range(g["first"], g["last"] + 1) if n - 1 in kept]
+        if numbers:
+            parts.append({"ruhe": g["ruhe"], "first": numbers[0], "last": numbers[-1],
+                          "lines": [lines[n - 1] for n in numbers]})
     out = []
-    for k, g in enumerate(segments(lines), start=1):
+    for k, g in enumerate(parts, start=1):
         out.append(f"== Abschnitt {k}: ruhe={g['ruhe']} (Zeilen {g['first']}–{g['last']}) ==")
         s = parse(g["lines"])
         for line in report(s).splitlines():
             if line.startswith(SEGMENT_PREFIXES):
                 out.append(line)
-        if s["cache"]["lines"]:
-            out.append(f"  cache evict: {s['cache']['evict']}")
+        started = s["preload"]["started"]
+        if started:
+            out.append(f"  backdrop preload share: used/started={round(100 * s['preload']['used'] / started)}%")
+        c = s["cache"]
+        if c["lines"]:
+            out.append(f"  cache evict: {c['evict']} perLine={round(c['evict'] / c['lines'], 1)}"
+                       f" hit={c['hit']} miss={c['miss']}")
     return "\n".join(out)
 
 
 def main(argv):
-    if not argv:
-        print("usage: log_stats.py <log file>...", file=sys.stderr)
+    parser = argparse.ArgumentParser(prog="log_stats.py", add_help=False, allow_abbrev=False)
+    parser.add_argument("--from", dest="start", type=clock)
+    parser.add_argument("--to", dest="end", type=clock)
+    parser.add_argument("files", nargs="+")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:   # argparse printed the reason
         return 2
+    start, end, argv = args.start, args.end, args.files
+    span = f" · {start or 'Anfang'}–{end or 'Ende'}" if start or end else ""
     missing = [p for p in argv if not os.path.isfile(p)]
     if missing:
         for p in missing:
@@ -470,11 +518,12 @@ def main(argv):
         return 2
     every = []
     for path in argv:
-        lines = read_lines(path)
+        whole = read_lines(path)
+        lines = window(whole, start, end)
         every += lines
-        print(f"\n===== {os.path.basename(path)} · lines={len(lines)}")
+        print(f"\n===== {os.path.basename(path)} · lines={len(lines)}{span}")
         print(report(parse(lines)))
-        blocks = segment_report(lines)
+        blocks = segment_report(whole, start, end)
         if blocks:
             print(blocks)
     if len(argv) > 1:
