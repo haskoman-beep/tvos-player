@@ -24,7 +24,7 @@ struct CalendarView: View {
                     Text("Kalender").textRole(.pageTitle).padding(.leading, Theme.Space.edge)
                         .accessibilityAddTraits(.isHeader)
                     if model.tmdb == nil {
-                        CalendarHint(text: "TMDB-Key fehlt (Einstellungen → Dienste & Schlüssel).")
+                        CalendarHint(text: "TMDB-Key fehlt (Einstellungen → \(SettingsCategory.profile.title)).")
                     } else if !loaded {
                         ProgressView().padding(.leading, Theme.Space.edge)
                     } else if days.isEmpty {

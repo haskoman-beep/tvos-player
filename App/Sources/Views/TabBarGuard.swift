@@ -301,3 +301,19 @@ extension View {
             .onAppear { TabBarGuard.shared.check(.opened) }
     }
 }
+
+/// Where the focus is, seen from the tab view.
+@MainActor enum TabFocus {
+    /// The focus is in the page of the selected tab, not in the tab bar or the sidebar.
+    static func isInSelectedTab() -> Bool {
+        guard let page = HomeTopEdgeWatch.tabBarController()?.selectedViewController else { return false }
+        var env: UIFocusEnvironment? = HomeTopEdgeWatch.focusedItem()
+        var steps = 0
+        while let e = env, steps < 128 {
+            if e === page { return true }
+            env = e.parentFocusEnvironment
+            steps += 1
+        }
+        return false
+    }
+}

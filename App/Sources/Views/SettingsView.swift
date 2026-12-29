@@ -57,6 +57,8 @@ struct SettingsView: View {
     /// Ohne Standardwert (fix-einstellungen Minor 1): ein vergessener Aufrufer fiele sonst still in ein No-op.
     /// Task 5.6: gets the level for the log line (column, tile grid or list).
     let leave: (String) -> Void
+    /// The two columns answer the Menu handler of the `TabView` through this (right column → active category).
+    let menuStep: CategoryMenuStep
     @Environment(\.theme) private var theme
     /// Layout drawn last, and whether the root is on screen: a new layout waits until no subpage is open
     /// (`SettingsLayoutTree.shown`), else the link of the open page would leave the root and pop it.
@@ -86,6 +88,7 @@ struct SettingsView: View {
             CategoryList(items: SettingsCategory.allCases, selected: $selected,
                          entry: { CategoryEntry(title: $0.title, symbol: $0.symbol, tint: $0.tint) },
                          groupLabel: { $0.groupLabel },
+                         menuStep: menuStep,
                          onExit: { leave("Kategorienspalte") },
                          header: { headerTiles },
                          content: { content($0) })

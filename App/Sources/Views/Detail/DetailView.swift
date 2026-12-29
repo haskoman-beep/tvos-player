@@ -689,6 +689,8 @@ struct DetailView: View {
         .buttonStyle(QuietFocusStyle())
         .focused($focus, equals: .overview)
         .frame(maxWidth: CGFloat(spec.infoWidth), alignment: centred ? .center : .leading)
+        // The text lines up with the title and the buttons; the focus plate stands out to the left.
+        .padding(.leading, centred ? 0 : -FocusHighlightMetrics.horizontalPadding)
     }
 
     /// Wave F-n: the page's item with the meta poster as fallback when the catalogue entry has none (the tile

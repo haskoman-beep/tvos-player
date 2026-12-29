@@ -73,6 +73,7 @@ struct RootView: View {
     /// Wurzel der Einstellungen sichtbar (keine NavigationLink-Unterseite offen): deren Unterseiten liegen nicht
     /// in `settingsPath`, darum zählt hier onAppear/onDisappear der Wurzel (Review F-c I2).
     @State private var settingsRootVisible = false
+    @State private var settingsMenu = CategoryMenuStep()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -127,7 +128,7 @@ struct RootView: View {
             Tab("Einstellungen", systemImage: "gearshape", value: AppTab.settings) {
                 // Menu-Kette der Einstellungen: Inhalt → aktive Kategorie (CategoryList) → Start-Tab (N2).
                 stack($settingsPath, tab: .settings, rootHandlesMenu: false) {
-                    SettingsView(selected: $settingsCategory) { toStartTab(from: .settings, level: $0) }
+                    SettingsView(selected: $settingsCategory, leave: { toStartTab(from: .settings, level: $0) }, menuStep: settingsMenu)
                         .onAppear { settingsRootVisible = true }
                         .onDisappear { settingsRootVisible = false }
                 }
@@ -139,8 +140,8 @@ struct RootView: View {
         .onChange(of: model.scopes.current) { _, _ in closeOtherTabs() }
         // Menu in der Tab-/Seitenleiste eines anderen Tabs als Start: erst zum Start-Tab (N2). Auf Start und mit
         // gepushten Seiten `nil`: dann gilt das System (Stack poppen bzw. App verlassen). Einstellungen: nur bei
-        // sichtbarer Wurzel (Unterseiten sind NavigationLinks außerhalb des Pfads); die Kategorienspalte hat als
-        // innerer Handler Vorrang.
+        // sichtbarer Wurzel (Unterseiten sind NavigationLinks außerhalb des Pfads). This handler wins over every inner
+        // one, so it asks the category list first (`settingsMenu`).
         .onExitCommand(perform: tabBarExit)
         // Wave F-m: after every pop (any tab) the guard checks that the top bar still follows the visible page.
         .modifier(TabBarGuardHook(tab: tab, depth: depth(tab), navigation: chrome.navigationStyle))
@@ -151,7 +152,13 @@ struct RootView: View {
         let t = tab
         let d = t == .settings && !settingsRootVisible ? depth(t) + 1 : depth(t)
         guard MenuChain.handlesAtTabLevel(tab: t, depth: d) else { return nil }
-        return { toStartTab(from: t, level: "Handler Leiste") }
+        return {
+            if t == .settings, settingsMenu.toActiveEntry() {
+                RemoteLog.info("nav", "Menu in der rechten Spalte → Kategorie \(settingsCategory.title)")
+                return
+            }
+            toStartTab(from: t, level: "Handler Leiste")
+        }
     }
 
     /// Auswahl der TabView. Zweiter Druck auf den aktiven Tab (§3.3) poppt NICHT: SwiftUI bietet für `Tab`/

@@ -493,7 +493,7 @@ import PlayerCore
         return "\(name), y \(Int(f.minY.rounded()))"
     }
 
-    private static func focusedItem() -> UIFocusItem? {
+    static func focusedItem() -> UIFocusItem? {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return nil }
         return UIFocusSystem.focusSystem(for: window)?.focusedItem

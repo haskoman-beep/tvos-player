@@ -20,7 +20,7 @@ struct LibraryView: View {
                 if watchlist {
                     HomeRowView(row: watchlistRow, onActivate: { $0 })
                 } else {
-                    LibraryHint(title: "Merkliste", text: "Die Merkliste kommt aus Trakt oder Simkl (Einstellungen → Dienste & Schlüssel).")
+                    LibraryHint(title: "Merkliste", text: "Die Merkliste kommt aus Trakt oder Simkl (Einstellungen → \(SettingsCategory.profile.title)).")
                         .quietFocusTarget(nothingToFocus)
                 }
                 HistoryRow()

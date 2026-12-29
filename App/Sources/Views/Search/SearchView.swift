@@ -20,7 +20,7 @@ struct SearchView: View {
                 TextField("Film oder Serie suchen", text: $query)
                     .onSubmit { submits += 1 }
                     .padding(.horizontal, 60)
-                if model.tmdb == nil { Text("Für die Suche fehlt der TMDB-Key (Einstellungen → Dienste).").foregroundStyle(.secondary).padding(.leading, 60) }
+                if model.tmdb == nil { Text("Für die Suche fehlt der TMDB-Key (Einstellungen → \(SettingsCategory.profile.title)).").foregroundStyle(.secondary).padding(.leading, 60) }
                 switch search.phase {
                 case .searching: ProgressView().padding(.leading, 60)
                 case .empty: Text("Keine Treffer für „\(search.text)“.").foregroundStyle(.secondary).padding(.leading, 60)

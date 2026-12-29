@@ -185,6 +185,8 @@ struct DetailLowerBacking: View {
     @Environment(\.theme) private var theme
     private static let fade: CGFloat = 160
     private static let opacity: Double = 0.92
+    /// The scroll content ends at the safe area; the backing runs past both screen edges (no strip of bare picture).
+    private static let overhang: CGFloat = 2 * Theme.Space.edge
 
     var body: some View {
         VStack(spacing: 0) {
@@ -194,6 +196,7 @@ struct DetailLowerBacking: View {
             theme.color.base.opacity(Self.opacity)
         }
         .padding(.top, -Self.fade)
+        .padding(.horizontal, -Self.overhang)
         .padding(.bottom, -Theme.Space.edgeVertical)
     }
 }

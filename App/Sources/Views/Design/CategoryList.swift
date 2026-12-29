@@ -19,6 +19,13 @@ enum CategoryGroupLabel: Equatable {
     case gap
 }
 
+/// The Menu step of a `CategoryList` whose tab has a Menu handler on the `TabView`: that outer handler always wins and
+/// the list's own `onExitCommand` never runs, so the outer one asks here first.
+@MainActor final class CategoryMenuStep {
+    /// Moves the focus from the right column to the active entry; false when the focus is elsewhere.
+    fileprivate(set) var toActiveEntry: () -> Bool = { false }
+}
+
 /// Zweispaltiges Muster „links wählen, rechts Inhalt“ (§4.6) für die Einstellungen und den Reihen-Browser.
 /// - Fokuswechsel ohne Klick: der fokussierte Eintrag links wird sofort aktiv.
 /// - Akzentmarke statt Chevron am aktiven Eintrag.
@@ -36,6 +43,8 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
     let entry: (Item) -> CategoryEntry
     /// Wave S: optional group header or gap above an entry (`nil` = none).
     let groupLabel: (Item) -> CategoryGroupLabel?
+    /// Set where an outer Menu handler wins over the one below (settings); `nil` = the own handler is enough.
+    var menuStep: CategoryMenuStep?
     /// Menu in der linken Spalte (z. B. Einstellungen verlassen bzw. Browser schließen).
     let onExit: () -> Void
     @ViewBuilder let header: () -> Header
@@ -46,6 +55,7 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
 
     init(items: [Item], selected: Binding<Item>, entry: @escaping (Item) -> CategoryEntry,
          groupLabel: @escaping (Item) -> CategoryGroupLabel? = { _ in nil },
+         menuStep: CategoryMenuStep? = nil,
          onExit: @escaping () -> Void,
          @ViewBuilder header: @escaping () -> Header,
          @ViewBuilder content: @escaping (Item) -> Content) {
@@ -53,6 +63,7 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
         self._selected = selected
         self.entry = entry
         self.groupLabel = groupLabel
+        self.menuStep = menuStep
         self.onExit = onExit
         self.header = header
         self.content = content
@@ -112,6 +123,15 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
                 onExit()
             }
         }
+        .onAppear {
+            menuStep?.toActiveEntry = {
+                // `focused` is nil for the right column, but also for the tab bar and the sidebar.
+                guard focused == nil, TabFocus.isInSelectedTab() else { return false }
+                focused = .item(selected)
+                return true
+            }
+        }
+        .onDisappear { menuStep?.toActiveEntry = { false } }
     }
 }
 
