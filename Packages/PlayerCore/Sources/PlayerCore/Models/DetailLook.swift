@@ -75,8 +75,9 @@ public enum DetailShade: Sendable, Hashable {
     /// From the leading edge to the right.
     case fromLeading([DetailShadeStop])
 
-    /// `image.gradient.leading`: 92 % → 55 % → 0 % at 0 → 38 % → 70 % of the width.
-    public static let leading = DetailShade.fromLeading([.init(0, 0.92), .init(0.38, 0.55), .init(0.70, 0)])
+    /// 92 % → 68 % → 56 % → 0 % at 0 → 38 % → 63 % → 86 % of the width. A line of the description ends at 63 %
+    /// (beside the poster) and stays above 4.5:1 there, also over a white picture.
+    public static let leading = DetailShade.fromLeading([.init(0, 0.92), .init(0.38, 0.68), .init(0.63, 0.56), .init(0.86, 0)])
     /// `image.gradient.bottom`: 0 % → 75 % → 100 % at 55 % → 78 % → 100 % of the height (here from the bottom).
     public static let bottom = DetailShade.fromBottom([.init(0, 1.0), .init(0.22, 0.75), .init(0.45, 0)])
 }
@@ -90,7 +91,7 @@ public struct DetailLayoutSpec: Sendable, Hashable {
     public var alignment: DetailAlignment
     public var leadingInset: Double
     public var trailingInset: Double
-    /// Width of the info block (title, meta, ratings, badges, description, buttons).
+    /// Largest width of tagline and description.
     public var infoWidth: Double
     /// Distance of the info block from the bottom edge when it is anchored there (`anchorsBottom`).
     public var bottomInset: Double
@@ -107,7 +108,7 @@ public enum DetailLook {
         switch l {
         case .links:
             DetailLayoutSpec(variant: .links, alignment: .leading, leadingInset: contentLeading, trailingInset: 80,
-                             infoWidth: 1100, bottomInset: 0, anchorsBottom: false, castWidth: nil,
+                             infoWidth: 860, bottomInset: 0, anchorsBottom: false, castWidth: nil,
                              shades: [DetailShade.leading, DetailShade.bottom])
         case .zentriert:
             DetailLayoutSpec(variant: .zentriert, alignment: .center, leadingInset: 260, trailingInset: 260,

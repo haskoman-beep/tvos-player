@@ -179,6 +179,12 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
             PanelFrameMeter.focusMoved()
             // Task 5.4: stacked sections (Seite) and the step up from Versatz in Mitte keep the row the focus engine
             // chose; Unten keeps the redirect onto the active row (Build 198).
+            // „Seite“: down into the Versatz row starts at its first step, not at whichever button is nearest.
+            if style == .topBar, old.column != .offset, new.column == .offset,
+               let first = columns.first(where: { $0.column == .offset })?.rows.first?.id {
+                if new.row != first { focus = TrackPanelSpot(.offset, first) }
+                return
+            }
             guard !style.isStacked, !(style == .menu && old.column == .offset) else { return }
             if let target = TrackPanelLayout.redirect(from: old, to: new, columns: columns) { focus = target }
         }
@@ -209,24 +215,53 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
 
     // MARK: Layouts
 
+    /// Built like „Mehr“ (`PlayerSidePanel`): soft edge, title, 640 plus the safe area.
     private var sidePanel: some View {
         let cols = columns
-        return ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: theme.space.l) {
-                lockLine
-                section(cols[0], empty: "Keine Tonspuren")
-                section(cols[1], empty: nil)
-                section(cols[2], empty: nil)
-                if showsInfo { infoLine }
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            PlayerSidePanelEdge()
+            VStack(alignment: .leading, spacing: theme.space.s) {
+                Text("Ton & Untertitel").font(.title3.bold()).foregroundStyle(theme.color.primary)
+                    .padding(.horizontal, theme.space.xs)
+                    .accessibilityAddTraits(.isHeader)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: theme.space.l) {
+                        lockLine
+                        section(cols[0], empty: "Keine Tonspuren")
+                        section(cols[1], empty: nil)
+                        offsetRow(cols[2])
+                        if showsInfo { infoLine }
+                    }
+                    .padding(.vertical, theme.space.xs)
+                }
+                .frame(maxHeight: .infinity)
             }
+            .padding(.vertical, theme.space.l)
             .padding(.horizontal, TrackPanelLook.sidePaddingH)
-            .padding(.vertical, TrackPanelLook.sidePaddingV)
+            .frame(width: TrackPanelLook.sideWidth, alignment: .topLeading)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background { Color.clear.overlayCard(.flush, bleed: .all, lifted: false) }
         }
-        .frame(width: TrackPanelLook.sideWidth)
-        .frame(maxHeight: .infinity)
-        .overlayCard(.flush, lifted: false)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .ignoresSafeArea()
+    }
+
+    /// Versatz in „Seite“: the steps side by side under the heading, reset as a symbol at the end.
+    private func offsetRow(_ c: TrackPanelColumnModel) -> some View {
+        VStack(alignment: .leading, spacing: theme.space.xs) {
+            TrackPanelHeading(title: c.title, note: c.note)
+            HStack(spacing: theme.space.xs) {
+                ForEach(c.rows) { r in
+                    Button { choose(TrackPanelSpot(c.column, r.id)) } label: { TrackPanelStepLabel(row: r) }
+                        .buttonStyle(TrackPanelStepLabel.style)
+                        .focused($focus, equals: TrackPanelSpot(c.column, r.id))
+                        .disabled(c.isLocked)
+                }
+            }
+            .padding(.horizontal, theme.space.xs)
+            .padding(.vertical, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
     }
 
     private var bottomCard: some View {
@@ -359,9 +394,8 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
 
 /// Task 5.4: sizes of the three track panel layouts on the 1920 × 1080 screen (configurator scene „Player“).
 enum TrackPanelLook {
-    static let sideWidth: CGFloat = 640
-    static let sidePaddingH: CGFloat = 50
-    static let sidePaddingV: CGFloat = 80
+    static let sideWidth: CGFloat = PlayerSidePanelLook.width
+    static let sidePaddingH: CGFloat = Theme.Space.m
     static let edgeH: CGFloat = 80
     static let edgeBottom: CGFloat = 60
     static let columnSpacing: CGFloat = 40
@@ -531,6 +565,33 @@ private struct TrackPanelRowLabel: View {
         .foregroundStyle(focused ? theme.color.primaryOnFocus : (enabled ? theme.color.primary : theme.color.secondary))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(row.isActive ? .isSelected : [])
+    }
+}
+
+/// One step of the Versatz row: „−0,5“ (the unit stands in the heading), reset as a symbol.
+private struct TrackPanelStepLabel: View {
+    let row: TrackPanelRow
+    @Environment(\.isFocused) private var focused
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.theme) private var theme
+
+    static var style: ThemeRowButtonStyle {
+        ThemeRowButtonStyle(minHeight: 0, maxWidth: .infinity, maxFocusGrowth: Theme.Focus.rowMaxGrowth,
+                            verticalPadding: Theme.Space.xs)
+    }
+
+    var body: some View {
+        Group {
+            if row.id == .reset {
+                Image(systemName: "arrow.counterclockwise")
+            } else {
+                Text(row.line.replacingOccurrences(of: " s", with: "")).monospacedDigit()
+            }
+        }
+        .font(.callout.weight(.semibold)).lineLimit(1)
+        .frame(maxWidth: .infinity)
+        .foregroundStyle(focused ? theme.color.primaryOnFocus : (enabled ? theme.color.primary : theme.color.secondary))
+        .accessibilityLabel(row.line)
     }
 }
 

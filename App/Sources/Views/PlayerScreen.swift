@@ -552,7 +552,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.Tone.error.color)
                 VStack(alignment: .leading, spacing: theme.space.xs) {
-                    Text("Fehler: \(LogRedact.text(e))").textRole(.rowTitle)
+                    Text(PlaybackErrorClassifier.classify(engine.playbackFailure ?? PlaybackFailure(message: e)).label).textRole(.rowTitle)
                     if let retryHint { Text(retryHint).textRole(.rowDetail) }
                 }
             }
@@ -1062,6 +1062,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             if fallsBackOnLoadError { step = .nextSource } else if manual { step = planned.forManualRetry }
         } else if manual { step = planned.forManualRetry }
         retryHint = step.waitHint(for: cls)
+        RemoteLog.info("player", "Fehlertext: \(LogRedact.text(reason).prefix(200))")   // the screen only names the class
         RemoteLog.info("player", "Fehler eingeordnet: \(cls.rawValue) (\(failure.logText)) → \(step) · Versuch \(recoveryPlan.total)/\(recoveryPlan.maxAttempts) · bei \(Int(lastGoodTime))s")
         // Start hängt noch in engine.load (Lade-Wächter, Netz): abbrechen; neu gestartet wird unten bzw. nach dem Netz.
         // Auch eine angesetzte, noch nicht begonnene Wiederholung (`startPending`, Wartezeit/frischer Link) zählt.
@@ -1071,7 +1072,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         case .nextSource:
             // Task 3.5 (W-A-5): an unclassified transport error is not held against the source (nil = no verdict).
             if let v = SourceVerdict.forNextSource(cls, failure: failure, reachedFirstFrame: stab.firstFrameSeen) { onSourceVerdict(v) }
-            saveProgress(); stopBeforeFallback(); leave { onFallback("\(cls.label): \(reason)") }; return
+            saveProgress(); stopBeforeFallback(); leave { onFallback(cls.label) }; return
         case .giveUp(let message):
             if startAborted { stab.startPending = true }   // „Erneut versuchen“ wiederholt dann den ganzen Start
             saveProgress(); failureNotice = message; return
@@ -1097,7 +1098,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                     guard let fresh else {
                         RemoteLog.info("player", "Kein frischer Link → nächste Quelle")
                         onSourceVerdict(.failed(cls))
-                        saveProgress(); stopBeforeFallback(); leave { onFallback("\(cls.label): \(reason)") }; return
+                        saveProgress(); stopBeforeFallback(); leave { onFallback(cls.label) }; return
                     }
                     var freshPrefs = prefs
                     freshPrefs.headers = fresh.headers
@@ -1148,7 +1149,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 guard let fresh else {
                     RemoteLog.info("player", "Kein frischer Link → nächste Quelle")
                     onSourceVerdict(.failed(cls))
-                    saveProgress(); stopBeforeFallback(); leave { onFallback("\(cls.label): \(reason)") }; return
+                    saveProgress(); stopBeforeFallback(); leave { onFallback(cls.label) }; return
                 }
                 RemoteLog.info("player", "Frischer Link · load ab \(Int(pos))s")
                 var freshPrefs = prefs

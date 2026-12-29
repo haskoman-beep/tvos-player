@@ -942,7 +942,7 @@ struct DetailView: View {
         let e = v.episode ?? 0
         markOpenedPlayback()
         let list = EpisodeRef.list(from: meta?.videos ?? [], includeSpecials: EpisodeRef.includesSpecials(playingSeason: season))
-        navigate(.streams(PlayRequest(type: "series", id: "\(imdb):\(season):\(e)", title: "\(item.name) S\(season)E\(e)",
+        navigate(.streams(PlayRequest(type: "series", id: "\(imdb):\(season):\(e)", title: EpisodeTitle.text(name: item.name, season: season, episode: e),
                                       item: progressItem(imdb), season: season, episode: e, episodes: list)))
     }
 

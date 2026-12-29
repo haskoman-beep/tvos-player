@@ -364,6 +364,7 @@ struct PhoneInputView: View {
                 }
             }
         }
+        .settingsSurface()
         .onAppear { model.notice = nil; server.start(model: model); doneFocused = true }
         .menuBarOnFixedPage()
         .onDisappear { server.stop() }

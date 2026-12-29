@@ -125,6 +125,7 @@ struct GenrePageView: View {
         .padding(.top, room)
         .padding(.bottom, bottom)
         .ignoresSafeArea(edges: .bottom)
+        .settingsSurface()
         .environment(\.cardScale, s)
         .environment(\.prefetchRow, PrefetchRow(key: "genre|\(folder.id)|\(filter.rawValue)", title: "\(logLabel) \(folder.title) \(filter.title)"))
         .task(id: filter) {

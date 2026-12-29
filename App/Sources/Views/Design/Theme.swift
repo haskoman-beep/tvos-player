@@ -328,7 +328,9 @@ private struct SettingsSurfaceModifier: ViewModifier {
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
-        content.background(theme.color.surface.ignoresSafeArea())
+        // The ground fills the page, also when the content (a scroll view of limited width) is narrower.
+        content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.color.surface.ignoresSafeArea())
             .environment(\.settingsPane, nil)   // a page of its own; `SettingsPage` inside sets its pane again
     }
 }

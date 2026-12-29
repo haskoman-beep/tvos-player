@@ -37,16 +37,19 @@ struct PostPlayCard: View {
             }
             HStack(alignment: .bottom, spacing: 30) {
                 ForEach(recs) { m in
-                    Button { open(m) } label: {
-                        VStack(alignment: .leading, spacing: 8) {
+                    // The name stands below the card, clear of its lift.
+                    VStack(alignment: .leading, spacing: 26) {
+                        Button { open(m) } label: {
                             TilePosterImage(item: m)
                                 .frame(width: 170, height: 255)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
-                            Text(m.name).textRole(.rowDetail).lineLimit(1).frame(width: 170, alignment: .leading)
                         }
+                        .buttonStyle(.card)
+                        .focused($focus, equals: .rec(m.id))
+                        .accessibilityLabel(m.name)
+                        Text(m.name).textRole(.rowDetail).lineLimit(1).frame(width: 200, alignment: .leading)
+                            .accessibilityHidden(true)
                     }
-                    .buttonStyle(.card)
-                    .focused($focus, equals: .rec(m.id))
                 }
                 if !loaded {
                     ProgressView().frame(width: 170, height: 255)
@@ -54,17 +57,18 @@ struct PostPlayCard: View {
                 Spacer(minLength: 20)
                 VStack(alignment: .trailing, spacing: 20) {
                     Button { onKeepWatching() } label: {
-                        Label("Abspann weiterschauen", systemImage: "play.fill").frame(minWidth: 380)
+                        Label("Abspann weiterschauen", systemImage: "play.fill").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(ThemeButton(.primary))
                     .focused($focus, equals: .keepWatching)
                     Button { RemoteLog.info("skip", "Karte nach dem Film: Zurück"); onLeave() } label: {
-                        Label("Zurück", systemImage: "chevron.backward").frame(minWidth: 380)
+                        Label("Zurück", systemImage: "chevron.backward").frame(maxWidth: .infinity)
                     }
                     .focused($focus, equals: .back)
                 }
                 // Task 5.3 (D-10): „Abspann weiterschauen“ is the main button, „Zurück“ secondary.
                 .buttonStyle(ThemeButton(.secondary))
+                .frame(width: 540)
             }
         }
         .padding(OverlayCardMetrics.padding)

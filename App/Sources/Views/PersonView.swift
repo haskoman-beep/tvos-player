@@ -12,29 +12,32 @@ struct PersonView: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 40) {
-                HStack(alignment: .top, spacing: 50) {
+            VStack(alignment: .leading, spacing: Theme.Space.xl) {
+                HStack(alignment: .top, spacing: Theme.Space.xl) {
                     RemoteImage(url: person?.photo, maxPixels: 600)
                         .frame(width: 260, height: 390).clipShape(RoundedRectangle(cornerRadius: 16))
                         .overlay { if person?.photo == nil { Text(String(name.prefix(1))).font(.system(size: 90, weight: .bold)) } }
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(person?.name ?? name).font(.largeTitle.bold())
-                        if let k = person?.knownFor { Text("Bekannt für: \(Self.department(k))").foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        Text(person?.name ?? name).textRole(.pageTitle).accessibilityAddTraits(.isHeader)
+                        if let k = person?.knownFor { Text("Bekannt für: \(Self.department(k))").textRole(.rowDetail) }
                         if let b = person?.biography {
                             Button { showBio = true } label: {
                                 FocusHighlight { Text(b).font(.callout).foregroundStyle(.white).lineLimit(4).multilineTextAlignment(.leading) }
                             }
                             // Not `.plain`: its focus plate is white, like the text.
                             .buttonStyle(QuietFocusStyle())
+                            // The text lines up with the name; the focus plate stands out to the left.
+                            .padding(.leading, -FocusHighlightMetrics.horizontalPadding)
                         } else if person?.credits.isEmpty == false {
                             // Focus stop above the posters: without it up from the first row had no target, the page
                             // stayed scrolled and the menu bar out of reach.
                             FocusHighlight { Text("Keine Biografie vorhanden.").font(.callout).quietHintStyle() }
                                 .quietFocusTarget()
+                                .padding(.leading, -FocusHighlightMetrics.horizontalPadding)
                         }
                         // N6 (Welle F-c): beim Laden unsichtbares Fokusziel, bei Fehler bzw. leerer Seite „Zurück“.
                         if person == nil && !failed { ProgressView().quietFocusTarget() }
-                        if failed { Text("Person konnte nicht geladen werden.").foregroundStyle(.secondary) }
+                        if failed { Text("Person konnte nicht geladen werden.").textRole(.rowDetail) }
                         if failed || (person != nil && person?.biography == nil && person?.credits.isEmpty == true) {
                             FocusAnchor(kind: .back)
                         }
@@ -49,9 +52,10 @@ struct PersonView: View {
                 section("Filme", credits.filter { $0.type == "movie" })
                 section("Serien", credits.filter { $0.type == "series" })
             }
-            .padding(80)
+            .padding(.horizontal, Theme.Space.edge).padding(.vertical, Theme.Space.edgeVertical)
         }
         .tint(Color?.none)
+        .settingsSurface()
         .sheet(isPresented: $showBio) { FullTextSheet(title: person?.name ?? name, text: person?.biography ?? "") }
         // Build 5 device test 1 (item 4): the way back from this page (the app closed there once).
         .onDisappear { RemoteLog.info("person", "\(personID) verlassen · \(person?.credits.count ?? 0) Titel") }
@@ -78,8 +82,8 @@ struct PersonView: View {
 
     @ViewBuilder private func section(_ title: String, _ items: [MetaPreview]) -> some View {
         if !items.isEmpty {
-            Text(title).font(.title3.bold())
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(240), spacing: 40), count: 6), alignment: .leading, spacing: 50) {
+            Text(title).textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(240), spacing: Theme.Space.l), count: 6), alignment: .leading, spacing: 50) {
                 ForEach(items) { m in
                     NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))
                         .tileMenu(m)   // Wave L

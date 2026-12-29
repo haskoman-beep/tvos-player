@@ -26,6 +26,7 @@ struct SourceFilterBar: View {
             .padding(.horizontal, Theme.Space.xs)
         }
         .scrollClipDisabled()
+        .padding(.horizontal, -Theme.Space.xs)   // first chip on the line of the rows
         .focusSection()
         .onChange(of: focusedChip) { old, new in
             if let old, let new, old != new { onUserMove() }

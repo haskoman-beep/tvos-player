@@ -70,7 +70,8 @@ struct AddonSearchStatusLine: View {
     var body: some View {
         let statuses = search.progress[id]?.statuses ?? []
         // Nichts zu zeigen (z. B. Cache-Treffer ohne gemerkten Status, online): keine leere Zeile in der Liste.
-        if !statuses.isEmpty || !stability.isOnline {
+        // One addon that answered: the head line names it („10 Quellen · Name · 0,4 s“).
+        if (!statuses.isEmpty && search.progress[id]?.onlyAddon == nil) || !stability.isOnline {
         VStack(alignment: .leading, spacing: 6) {
             if !stability.isOnline {
                 Label("Keine Netzverbindung", systemImage: "wifi.slash").foregroundStyle(.orange)

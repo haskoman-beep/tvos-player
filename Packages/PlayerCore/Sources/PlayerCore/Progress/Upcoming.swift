@@ -28,6 +28,8 @@ public struct UpcomingEpisode: Sendable, Hashable, Identifiable {
     public var id: String { "\(seriesID):\(season):\(episode)" }
     /// "S2 F5".
     public var episodeLabel: String { "S\(season) F\(episode)" }
+    /// "S2 F5 · Titel" (calendar row, the air time stands on its own).
+    public var detailLabel: String { [episodeLabel, title].compactMap { $0 }.joined(separator: " · ") }
     /// "S2 F5 · Titel", mit Sendezeit "20:15 · S2 F5 · Titel".
     public var label: String { [airTime, episodeLabel, title].compactMap { $0 }.joined(separator: " · ") }
 }

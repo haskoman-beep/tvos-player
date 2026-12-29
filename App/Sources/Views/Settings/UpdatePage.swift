@@ -24,7 +24,8 @@ struct UpdatePage: View {
             SettingsSection {
                 SettingsRow(symbol: "arrow.clockwise", tint: tint,
                             title: updater.phase == .checking ? "Suche läuft …" : "Nach Update suchen",
-                            detail: statusText, detailAlwaysVisible: statusText != nil, reserveDetailSpace: false) {
+                            detail: statusText ?? "Fragt GitHub nach der neuesten veröffentlichten Version. Installiert wird erst nach deiner Bestätigung.",
+                            detailAlwaysVisible: statusText != nil, reserveDetailSpace: false) {
                     if !updater.busy { updater.check() }
                 }
                 .settingsUnavailable(updater.busy)

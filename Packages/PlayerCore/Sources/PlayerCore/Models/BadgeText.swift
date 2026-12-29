@@ -105,9 +105,27 @@ extension AddonSearchProgress {
 
 /// Kopf der Quellenliste (X3): „161 Quellen · 8,4 s“.
 public enum StreamListSummary {
-    public static func text(count: Int, milliseconds: Int?) -> String {
+    /// `addon`: the only addon asked; its own status row is then left out.
+    public static func text(count: Int, addon: String? = nil, milliseconds: Int?) -> String {
         let sources = count == 1 ? "1 Quelle" : "\(count) Quellen"
         let time = milliseconds.map { DesignText.decimal(Double($0) / 1000) + " s" }
-        return DesignText.metaLine([sources, time])
+        return DesignText.metaLine([sources, addon, time])
+    }
+}
+
+/// Title of an episode in lists and prompts, written as everywhere in the app: "Serie · S1 F9".
+public enum EpisodeTitle {
+    public static func text(name: String, season: Int, episode: Int) -> String { "\(name) · S\(season) F\(episode)" }
+}
+
+/// Why the source list switched or stopped (German, without the technical text, which stays in the log).
+public enum SourceFailureNote {
+    public static func switching(_ reason: String, attempt: Int, of limit: Int) -> String {
+        "\(reason). Nächste Quelle wird versucht (\(attempt) von \(limit)) …"
+    }
+
+    public static func stopped(_ reason: String, tried: Int) -> String {
+        let count = tried > 1 ? " \(tried) Quellen versucht." : ""
+        return "\(reason).\(count) Bitte eine andere Quelle wählen."
     }
 }

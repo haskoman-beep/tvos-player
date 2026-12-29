@@ -77,6 +77,12 @@ public struct AddonSearchProgress: Sendable {
         found.sorted { $0.key < $1.key }.map(\.value)
     }
 
+    /// Name of the addon when only one was asked and it answered (the source list then needs no status row).
+    public var onlyAddon: String? {
+        guard statuses.count == 1, let s = statuses.first, case .ok = s.state else { return nil }
+        return s.name
+    }
+
     public var finishedCount: Int { statuses.filter(\.state.isFinished).count }
     public var isComplete: Bool { finishedCount == statuses.count }
     /// Mindestens ein Addon ohne Antwort (Fehler, Zeitüberschreitung): Ergebnis nur kurz zwischenspeichern.

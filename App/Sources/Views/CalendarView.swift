@@ -17,7 +17,7 @@ struct CalendarView: View {
         let showTiles = model.tmdb != nil && loaded && !days.isEmpty
         let firstTile = showTiles ? days.first?.items.first?.id : nil
         ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: Theme.Space.xl) {
+            LazyVStack(alignment: .leading, spacing: Theme.Space.l) {
                 // Kopfzeile mit Titel und Lade-/Hinweiszeile = festes Fokusziel der Seite (bleibt in allen Zuständen
                 // dasselbe). Ohne Fokussierbares im Inhalt (Laden, Hinweis) schlösse Zurück sonst die App.
                 VStack(alignment: .leading, spacing: Theme.Space.l) {
@@ -35,19 +35,17 @@ struct CalendarView: View {
                 .focused($headerFocused)
                 if showTiles {
                     ForEach(days, id: \.label) { day in
-                        VStack(alignment: .leading, spacing: Theme.Space.s) {
-                            Text(day.label).textRole(.sectionTitle).padding(.leading, Theme.Space.edge)
-                                .accessibilityAddTraits(.isHeader)
-                            Strip(kind: .landscape) {
+                        HStack(alignment: .top, spacing: Theme.Space.m) {
+                            CalendarDayLabel(label: day.label).frame(width: Theme.Layout.calendarDayWidth, alignment: .leading)
+                            VStack(spacing: Theme.Space.s) {
                                 ForEach(day.items) { e in
-                                    NavigationLinkish(route: .detail(e.seriesPreview), onActivate: { $0 },
-                                                      label: CalendarTile(episode: e))
+                                    CalendarRow(episode: e)
                                         .focused($tile, equals: e.id)
                                         .tileMenu(e.seriesPreview)   // Wave L
-                                        .hiddenUnlessWhole()
                                 }
                             }
                         }
+                        .padding(.horizontal, Theme.Space.edge)
                     }
                 }
             }
@@ -85,26 +83,53 @@ private struct CalendarHint: View {
     }
 }
 
-/// Querformat-Kachel: Standbild der Folge (sonst Serienhintergrund bzw. Poster), Serie und „S2 F5 · Titel“.
-struct CalendarTile: View {
-    let episode: UpcomingEpisode
-    /// Task 5.1: card size from `Strip` (the strip's lift room and gap are measured from it; was a fixed 440 × 248).
-    @Environment(\.cardScale) private var scale
+/// Day in the left column: „Heute“, „Mi 26.11.“ (weekday and date on two lines).
+private struct CalendarDayLabel: View {
+    let label: String
 
     var body: some View {
-        let size = Theme.Tile.size(.landscape, scale)
-        ZStack(alignment: .bottomLeading) {
-            FallbackImage(urls: [episode.still, episode.background, episode.poster], maxPixels: 900)
-                .frame(width: size.width, height: size.height).clipped()
-            ImageScrim(strength: .strong)   // Task 5.1 (D-8): two text lines
-            VStack(alignment: .leading, spacing: Theme.Space.xs / 2) {
-                Text(episode.seriesName).textRole(.rowTitleEmphasis).lineLimit(1)
-                Text(episode.label).textRole(.rowDetail).lineLimit(1)
-            }
-            .shadow(radius: 6).padding(.horizontal, Theme.Space.s).padding(.bottom, Theme.Space.s)
+        let parts = label.split(separator: " ", maxSplits: 1).map(String.init)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(parts.first ?? "").textRole(.sectionTitle)
+            if parts.count > 1 { Text(parts[1]).textRole(.rowDetail) }
         }
-        .frame(width: size.width, height: size.height)
-        .accessibilityElement(children: .combine)
+        .padding(.top, Theme.Space.m)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One episode: still (else the series backdrop or poster), series, „S2 F5 · Titel“ and the air time where known.
+private struct CalendarRow: View {
+    let episode: UpcomingEpisode
+    @Environment(\.navigate) private var navigate
+
+    var body: some View {
+        Button { navigate(.detail(episode.seriesPreview)) } label: { CalendarRowLabel(episode: episode) }
+            .buttonStyle(ThemeRowButtonStyle(minHeight: 0, maxWidth: .infinity, verticalPadding: Theme.Space.xs))
+            .accessibilityElement(children: .combine)
+    }
+}
+
+private struct CalendarRowLabel: View {
+    let episode: UpcomingEpisode
+
+    var body: some View {
+        HStack(spacing: Theme.Space.m) {
+            FallbackImage(urls: [episode.still, episode.background, episode.poster], maxPixels: 480)
+                .frame(width: 178, height: 100)
+                .background(Theme.Palette.surface)   // an empty picture stays visible on the white focus
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.badge, style: .continuous))
+            VStack(alignment: .leading, spacing: Theme.Space.xs / 2) {
+                Text(episode.seriesName).textRoleInRow(.rowTitleEmphasis).lineLimit(1)
+                Text(episode.detailLabel).textRoleInRow(.rowDetail).lineLimit(1)
+            }
+            Spacer(minLength: Theme.Space.m)
+            if let time = episode.airTime { Text(time).textRoleInRow(.rowDetail).monospacedDigit() }
+        }
+        // The picture sits closer to the plate's edge than text would.
+        .padding(.leading, -Theme.Space.s)
     }
 }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import PlayerCore
 
-// Wave P-b: side panel in the player (right third, 720 pt) with Folgen, Kapitel, Andere Quelle and Infos.
+// Wave P-b: side panel in the player (right 720 pt) with Folgen, Kapitel, Andere Quelle and Infos.
 // Logic (entries, gesture, navigation, rows): PlayerCore `SidePanel.swift`.
 
 /// What the presenter (source list) lets the side panel do. nil for trailers and TorBox files: then the panel
@@ -214,6 +214,21 @@ extension PlayerExtras {
 
 // MARK: Panel
 
+/// „Mehr“ and „Ton & Untertitel“ (Seite) share width and edge: 640 plus the safe area = the right 720 of the screen.
+enum PlayerSidePanelLook {
+    static let width: CGFloat = 640
+}
+
+/// The picture darkens towards the panel, no hard edge.
+struct PlayerSidePanelEdge: View {
+    var body: some View {
+        LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .leading, endPoint: .trailing)
+            .frame(width: 160)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+    }
+}
+
 /// The panel itself, shown in the player's full-screen cover (like the track panel), so focus and the Menu button
 /// stay inside. The picture keeps running; only the edge towards the panel is darkened.
 struct PlayerSidePanel<E: PlaybackEngine>: View {
@@ -233,7 +248,7 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
     @State private var stills: [Int: UIImage] = [:]
     @FocusState private var focus: SideFocus?
 
-    static var width: CGFloat { 720 }
+    static var width: CGFloat { PlayerSidePanelLook.width }
 
     enum SideFocus: Hashable {
         case entry(SidePanelPage)
@@ -270,10 +285,7 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
-            LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .leading, endPoint: .trailing)
-                .frame(width: 160)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            PlayerSidePanelEdge()
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 Text(nav.page?.title ?? "Mehr").font(.title3.bold())
                     .padding(.horizontal, Theme.Space.xs)

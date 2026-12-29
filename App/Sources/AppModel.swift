@@ -1608,7 +1608,7 @@ extension AppModel {
         // Task 3.5 fix 1 (W-B-10): an open special plays with the specials in its list (up-next to the next special).
         let eps = EpisodeRef.includesSpecials(playingSeason: n.season)
             ? EpisodeRef.list(from: detail?.videos ?? [], includeSpecials: true) : regular
-        return PlayRequest(type: "series", id: "\(imdb):\(n.season):\(n.episode)", title: "\(m.name) S\(n.season)E\(n.episode)",
+        return PlayRequest(type: "series", id: "\(imdb):\(n.season):\(n.episode)", title: EpisodeTitle.text(name: m.name, season: n.season, episode: n.episode),
                            item: progressItem(m, imdb: imdb, meta: detail), season: n.season, episode: n.episode,
                            episodes: eps, resumeLastSource: true)
     }

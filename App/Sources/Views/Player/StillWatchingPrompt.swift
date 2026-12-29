@@ -30,6 +30,12 @@ struct StillWatchingAsk: Identifiable {
     /// Zuletzt gespielte Quelle (Release-Vergleich für die nächste Folge).
     let stream: StreamItem
     let next: PlayRequest
+
+    /// "Serie · S1 F9 · Titel", without a known episode title only the request's title.
+    var nextLine: String {
+        let title = next.episodes.first { $0.season == next.season && $0.episode == next.episode }?.title ?? ""
+        return title.isEmpty ? next.title : "\(next.title) · \(title)"
+    }
 }
 
 /// „Noch da?“-Abfrage: „Weiterschauen“ (Standardfokus) oder „Beenden“ (auch Menü/Zurück).
@@ -119,7 +125,7 @@ private struct StillWatchingPromptView: View {
         OverlayCard {
             VStack(alignment: .leading, spacing: theme.space.m) {
                 Text("Noch da?").textRole(.sectionTitle)
-                Text("Nächste Folge: \(ask.next.title)").textRole(.rowDetail).lineLimit(2)
+                Text("Nächste Folge: \(ask.nextLine)").textRole(.rowDetail).lineLimit(2)
                 HStack(spacing: theme.space.m) {
                     // Task 5.3 (D-10): one main button per screen.
                     Button("Weiterschauen", action: onContinue)

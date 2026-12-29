@@ -73,7 +73,6 @@ struct StreamListView: View {
         ScrollViewReader { proxy in
             List {
                 Section {
-                    if let nextNote { Text(nextNote).foregroundStyle(.secondary) }
                     // N6: solange keine Zeile da ist, ist die Ladezeile das (unsichtbare) Fokusziel.
                     if loading { ProgressView("Quellen werden geladen …").quietFocusTarget(streams.isEmpty) }
                     if refreshingPartial { ProgressView("Fehlende Quellen werden nachgeladen …") }
@@ -97,7 +96,7 @@ struct StreamListView: View {
                     }
                     ForEach(shown, id: \.stream.id) { entry in
                         Button {
-                            fallbacks = 0; AutoNextState.userInput($autoNext); autoNext.ask = nil
+                            fallbacks = 0; nextNote = nil; AutoNextState.userInput($autoNext); autoNext.ask = nil
                             PlaybackStability.shared.timing.markTap()
                             playing = entry.stream
                         } label: {
@@ -132,7 +131,9 @@ struct StreamListView: View {
                 try? await Task.sleep(for: .milliseconds(r.delayMs))
                 for attempt in 1...4 {
                     guard !Task.isCancelled else { return }
-                    proxy.scrollTo(r.id)
+                    // Refused once (after a failed player tvOS had put the focus on "Alle"): ask again from scratch, with
+                    // the row in the middle of the screen.
+                    if attempt > 1, !r.keep { focusedStream = nil; proxy.scrollTo(r.id, anchor: .center) } else { proxy.scrollTo(r.id) }
                     try? await Task.sleep(for: .milliseconds(100))
                     guard !Task.isCancelled else { return }
                     // Review Q N2: a keep move gives way to a key press (focus now on a third row).
@@ -151,6 +152,18 @@ struct StreamListView: View {
             }
         }
         .listStyle(.grouped)
+        // Title and rows start on the line of the other pages; chips and lifted rows may draw into the margin.
+        .scrollClipDisabled()
+        .padding(.horizontal, Theme.Layout.sourceListInset)
+        // Fixed place over the list: after a failure the focus goes to the next source further down, and a row of the
+        // list would be scrolled away with the reason. No focus target.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let nextNote {
+                SourceNote(text: nextNote)
+                    .padding(.horizontal, Theme.Space.edge).padding(.vertical, Theme.Space.s)
+                    .background(theme.color.surface.ignoresSafeArea())
+            }
+        }
         // Gerätefoto Build 28: farbiger Schimmer hinter der Liste (App-Akzent als Tönung der Zeilen/Glasflächen,
         // durchscheinender Hintergrund). Neutral: keine Akzent-Tönung, eigener dunkler, deckender Hintergrund.
         .tint(Color?.none)
@@ -468,7 +481,7 @@ extension StreamListView {
         let list = model.autoOrderedStreams(streams).map(\.stream)
         guard fallbacks < 3, let i = list.firstIndex(where: { $0.id == s.id }),
               let next = fallbackCandidate(after: i, in: list) else {
-            nextNote = "\(reason). Bitte eine andere Quelle wählen."
+            nextNote = SourceFailureNote.stopped(reason, tried: failed.count)
             AetherBackend.releaseKeptDisplayMode()
             RemoteLog.info("player", "Kein automatischer Wechsel mehr (\(fallbacks) versucht)")
             return
@@ -476,7 +489,7 @@ extension StreamListView {
         fallbacks += 1
         autoSwitchScheduled = true
         modeHeldForSwitch = true
-        nextNote = "\(reason) – versuche nächste Quelle (\(fallbacks)/3) …"
+        nextNote = SourceFailureNote.switching(reason, attempt: fallbacks, of: 3)
         RemoteLog.info("player", "Wechsel \(fallbacks)/3 auf: \(next.name ?? "") \(next.title?.prefix(60) ?? "")")
         Task {
             await playerClosed(atLeast: 900)
@@ -559,8 +572,25 @@ struct StreamListSummaryLine: View {
     let count: Int
 
     var body: some View {
-        Text(StreamListSummary.text(count: count, milliseconds: status.progress[id]?.elapsedMilliseconds))
+        let p = status.progress[id]
+        Text(StreamListSummary.text(count: count, addon: p?.onlyAddon, milliseconds: p?.elapsedMilliseconds))
             .textRole(.rowDetail)
+    }
+}
+
+/// Hint of the source list (failed source, next episode).
+private struct SourceNote: View {
+    let text: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: theme.space.s) {
+            Image(systemName: "info.circle").foregroundStyle(theme.color.secondary).accessibilityHidden(true)
+            Text(text).font(theme.type.font(.rowTitleEmphasis)).foregroundStyle(theme.color.primary).lineLimit(2)
+        }
+        .padding(.horizontal, theme.space.m).padding(.vertical, theme.space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.color.row, in: RoundedRectangle(cornerRadius: theme.radius.row, style: .continuous))
     }
 }
 

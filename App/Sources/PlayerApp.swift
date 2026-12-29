@@ -52,7 +52,7 @@ struct PlayRequest: Hashable {
     var nextRequest: PlayRequest? {
         guard let s = season, let e = episode, let n = EpisodeRef.next(after: s, e, in: episodes),
               let base = id.split(separator: ":").first else { return nil }
-        return PlayRequest(type: type, id: "\(base):\(n.season):\(n.episode)", title: "\(item.name) S\(n.season)E\(n.episode)",
+        return PlayRequest(type: type, id: "\(base):\(n.season):\(n.episode)", title: EpisodeTitle.text(name: item.name, season: n.season, episode: n.episode),
                            item: item, season: n.season, episode: n.episode, episodes: episodes)
     }
 }
@@ -286,7 +286,7 @@ struct ProfilePickerView: View {
     var body: some View {
         VStack(spacing: theme.space.xxl) {
             Text("Wer schaut?").textRole(.display)
-            HStack(spacing: theme.space.xl) {
+            HStack(spacing: theme.space.m) {
                 let profiles = model.stored.profiles
                 ForEach(Array(profiles.enumerated()), id: \.element.id) { i, p in
                     // Each profile shows its own accent; the system settings come from the root theme.
@@ -306,6 +306,7 @@ struct ProfilePickerView: View {
                 }
             }
         }
+        .settingsSurface()
     }
 }
 
@@ -324,7 +325,10 @@ private struct ProfilePickerLabel: View {
                 .background(accent.gradient, in: Circle())
             // Font only (no `textRole`): the button style dims the name at rest through the foreground.
             Text(name).font(theme.type.font(.sectionTitle).weight(.regular))
+                .lineLimit(1).minimumScaleFactor(0.7)
         }
+        // Same width for every name, so the circles stand evenly.
+        .frame(width: Theme.Layout.profileColumn)
     }
 }
 

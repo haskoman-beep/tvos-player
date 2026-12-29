@@ -7,6 +7,12 @@ extension Theme.Layout {
     // Profile picker (Build 4 follow-up 2 ring style).
     /// Profile circle.
     static let profileCircle: CGFloat = 220
+    /// Day column of the calendar („Morgen“, „Mi“ with the date below).
+    static let calendarDayWidth: CGFloat = 230
+    /// Extra side margin of the source list (the system list starts at 100).
+    static let sourceListInset: CGFloat = 60
+    /// Column of one profile (circle and name).
+    static let profileColumn: CGFloat = 264
     /// Gap between circle and focus ring, and the ring's stroke.
     static let profileRingGap: CGFloat = 10
     static let profileRingWidth: CGFloat = 6

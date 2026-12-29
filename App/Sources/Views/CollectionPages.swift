@@ -37,6 +37,7 @@ struct FolderView: View {
             }
             .padding(.vertical, Theme.Space.edgeVertical)
         }
+        .settingsSurface()
         // Outside the lazy stack: runs once per page (the holder ignores a second start, e.g. back from a detail page).
         .task { load.start(model: model, folder: folder, rows: rows) }
     }
@@ -147,6 +148,7 @@ struct CollectionView: View {
                 FocusAnchor(kind: .back).padding(.leading, Theme.Space.edge)
             }
         }
+        .settingsSurface()
         .task {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }

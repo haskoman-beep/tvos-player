@@ -36,6 +36,7 @@ import Testing
     #expect(StreamListSummary.text(count: 161, milliseconds: 8400) == "161 Quellen · 8,4 s")
     #expect(StreamListSummary.text(count: 1, milliseconds: 850) == "1 Quelle · 0,8 s")
     #expect(StreamListSummary.text(count: 12, milliseconds: nil) == "12 Quellen")
+    #expect(StreamListSummary.text(count: 10, addon: "Beispiel", milliseconds: 3000) == "10 Quellen · Beispiel · 3,0 s")
 }
 
 @Test func searchProgressElapsedIsLongestAnswer() {
@@ -64,4 +65,28 @@ private func badgeTestAddon(_ host: String, _ name: String) -> InstalledAddon {
     InstalledAddon(manifestURL: "https://\(host)/manifest.json",
                    manifest: AddonManifest(id: host, name: name, version: "1", resources: [AddonResource(name: "stream")],
                                            types: ["movie"], idPrefixes: ["tt"]))
+}
+
+@Test func episodeTitleUsesTheAppsNotation() {
+    #expect(EpisodeTitle.text(name: "Beispiel", season: 1, episode: 9) == "Beispiel · S1 F9")
+}
+
+@Test func sourceFailureNoteNamesReasonAndNextStep() {
+    #expect(SourceFailureNote.switching("Link abgelaufen", attempt: 2, of: 3) == "Link abgelaufen. Nächste Quelle wird versucht (2 von 3) …")
+    #expect(SourceFailureNote.stopped("Link abgelaufen", tried: 4) == "Link abgelaufen. 4 Quellen versucht. Bitte eine andere Quelle wählen.")
+    #expect(SourceFailureNote.stopped("Zeitüberschreitung", tried: 1) == "Zeitüberschreitung. Bitte eine andere Quelle wählen.")
+}
+
+@Test func onlyAddonIsNamedOnceItAnswered() {
+    let a = badgeTestAddon("a", "A"), b = badgeTestAddon("b", "B")
+    var one = AddonSearchProgress(addons: [(index: 0, addon: a)])
+    #expect(one.onlyAddon == nil)   // still loading: the status row stays
+    one.finish(index: 0, addon: a, outcome: .streams([]), milliseconds: 10)
+    #expect(one.onlyAddon == "A")
+    var late = AddonSearchProgress(addons: [(index: 0, addon: a)])
+    late.finish(index: 0, addon: a, outcome: .timedOut, milliseconds: 10)
+    #expect(late.onlyAddon == nil)
+    var two = AddonSearchProgress(addons: [(index: 0, addon: a), (index: 1, addon: b)])
+    two.finish(index: 0, addon: a, outcome: .streams([]), milliseconds: 10)
+    #expect(two.onlyAddon == nil)
 }

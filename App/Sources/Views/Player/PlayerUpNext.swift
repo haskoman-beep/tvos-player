@@ -14,7 +14,7 @@ struct UpNextInfo {
 }
 
 /// Task 5.4 (`player.upNext`): the up-next countdown in three layouts.
-/// - `karte`: card bottom right (80 from the edges), 640 wide, still 200 high, title, buttons.
+/// - `karte`: card bottom right (80 from the edges), 760 wide (both buttons fit), still 240 high, title, buttons.
 /// - `leiste`: a bar 80 from the left/right and 60 from the bottom, one line plus the buttons.
 /// - `vollbild`: the next episode's still fills the screen (the player shrinks the video to 420 × 236 at the top
 ///   left, `PlayerUpNextFullScreen.videoScale`), the info sits bottom left.
@@ -58,9 +58,12 @@ struct PlayerUpNextView: View {
         }
     }
 
+    /// As the „Noch da?“ card.
+    private static let cardWidth: CGFloat = 760
+
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            still.frame(width: 640, height: 200).clipped()
+            still.frame(width: Self.cardWidth, height: 240).clipped()
             VStack(alignment: .leading, spacing: theme.space.s) {
                 Text(UpNextCountdown.line(seconds: seconds)).textRole(.rowTitleEmphasis).monospacedDigit()
                 Text(info.episodeLine).textRole(.rowDetail).lineLimit(1)
@@ -68,7 +71,7 @@ struct PlayerUpNextView: View {
             }
             .padding(OverlayCardMetrics.padding)
         }
-        .frame(width: 640, alignment: .leading)
+        .frame(width: Self.cardWidth, alignment: .leading)
         .clipShape(RoundedRectangle(cornerRadius: theme.radius.panel, style: .continuous))
         .overlayCard()
         .padding(.trailing, 80).padding(.bottom, 80)
@@ -114,12 +117,12 @@ struct PlayerUpNextView: View {
     }
 
     private var still: some View {
-        RemoteImage(url: info.image, maxPixels: 640, blur: info.blur ? SpoilerStill.blurRadius : 0)
+        RemoteImage(url: info.image, maxPixels: 760, blur: info.blur ? SpoilerStill.blurRadius : 0)
             .spoilerMark(info.blur && info.image != nil)
     }
 
     private var buttons: some View {
-        HStack(spacing: theme.space.s) {
+        HStack(spacing: theme.space.m) {
             Button { onPlay() } label: { ThemeButtonLabel("Jetzt abspielen", symbol: "play.fill") }
                 .buttonStyle(ThemeButton(.primary))
                 .focused($focus, equals: .play)

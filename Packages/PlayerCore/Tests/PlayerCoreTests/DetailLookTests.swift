@@ -9,7 +9,7 @@ import Testing
     let links = DetailLook.layout(.links, contentLeading: 80)
     #expect(links.alignment == .leading)
     #expect(links.leadingInset == 80)
-    #expect(links.infoWidth == 1100)
+    #expect(links.infoWidth == 860)
     #expect(links.anchorsBottom == false)
     #expect(links.shades == [.leading, .bottom])
 
@@ -34,7 +34,7 @@ import Testing
 }
 
 @Test func detailGradientsMatchTheTokens() {
-    #expect(DetailShade.leading == .fromLeading([.init(0, 0.92), .init(0.38, 0.55), .init(0.70, 0)]))
+    #expect(DetailShade.leading == .fromLeading([.init(0, 0.92), .init(0.38, 0.68), .init(0.63, 0.56), .init(0.86, 0)]))
     #expect(DetailShade.bottom == .fromBottom([.init(0, 1.0), .init(0.22, 0.75), .init(0.45, 0)]))
 }
 

@@ -576,7 +576,7 @@ struct HomeRowView: View {
     }
 
     private static func resumeRoute(_ m: MetaPreview, _ e: WatchProgress) -> Route {
-        let title = e.season.map { "\(m.name) S\($0)E\(e.episode ?? 0)" } ?? m.name
+        let title = e.season.map { EpisodeTitle.text(name: m.name, season: $0, episode: e.episode ?? 0) } ?? m.name
         return .streams(PlayRequest(type: e.season == nil ? "movie" : "series", id: e.id, title: title, item: m,
                                     season: e.season, episode: e.episode, resumeLastSource: true))
     }
