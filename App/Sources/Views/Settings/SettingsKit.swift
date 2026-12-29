@@ -4,84 +4,68 @@ import PlayerCore
 // Welle F-a: gemeinsame Bausteine der Einstellungsseiten (auf den F-0-Bausteinen aus Views/Design).
 // Alle Zeilen hier sind dichte Listen: `reserveDetailSpace: false` (F-0-Re-Review N2), Texte links bündig (N3).
 
-/// Scrollender Inhalt einer Kategorie (rechte Spalte) bzw. einer Unterseite. Seitentitel und Kopf scrollen mit
-/// (kein `navigationTitle`, der große tvOS-Titel lag sonst beim Scrollen über den Zeilen).
+/// Content of a category or a subpage: the scrolling rows with the title above them (it scrolls along, no
+/// `navigationTitle`), and beside them, fixed, the explanation of the focused row (`SettingsPaneView`).
 struct SettingsPage<Content: View>: View {
-    var pageTitle: String? = nil
     let title: String
     var summary: String? = nil
-    /// Wave S: storage scope under the category title („Gilt für dieses Profil“ / „… Gerät“).
+    /// Wave S: storage scope beside the category title („Gilt für dieses Profil“ / „… Gerät“).
     var scope: SettingsScope? = nil
-    let content: Content
-    /// Task 5.6: inside the `liste` layout the page is one section of the shared list: no scroll view of its own
-    /// and no page title (the list has one), the category title is the section header.
-    @Environment(\.settingsEmbedded) private var embedded
-
-    init(pageTitle: String? = nil, title: String, summary: String? = nil, scope: SettingsScope? = nil,
-         @ViewBuilder content: () -> Content) {
-        self.pageTitle = pageTitle
-        self.title = title
-        self.summary = summary
-        self.scope = scope
-        self.content = content()
-    }
+    /// More lines for the pane while no row has the focus (state of the category).
+    var facts: [String] = []
+    /// Off: the summary stands under the title (a subpage with a state of its own).
+    var summaryInPane = true
+    @ViewBuilder let content: Content
+    @State private var pane = SettingsPaneModel()
 
     var body: some View {
-        if embedded {
-            page(showsPageTitle: false)
-        } else {
+        HStack(alignment: .top, spacing: Theme.Space.xl) {
             ScrollView(.vertical) {
-                page(showsPageTitle: true)
-                    .frame(maxWidth: Theme.Layout.contentMaxWidth, alignment: .leading)
-                    .padding(.vertical, Theme.Space.m)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: Theme.Space.s) {
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.m) {
+                        Text(title).textRole(.pageTitle).lineLimit(1).minimumScaleFactor(0.75)
+                        if let scope {
+                            Spacer(minLength: 0)
+                            Text(scope.label).textRole(.rowDetail).lineLimit(1)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityLabel(DesignText.accessibilityLabel([title, scope?.label, summary]))
+                    if !summaryInPane, let summary, !summary.isEmpty {
+                        Text(summary).textRole(.rowDetail).lineLimit(2).accessibilityHidden(true)
+                    }
+                    Spacer().frame(height: Theme.Space.xs)
+                    content
+                }
+                .environment(\.settingsPane, pane)
+                .frame(maxWidth: Theme.Layout.contentMaxWidth, alignment: .leading)
+                .padding(.vertical, Theme.Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollClipDisabled()
-        }
-    }
-
-    private func page(showsPageTitle: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            if showsPageTitle, let pageTitle {
-                Text(pageTitle).textRole(.pageTitle).accessibilityAddTraits(.isHeader)
-            }
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                SettingsHeader(title: title, summary: summary)
-                if let scope { SettingsScopeLine(scope: scope) }
-            }
-            .padding(.bottom, Theme.Space.xs)
-            content
+            // Scrolled rows end below the menu bar; the sides stay open for the focus zoom, the bottom for the screen edge.
+            .mask { Rectangle().padding(.horizontal, -Theme.Space.xl).padding(.bottom, -Theme.Space.edgeVertical) }
+            SettingsPaneView(pane: pane, title: summaryInPane ? title : nil, summary: summary, facts: facts)
         }
     }
 }
 
-/// Wave S: one quiet line under the category title that says where its values are stored. Not focusable.
-struct SettingsScopeLine: View {
-    let scope: SettingsScope
-
-    var body: some View {
-        Label(scope.label, systemImage: scope == .device ? "appletv" : "person.crop.circle")
-            .textRole(.rowDetail)
-            .lineLimit(1)
-            .accessibilityLabel(scope.label)
-    }
-}
-
-/// Inhalt einer Kategorie: Seitentitel „Einstellungen“, Kategorietitel, Zusammenfassung aus `SettingsSummary`,
-/// darunter die Geltung (wave S, `SettingsCategory.scope`).
+/// Content of a category: title, storage scope (`SettingsCategory.scope`) and summary (`SettingsCategory.summary`).
 struct CategoryPage<Content: View>: View {
     let category: SettingsCategory
-    let summary: String
-    let content: Content
+    var facts: [String] = []
+    @ViewBuilder let content: Content
+    @Environment(AppModel.self) private var model
 
-    init(_ category: SettingsCategory, summary: String, @ViewBuilder content: () -> Content) {
+    init(_ category: SettingsCategory, facts: [String] = [], @ViewBuilder content: () -> Content) {
         self.category = category
-        self.summary = summary
+        self.facts = facts
         self.content = content()
     }
 
     var body: some View {
-        SettingsPage(pageTitle: "Einstellungen", title: category.title, summary: summary, scope: category.scope) { content }
+        SettingsPage(title: category.title, summary: category.summary(model), scope: category.scope, facts: facts) { content }
     }
 }
 
@@ -89,19 +73,24 @@ struct CategoryPage<Content: View>: View {
 struct SettingsSubpage<Content: View>: View {
     let title: String
     var summary: String? = nil
+    /// Opened straight from the settings search: the row that is searched for stands on this page.
+    var keepsTarget = false
+    var summaryInPane = false
     let content: Content
+    @Environment(\.settingsTarget) private var target
 
-    init(title: String, summary: String? = nil, @ViewBuilder content: () -> Content) {
+    init(title: String, summary: String? = nil, keepsTarget: Bool = false, summaryInPane: Bool = false,
+         @ViewBuilder content: () -> Content) {
         self.title = title
         self.summary = summary
+        self.keepsTarget = keepsTarget
+        self.summaryInPane = summaryInPane
         self.content = content()
     }
 
     var body: some View {
-        SettingsPage(title: title, summary: summary) { content }
-            // Task 5.6: a subpage pushed from the `liste` layout is a page of its own again.
-            .environment(\.settingsEmbedded, false)
-            .environment(\.settingsTarget, nil)
+        SettingsPage(title: title, summary: summary, summaryInPane: summaryInPane) { content }
+            .environment(\.settingsTarget, keepsTarget ? target : nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .settingsSurface()
             .onAppear { RemoteLog.info("nav", "Einstellungen › \(title)") }
@@ -150,6 +139,7 @@ struct SettingsLinkRow<Destination: View>: View {
     var detail: String? = nil
     var value: String? = nil
     var detailAlwaysVisible = false
+    var look: SettingsPaneInfo.Look? = nil
     @ViewBuilder let destination: () -> Destination
 
     private var accessory: SettingsRowAccessory { value.map { .valueChevron($0) } ?? .chevron }
@@ -159,7 +149,7 @@ struct SettingsLinkRow<Destination: View>: View {
             destination()
         } label: {
             SettingsRowLabel(symbol: symbol, tint: tint, title: title, detail: detail, accessory: accessory,
-                             detailAlwaysVisible: detailAlwaysVisible, reserveDetailSpace: false)
+                             detailAlwaysVisible: detailAlwaysVisible, reserveDetailSpace: false, look: look)
         }
         .buttonStyle(ThemeRowButtonStyle())
         .settingsRowAccessibility(title: title, detail: detail, accessory: accessory)
@@ -249,7 +239,7 @@ struct SettingsChoicePage<Value: Hashable>: View {
     @FocusState private var focus: Value?
 
     var body: some View {
-        SettingsSubpage(title: title, summary: detail) {
+        SettingsSubpage(title: title, summary: detail, summaryInPane: true) {
             ForEach(options, id: \.self) { v in
                 let on = v == selection
                 Button {
@@ -258,7 +248,7 @@ struct SettingsChoicePage<Value: Hashable>: View {
                     dismiss()
                 } label: {
                     SettingsRowLabel(symbol: on ? "checkmark" : symbol, tint: optionTint?(v) ?? tint, title: label(v),
-                                     accessory: .value(on ? "Gewählt" : ""), reserveDetailSpace: false)
+                                     accessory: .value(on ? "Gewählt" : ""), reserveDetailSpace: false, paneDetail: detail)
                 }
                 .buttonStyle(ThemeRowButtonStyle())
                 .focused($focus, equals: v)
@@ -330,6 +320,7 @@ struct SettingsConfirmationView: View {
             .background(Theme.Palette.overlayCard, in: RoundedRectangle(cornerRadius: Theme.Radius.overlayCard))
             .focusSection()
         }
+        .environment(\.settingsPane, nil)
         .defaultFocus($focus, .keep)
         .onAppear { focus = .keep }
         .onExitCommand(perform: keep)

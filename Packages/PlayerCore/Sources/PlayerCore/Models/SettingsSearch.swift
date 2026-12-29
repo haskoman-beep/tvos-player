@@ -6,6 +6,8 @@ public struct SettingsSearchEntry: Sendable, Hashable, Identifiable {
     public let category: SettingsCategory
     /// Section (or subpage) the row stands in; nil = directly on the page.
     public let section: String?
+    /// Subpage of „Aussehen“ the row stands on; nil = on the category page.
+    public let page: AppearancePage?
     /// The row that gets the focus: its title or `searchKey`, or `SettingsSearch.lookKey` for a row of „Mein
     /// Look“. Differs from `title` when the setting is on a subpage (then the row that opens it) or the row's own title
     /// says too little.
@@ -17,7 +19,7 @@ public struct SettingsSearchEntry: Sendable, Hashable, Identifiable {
 
     public var id: String { category.rawValue + "/" + rowKey + "/" + title }
     /// „Bild & Ton › Klang“.
-    public var path: String { [category.title, section].compactMap(\.self).joined(separator: " › ") }
+    public var path: String { [category.title, page?.title, section].compactMap(\.self).joined(separator: " › ") }
 }
 
 /// Search over all settings rows. The list is kept by hand next to the settings tree; a test compares it with the row
@@ -80,12 +82,13 @@ public enum SettingsSearch {
     // MARK: Entries
 
     private static func e(_ c: SettingsCategory, _ section: String?, _ title: String, _ keywords: String = "",
-                          row: String? = nil, note: String? = nil) -> SettingsSearchEntry {
-        SettingsSearchEntry(title: title, category: c, section: section, rowKey: row ?? title, keywords: keywords, note: note)
+                          row: String? = nil, page: AppearancePage? = nil, note: String? = nil) -> SettingsSearchEntry {
+        SettingsSearchEntry(title: title, category: c, section: section, page: page, rowKey: row ?? title, keywords: keywords, note: note)
     }
 
     private static let look: [SettingsSearchEntry] = LookOptionCatalog.rows.map { o in
-        SettingsSearchEntry(title: o.label, category: .appearance, section: o.group, rowKey: lookKey(o.key),
+        SettingsSearchEntry(title: o.label, category: .appearance, section: AppearancePage.section(of: o.key),
+                            page: AppearancePage.page(of: o.key), rowKey: lookKey(o.key),
                             keywords: ([lookWords[o.key] ?? ""] + o.choices.map(\.label)).joined(separator: " "), note: nil)
     }
 
@@ -130,13 +133,13 @@ public enum SettingsSearch {
         e(.home, "Titelbild", "Titelbild zeigt", "Hero Reihe", note: "nur mit eingeschaltetem Hero"),
         e(.home, "Kalender", "Sendezeiten von TVmaze", "Uhrzeit Zeitzone Serien"),
         e(.appearance, nil, "Mein Look", "Theme Design zurücksetzen Standard"),
-        e(.appearance, nil, "Sprache der App", "Language Deutsch Englisch Titel"),
-        e(.appearance, "Poster und Bilder", "Qualität auf Postern", "4K HDR Badges Kacheln"),
-        e(.appearance, "Poster und Bilder", "Bilder vom Metadaten-Addon", "Poster Logo"),
-        e(.appearance, "Poster und Bilder", "Bilder ungesehener Folgen weichzeichnen", "Spoiler Schutz Serie"),
-        e(.appearance, "Bewertungen und Plaketten", "Bewertungen", "IMDb Rotten Tomatoes Trakt Rating"),
-        e(.appearance, "Bewertungen und Plaketten", "Plaketten im Detail", "Badges HDR Codec Auflösung"),
-        e(.appearance, "Bewertungen und Plaketten", "Eigener Bewertungs-Icon-Satz", "Symbole Logos"),
+        e(.appearance, "Sprache und Bilder", "Sprache der App", "Language Deutsch Englisch Titel", page: .general),
+        e(.appearance, "Auswahl", "Qualität auf Postern", "4K HDR Badges Kacheln", page: .badges),
+        e(.appearance, "Sprache und Bilder", "Bilder vom Metadaten-Addon", "Poster Logo", page: .general),
+        e(.appearance, "Sprache und Bilder", "Bilder ungesehener Folgen weichzeichnen", "Spoiler Schutz Serie", page: .general),
+        e(.appearance, "Auswahl", "Bewertungen", "IMDb Rotten Tomatoes Trakt Rating", page: .badges),
+        e(.appearance, "Auswahl", "Plaketten im Detail", "Badges HDR Codec Auflösung", page: .badges),
+        e(.appearance, "Auswahl", "Eigener Bewertungs-Icon-Satz", "Symbole Logos", page: .badges),
         e(.playback, "Folgen", "Nächste Folge automatisch", "Autoplay Serie weiter"),
         e(.playback, "Folgen", "„Noch da?“ fragen", "Schlafen eingeschlafen Serie"),
     ] + SkipSettings.configurableKinds.map {
@@ -170,6 +173,7 @@ public enum SettingsSearch {
         e(.picture, "Versatz", "Ton-Versatz", "Lippensynchron Verzögerung Audio Delay Sync"),
         e(.picture, "Prüfen", "Gerätecheck", "HDR Dolby Atmos Formate Codec Test"),
         e(.system, "App", "App aktualisieren", "Update Version Build atvloadly"),
+        e(.system, "App", "Nach Update suchen", "Version Build prüfen"),
         e(.system, "App", "Lizenzen", "Open Source"),
         e(.system, "Diagnose", "Ruckler protokollieren", "Hänger Log"),
         e(.system, "Diagnose", "Gesichter bei Pause prüfen (Test)", "X-Ray"),

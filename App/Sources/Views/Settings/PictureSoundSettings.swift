@@ -12,10 +12,7 @@ struct PictureSoundSettings: View {
 
     var body: some View {
         let p = model.device
-        CategoryPage(.picture, summary: SettingsSummary.picture(soundSystemEARC: p.audioShaping.hasEARCReceiver,
-                                                                keepsMode: p.displayMode.keepModeBetweenEpisodes,
-                                                                dolbyVisionForced: p.displayMode.panelPresentsDolbyVision,
-                                                                alwaysStereo: p.audioShaping.safeStereo)) {
+        CategoryPage(.picture) {
             SettingsSection("Bild") {
                 DisplayModeSettingsRows(part: .basic, tint: tint)
                 DisplayModeSettingsRows(part: .advanced, tint: tint)

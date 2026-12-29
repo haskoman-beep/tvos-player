@@ -14,7 +14,7 @@ struct LookHeaderRow: View {
     var body: some View {
         SettingsRow(symbol: "paintpalette", tint: SettingsCategory.appearance.tint, title: Self.title,
                     detail: Self.resetTitle, accessory: .value(SettingsSummary.lookValue(model.profile)),
-                    detailAlwaysVisible: true, reserveDetailSpace: false) {
+                    reserveDetailSpace: false) {
             confirming = true
         }
         .settingsConfirmation("Alles auf Standard zurücksetzen?", isPresented: $confirming,

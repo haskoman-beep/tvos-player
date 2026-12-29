@@ -13,12 +13,8 @@ struct ProfileSettings: View {
 
     var body: some View {
         let p = model.profile
-        CategoryPage(.profile, summary: SettingsSummary.profile(name: p.name, trakt: model.isConnected("trakt"),
-                                                               simkl: model.isConnected("simkl"))) {
-            StatusCard(leading: .initial(p.name, tint), title: p.name,
-                       subtitle: SettingsSummary.profiles(model.stored.profiles.count) + " auf diesem Gerät",
-                       metrics: SettingsSummary.profileMetrics(addons: p.addons.count, rows: p.home.rows.count,
-                                                               progress: p.progressSource).map { StatusCard.Metric(text: $0) })
+        CategoryPage(.profile, facts: [SettingsSummary.profiles(model.stored.profiles.count) + " auf diesem Gerät"]
+                         + SettingsSummary.profileMetrics(addons: p.addons.count, rows: p.home.rows.count, progress: p.progressSource)) {
             SettingsSection("Profile") {
                 ForEach(model.stored.profiles) { q in
                     let active = q.id == p.id

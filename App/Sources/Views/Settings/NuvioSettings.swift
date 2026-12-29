@@ -57,8 +57,7 @@ struct NuvioSettingsPage: View {
                     }
                     if Self.hasProfile(status) { NuvioImportRow() }
                     SettingsRow(symbol: "rectangle.portrait.and.arrow.right", tint: tint, title: NuvioTexts.signOutVerb,
-                                detail: NuvioTexts.signOutHint, accessory: .none, detailAlwaysVisible: true,
-                                reserveDetailSpace: false) {
+                                detail: NuvioTexts.signOutHint, accessory: .none, reserveDetailSpace: false) {
                         confirmSignOut = true
                     }
                 } else {

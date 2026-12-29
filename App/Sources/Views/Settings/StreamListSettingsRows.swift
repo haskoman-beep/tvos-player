@@ -15,7 +15,6 @@ struct StreamOrderSettingsRow: View {
                                 + "und AV1 bei Dolby Vision nach hinten; bei mehreren Diensten TorBox zuerst."
                               : "Liste wie von den Addons geliefert. Weiterschauen, automatischer Wechsel und nächste Folge "
                                 + "wählen trotzdem nach deinen Vorlieben (Tonsprache, Cache-Status, TorBox zuerst, AV1).",
-                          detailAlwaysVisible: mode == .addon,
                           options: StreamOrderMode.allCases, selection: model.binding(\.sources.order),
                           label: { $0.label })
     }

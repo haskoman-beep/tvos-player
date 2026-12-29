@@ -73,7 +73,6 @@ private func titles(_ q: String) -> [String] { SettingsSearch.search(q).map(\.ti
         "Kataloge", "Server", "Nach oben", "Nach unten", "Addon entfernen …", "Addon", "Name", "Status",
         "Eingebaute Plaketten verwenden", "Adresse am Handy eintragen", "Bewertungs-Icon-Satz", "Standard wiederherstellen",
         "Ereignis-Log senden", "Gemeinsamer Schlüssel", "Nur Fehler", "Diagnose",
-        "Startseite & Hero", "Detailseite", "Player", "Navigation & Einstellungen",   // headings of „Mein Look“
     ]
     let known = Set(SettingsSearch.entries.flatMap { [$0.title, $0.rowKey] })
     for m in source.matches(of: /\btitle: "([^"\\]+)"/) {

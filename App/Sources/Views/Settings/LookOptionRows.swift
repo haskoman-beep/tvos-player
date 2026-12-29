@@ -1,43 +1,18 @@
 import SwiftUI
 import PlayerCore
 
-/// Task 4.5 (D-14, D-19, D-28): every option of `LookOptionCatalog.all` as a row, in four areas like the
-/// configurator (Startseite & Hero, Detailseite, Player, Navigation & Einstellungen) with the group headers of
-/// appendix A. A row shows the current value; OK opens the list of all values. A row that differs carries the
-/// accent dot, and its long-press menu offers „Auf Standard zurücksetzen“. Rows that cannot change yet stay
-/// focusable but dimmed and show the reason (`LookOptionCatalog.isEnabled`).
+/// Task 4.5 (D-14, D-19, D-28): options of `LookOptionCatalog` as rows, in the sections of `AppearancePage`. A row
+/// shows the current value; OK opens the list of all values. A row that differs carries the accent dot, and its
+/// long-press menu offers „Auf Standard zurücksetzen“. Rows that cannot change yet stay focusable but dimmed and show
+/// the reason (`LookOptionCatalog.isEnabled`).
 ///
 /// All writes go through `Profile.setLook` / `resetLook`, so the old fields follow and the theme changes at once.
 /// Rows are keyed by `entry.id` and keep their view type when the value changes, so focus stays on the row.
 struct LookOptionRows: View {
+    let sections: [AppearancePage.Section]
     @Environment(AppModel.self) var model
     /// Review b5i N3: reduce motion as the theme reads it (`ThemeValues.system`), one source for rows and drawing.
     @Environment(\.theme) private var theme
-
-    struct AreaSection: Identifiable {
-        let area: LookArea
-        let title: String
-        var id: LookArea { area }
-    }
-
-    /// The configurator's tab order.
-    static let areas: [AreaSection] = [
-        AreaSection(area: .home, title: "Startseite & Hero"),
-        AreaSection(area: .detail, title: "Detailseite"),
-        AreaSection(area: .player, title: "Player"),
-        AreaSection(area: .global, title: "Navigation & Einstellungen"),
-    ]
-
-    /// Groups of an area in catalog order.
-    static func groups(_ area: LookArea) -> [String] {
-        var seen: [String] = []
-        for e in LookOptionCatalog.rows where e.area == area && !seen.contains(e.group) { seen.append(e.group) }
-        return seen
-    }
-
-    static func entries(_ area: LookArea, _ group: String) -> [LookOptionEntry] {
-        LookOptionCatalog.rows.filter { $0.area == area && $0.group == group }
-    }
 
     /// Number of options that differ (accent dots), for the log line.
     static func overriddenCount(_ p: Profile) -> Int { p.lookRows.overriddenCount }
@@ -84,23 +59,15 @@ struct LookOptionRows: View {
         // Review M2: `themeLook` and one encode per body (`Profile.lookRows`), not two encodes per row.
         let values = model.profile.themeLook
         let rows = LookRowValues(values, extras: model.profile.detailExtras)
-        ForEach(Self.areas) { section in
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Text(section.title)
-                    .textRole(.rowTitleEmphasis)
-                    .padding(.top, Theme.Space.l)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(Self.groups(section.area), id: \.self) { group in
-                    SettingsSection(group) {
-                        if let hint = LookOptionCatalog.groupHint(group, in: values) {
-                            SettingsFootnote(hint)
-                        }
-                        ForEach(Self.entries(section.area, group)) { e in
-                            let state = LookOptionCatalog.isEnabled(e.key, in: values, reduceMotion: theme.system.reduceMotion)
-                            LookOptionRow(entry: e, raw: rows.raw[e.key], overridden: rows.isOverridden(e.key),
-                                          enabled: state.enabled, reason: state.reason)
-                        }
-                    }
+        ForEach(sections, id: \.self) { section in
+            SettingsSection(section.title) {
+                if let hint = LookOptionCatalog.groupHint(section.title, in: values) {
+                    SettingsFootnote(hint)
+                }
+                ForEach(section.keys.compactMap(LookOptionCatalog.entry)) { e in
+                    let state = LookOptionCatalog.isEnabled(e.key, in: values, reduceMotion: theme.system.reduceMotion)
+                    LookOptionRow(entry: e, raw: rows.raw[e.key], overridden: rows.isOverridden(e.key),
+                                  enabled: state.enabled, reason: state.reason)
                 }
             }
         }
@@ -156,7 +123,7 @@ private struct LookOptionRow: View {
         SettingsRowLabel(symbol: LookOptionRows.symbol(entry), tint: SettingsCategory.appearance.tint,
                          title: entry.label, detail: detail, accessory: accessory,
                          detailAlwaysVisible: reason != nil, reserveDetailSpace: false, marked: overridden,
-                         restingDetail: reason)
+                         restingDetail: reason, look: .init(key: entry.key))
     }
 }
 
@@ -170,7 +137,7 @@ struct LookChoicePage: View {
 
     var body: some View {
         let current = model.profile.lookRawValue(entry.key)
-        SettingsSubpage(title: entry.label, summary: entry.help) {
+        SettingsSubpage(title: entry.label, summary: entry.help, summaryInPane: true) {
             ForEach(entry.choices, id: \.raw) { c in
                 let on = c.raw == current
                 Button {
@@ -201,6 +168,8 @@ private struct LookChoiceLabel: View {
     let choice: LookChoice
     let selected: Bool
 
+    private var look: SettingsPaneInfo.Look { .init(key: entry.key, raw: choice.raw) }
+
     var body: some View {
         if let colors = LookOptionRows.swatch(entry.key, choice.raw) {
             HStack(alignment: .center, spacing: Theme.Space.m) {
@@ -211,10 +180,12 @@ private struct LookChoiceLabel: View {
                     Text("Gewählt").textRoleInRow(.rowDetail).lineLimit(1)
                 }
             }
+            .modifier(SettingsPaneWriter(info: SettingsPaneInfo(title: choice.label, detail: entry.help, look: look)))
         } else {
             SettingsRowLabel(symbol: selected ? "checkmark" : LookOptionRows.symbol(entry),
                              tint: SettingsCategory.appearance.tint, title: choice.label,
-                             accessory: .value(selected ? "Gewählt" : ""), reserveDetailSpace: false)
+                             accessory: .value(selected ? "Gewählt" : ""), reserveDetailSpace: false, look: look,
+                             paneDetail: entry.help)
         }
     }
 }

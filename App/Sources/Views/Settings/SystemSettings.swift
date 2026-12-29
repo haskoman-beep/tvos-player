@@ -19,21 +19,20 @@ struct SystemSettings: View {
 
     var body: some View {
         let status = SettingsSummary.UpdateStatus.of(checked)
-        CategoryPage(.system, summary: SettingsSummary.system(build: updater.current.build, update: status)) {
-            StatusCard(leading: .symbol("gearshape.2", tint), title: "Player \(version)",
-                       subtitle: "Build " + updater.current.buildLabel,
-                       metrics: [updateMetric(status),
-                                 StatusCard.Metric(text: DesignText.metaLine([SettingsSummary.addons(model.profile.addons.count),
-                                                                              SettingsSummary.profiles(model.stored.profiles.count)]))],
-                       // Review F-a M3: Aktion bleibt während der Suche stehen (kein Fokussprung), tut dann nichts.
-                       action: StatusCard.Action(title: updater.busy ? "Suche läuft …" : "Nach Update suchen", symbol: "arrow.down.circle") {
-                           if !updater.busy { updater.check() }
-                       })
+        CategoryPage(.system, facts: ["Player \(version)", "Build " + updater.current.buildLabel,
+                                      SettingsSummary.addons(model.profile.addons.count),
+                                      SettingsSummary.profiles(model.stored.profiles.count)]) {
             SettingsSection("App") {
                 SettingsLinkRow(symbol: "arrow.down.app", tint: tint, title: "App aktualisieren",
                                 detail: "Neuesten Build suchen und über atvloadly installieren.",
                                 value: updateValue(status)) {
                     UpdatePage()
+                }
+                // The row stays while a search runs (no focus jump) and does nothing then.
+                SettingsRow(symbol: "arrow.clockwise", tint: tint, title: "Nach Update suchen",
+                            detail: "Fragt nach, ob es einen neueren Build gibt.",
+                            accessory: .value(updater.busy ? "Suche läuft …" : updateState(status)), reserveDetailSpace: false) {
+                    if !updater.busy { updater.check() }
                 }
                 SettingsLinkRow(symbol: "doc.text", tint: tint, title: "Lizenzen",
                                 detail: "Mitgelieferte Komponenten und ihre Lizenzen.") {
@@ -44,12 +43,12 @@ struct SystemSettings: View {
         }
     }
 
-    private func updateMetric(_ s: SettingsSummary.UpdateStatus) -> StatusCard.Metric {
+    private func updateState(_ s: SettingsSummary.UpdateStatus) -> String {
         switch s {
-        case .unknown: StatusCard.Metric(text: "Update nicht geprüft")
-        case .upToDate: StatusCard.Metric(text: "Aktuell", tone: .ok)
-        case .available(let n): StatusCard.Metric(text: "Update: Build " + (n.map(String.init) ?? "?"), tone: .warn)
-        case .newerInstalled: StatusCard.Metric(text: "Neuer als die veröffentlichte Version")
+        case .unknown: "Nicht geprüft"
+        case .upToDate: "Aktuell"
+        case .available(let n): "Build " + (n.map(String.init) ?? "?") + " verfügbar"
+        case .newerInstalled: "Neuer als veröffentlicht"
         }
     }
 

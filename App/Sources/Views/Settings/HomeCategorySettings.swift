@@ -12,11 +12,8 @@ struct HomeCategorySettings: View {
 
     var body: some View {
         let p = model.profile
-        CategoryPage(.home, summary: SettingsSummary.home(rows: p.home.rows.count, fusionKit: kit.settings.enabled)) {
-            StatusCard(leading: .symbol("house", tint), title: SettingsSummary.rows(p.home.rows.count),
-                       subtitle: SettingsSummary.collections(p.collections.count),
-                       metrics: [StatusCard.Metric(text: "Fusion-Kit " + (kit.settings.enabled ? "an" : "aus")),
-                                 StatusCard.Metric(text: p.hiddenRows.isEmpty ? "" : "\(p.hiddenRows.count) ausgeblendet")])
+        CategoryPage(.home, facts: [SettingsSummary.collections(p.collections.count),
+                                    p.hiddenRows.isEmpty ? "" : "\(p.hiddenRows.count) ausgeblendet"]) {
             SettingsSection("Reihen") {
                 // Reihen & Collections ›, Fusion-Kit, Collections importieren › (Inhalt gehört Welle F-b2).
                 HomeSettings()

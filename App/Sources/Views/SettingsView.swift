@@ -32,23 +32,16 @@ extension SettingsCategory {
         case .system: Theme.CategoryTint.system.color
         }
     }
-
-    /// Group header or gap above this entry in the left column (wave S).
-    var groupLabel: CategoryGroupLabel? {
-        guard startsGroup else { return nil }
-        guard let title = group.title else { return .gap }
-        return .title(title)
-    }
 }
 
 /// Einstellungen des aktiven Profils (jedes Profil ist komplett eigenständig).
 /// Task 5.6 (D-19): three layouts from the look (`global.settingsLayout`), all with the same entries
 /// (`SettingsLayoutTree`) and the same category pages:
-/// - `spalten` (today): left the header tile „Am Handy einrichten“ and the categories in three groups plus System
-///   (wave S), right the content of the focused category. Focus and Menu: `CategoryList` (fix-einstellungen):
+/// - `spalten` (today): left phone entry, search and the categories (groups set apart by a gap), right the rows of the
+///   focused category and the explanation of the focused row. Focus and Menu: `CategoryList` (fix-einstellungen):
 ///   Menu from the content to the active category, from the column `leave`.
 /// - `kacheln`: title and a grid of tiles; a tile opens its category as a page of its own (`SettingsTilesView`).
-/// - `liste`: one centred list, each category under its header (`SettingsListView`).
+/// - `liste`: one centred list of the categories, opened the same way (`SettingsListView`).
 /// Subpages live in the NavigationStack and close themselves first.
 struct SettingsView: View {
     @Environment(AppModel.self) var model
@@ -87,13 +80,14 @@ struct SettingsView: View {
         case .spalten:
             CategoryList(items: SettingsCategory.allCases, selected: $selected,
                          entry: { CategoryEntry(title: $0.title, symbol: $0.symbol, tint: $0.tint) },
-                         groupLabel: { $0.groupLabel },
+                         groupLabel: { $0.startsGroup && $0 != SettingsCategory.allCases.first ? .gap : nil },
                          menuStep: menuStep,
+                         compact: true,
                          onExit: { leave("Kategorienspalte") },
                          header: { headerTiles },
                          content: { content($0) })
         case .kacheln:
-            SettingsTilesView(selected: $selected, leave: { leave("Kachelraster") }, content: { content($0) })
+            SettingsTilesView(selected: $selected, leave: { leave("Kachelraster") }, header: { headerTiles }, content: { content($0) })
         case .liste:
             SettingsListView(selected: $selected, leave: { leave("Liste") }, header: { headerTiles }, content: { content($0) })
         }
@@ -114,10 +108,9 @@ struct SettingsView: View {
         NavigationLink {
             SettingsSearchView()
         } label: {
-            SettingsRowLabel(symbol: "magnifyingglass", tint: Theme.CategoryTint.system.color, title: SettingsSearchView.title,
-                             detail: SettingsSearchView.detail, accessory: .chevron, reserveDetailSpace: false)
+            SettingsHeaderTileLabel(symbol: "magnifyingglass", title: "Suchen")
         }
-        .buttonStyle(ThemeRowButtonStyle(maxWidth: .infinity))
+        .buttonStyle(ThemeRowButtonStyle(minHeight: Theme.Layout.compactRowMinHeight, maxWidth: .infinity, verticalPadding: Theme.Space.xs))
         .settingsRowAccessibility(title: SettingsSearchView.title, detail: SettingsSearchView.detail, accessory: .chevron)
     }
 
@@ -125,15 +118,26 @@ struct SettingsView: View {
         NavigationLink {
             PhoneInputView()
         } label: {
-            SettingsRowLabel(symbol: "qrcode", tint: Theme.CategoryTint.system.color, title: "Am Handy einrichten",
-                             detail: "Addons, Schlüssel, Importe", accessory: .chevron,
-                             detailAlwaysVisible: true, reserveDetailSpace: false)
+            SettingsHeaderTileLabel(symbol: "qrcode", title: "Handy")
         }
-        .buttonStyle(ThemeRowButtonStyle(maxWidth: .infinity))
+        .buttonStyle(ThemeRowButtonStyle(minHeight: Theme.Layout.compactRowMinHeight, maxWidth: .infinity, verticalPadding: Theme.Space.xs))
         .settingsRowAccessibility(title: "Am Handy einrichten", detail: "Addons, Schlüssel, Importe", accessory: .chevron)
     }
 
     private func content(_ c: SettingsCategory) -> some View { SettingsCategoryContent(category: c) }
+}
+
+/// Short label of the two buttons above the categories (VoiceOver reads the full name).
+private struct SettingsHeaderTileLabel: View {
+    let symbol: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s) {
+            IconTile(symbol: symbol, color: Theme.CategoryTint.system.color)
+            Text(title).textRoleInRow(.rowTitle).lineLimit(1).minimumScaleFactor(0.7)
+        }
+    }
 }
 
 /// The page of one category (all layouts and the hits of the settings search).

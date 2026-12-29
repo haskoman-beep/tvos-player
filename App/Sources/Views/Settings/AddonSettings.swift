@@ -10,10 +10,7 @@ struct AddonSettings: View {
 
     var body: some View {
         let p = model.profile
-        CategoryPage(.addons, summary: SettingsSummary.addonsPage(count: p.addons.count, timeoutSeconds: p.addonTimeout)) {
-            StatusCard(leading: .symbol("puzzlepiece.extension", tint), title: SettingsSummary.addons(p.addons.count),
-                       subtitle: SettingsSummary.catalogs(p.addons.reduce(0) { $0 + $1.manifest.catalogs.count }),
-                       metrics: [StatusCard.Metric(text: "Zeitgrenze \(Int(AddonSearch.nearestChoice(p.addonTimeout))) s")])
+        CategoryPage(.addons, facts: [SettingsSummary.catalogs(p.addons.reduce(0) { $0 + $1.manifest.catalogs.count })]) {
             SettingsSection("Installierte Addons") {
                 if p.addons.isEmpty {
                     SettingsFootnote("Noch kein Addon. Am Handy die Manifest-Adresse einfügen (z. B. von AIOStreams).")

@@ -68,7 +68,7 @@ struct SubtitleStyleSettingsPage: View {
                                         label: @escaping (V) -> String) -> some View {
         let current = model.profile.subtitleStyle[keyPath: keyPath]
         return SettingsRow(symbol: symbol, tint: tint, title: title, detail: detail, accessory: .value(label(current)),
-                           detailAlwaysVisible: field == .hdr, reserveDetailSpace: false) {
+                           reserveDetailSpace: false) {
             guard !options.isEmpty else { return }
             let next = options.firstIndex(of: current).map { options[(options.index(after: $0)) % options.count] } ?? options[0]
             model.update { $0.subtitleStyle[keyPath: keyPath] = next }

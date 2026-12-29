@@ -71,6 +71,11 @@ enum Theme {
     enum Layout {
         /// Linke Spalte der Einstellungen bzw. des Browsers („Am Handy einrichten“ bricht sonst um).
         static let categoryColumnWidth: CGFloat = 560
+        /// The same column in the settings, beside rows and explanation.
+        static let compactColumnWidth: CGFloat = 450
+        static let compactRowMinHeight: CGFloat = 64
+        /// Explanation and preview beside the settings rows (`SettingsPaneView`).
+        static let paneWidth: CGFloat = 480
         /// Größte Textbreite der rechten Spalte.
         static let contentMaxWidth: CGFloat = 1100
         /// Breite der Rückfrage-Karte (`SettingsConfirmationView`).
@@ -324,6 +329,7 @@ private struct SettingsSurfaceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background(theme.color.surface.ignoresSafeArea())
+            .environment(\.settingsPane, nil)   // a page of its own; `SettingsPage` inside sets its pane again
     }
 }
 

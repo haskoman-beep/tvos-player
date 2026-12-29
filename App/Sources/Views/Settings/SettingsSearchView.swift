@@ -40,8 +40,13 @@ private struct SettingsTargetScreen: View {
     let entry: SettingsSearchEntry
 
     var body: some View {
-        SettingsCategoryContent(category: entry.category)
-            .environment(\.settingsEmbedded, false)
+        Group {
+            if let page = entry.page {
+                AppearanceSubpage(page: page, keepsTarget: true)
+            } else {
+                SettingsCategoryContent(category: entry.category)
+            }
+        }
             .environment(\.settingsTarget, entry.rowKey)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .settingsSurface()

@@ -33,7 +33,8 @@ enum SettingsRowAccessory: Equatable {
 /// Inhalt einer Einstellungszeile (§4.6): Symbolkachel 48×48 in Kategoriefarbe · Titel (`rowTitle`) ·
 /// Beschreibung (`rowDetail`, 1–2 Zeilen) · rechts Wert / Chevron / An-Aus.
 /// Als Label in `Button` oder `NavigationLink` mit `ThemeRowButtonStyle` einsetzen (oder fertig als `SettingsRow`).
-/// Die Beschreibung steht bei der fokussierten Zeile immer, sonst nur mit `detailAlwaysVisible` (wichtige Hinweise).
+/// Die Beschreibung steht bei der fokussierten Zeile immer, sonst nur mit `detailAlwaysVisible` (Zustände, Fehler).
+/// On settings pages it stands beside the rows instead (`SettingsPaneView`).
 /// `reserveDetailSpace` (Standard an): die Beschreibung bleibt im Layout und wird nur ein- und ausgeblendet,
 /// damit die Zeilenhöhe beim Fokuswechsel nicht springt. Aus: die Zeile wächst bei Fokus (dichte Listen).
 /// Die Breite begrenzt `ThemeRowButtonStyle` für die ganze Fläche.
@@ -50,17 +51,25 @@ struct SettingsRowLabel: View {
     /// Review M6 (Task 4.5): with `detailAlwaysVisible`, the shorter text a row shows while not focused (e.g. only
     /// the reason); the focused row shows `detail`. `nil`: always `detail`.
     var restingDetail: String? = nil
+    /// Option of „Mein Look“ behind the row, for the preview in the pane.
+    var look: SettingsPaneInfo.Look? = nil
+    /// Text for the pane where the row has none of its own (values of a choice list).
+    var paneDetail: String? = nil
+    @Environment(\.settingsPane) private var pane
     @Environment(\.isFocused) private var focused
     @Environment(\.theme) private var theme
 
-    private var detailShown: Bool { focused || detailAlwaysVisible }
-    private var shownDetail: String? { focused ? detail : (restingDetail ?? detail) }
+    /// With a pane the row explains itself there; only what must be read without the focus stays in it (a state, an
+    /// error, why it cannot change).
+    private var detailShown: Bool { detailAlwaysVisible || (pane == nil && focused) }
+    private var saysItAll: Bool { detailAlwaysVisible && restingDetail == nil && look == nil && detail?.isEmpty == false }
+    private var shownDetail: String? { pane == nil && focused ? detail : (restingDetail ?? detail) }
 
     var body: some View {
         HStack(alignment: .center, spacing: Theme.Space.m) {
-            IconTile(symbol: symbol, color: tint)
+            if pane == nil { IconTile(symbol: symbol, color: tint) }
             VStack(alignment: .leading, spacing: Theme.Space.xs / 2) {
-                Text(title).textRoleInRow(.rowTitle).lineLimit(1)
+                Text(title).textRoleInRow(.rowTitle).lineLimit(1).minimumScaleFactor(0.85)
                 if let detail = shownDetail, !detail.isEmpty {
                     if reserveDetailSpace {
                         detailText(detail).opacity(detailShown ? 1 : 0)
@@ -88,6 +97,7 @@ struct SettingsRowLabel: View {
                     .accessibilityHidden(true)
             }
         }
+        .modifier(SettingsPaneWriter(info: saysItAll ? nil : SettingsPaneInfo(title: title, detail: paneDetail ?? detail, look: look)))
     }
 
     private func detailText(_ text: String) -> some View {

@@ -1,53 +1,80 @@
 import SwiftUI
 import PlayerCore
 
-/// Kategorie „Aussehen“ (§2.2). Task 4.5: on top „Mein Look“ (`LookHeaderRow`), below all configurator options in
-/// four areas (`LookOptionRows`). The old rows for Navigation, Akzentfarbe, Postergröße and Poster aufklappen are
-/// gone: the catalog rows `navigation`, `accent`, `cardSize` and `expandPosters` replace them fully and write the
-/// old fields through `Profile.setLook`. Sprache der App stays the first row under „Mein Look“. What the catalog
-/// does not have otherwise stays below the areas: poster images, ratings and badges. Integration build 5 (user
-/// decision 26.11.): the old row „Plaketten-Stil“ is gone too; the look row `badgeStyle` sets the style
-/// (`Profile.adoptOldLookRows` moves an old value into the look once).
+/// Category „Aussehen“: „Mein Look“, the often used options and five subpages (`AppearancePage`).
 struct AppearanceSettings: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let rows = model.profile.lookRows
+        CategoryPage(.appearance) {
+            LookHeaderRow()
+            LookOptionRows(sections: [AppearancePage.frequent])
+            SettingsSection(AppearancePage.subpagesTitle) {
+                ForEach(AppearancePage.allCases, id: \.self) { page in
+                    SettingsLinkRow(symbol: "paintpalette", tint: SettingsCategory.appearance.tint, title: page.title,
+                                    detail: page.detail, value: page.value(overridden: rows.isOverridden),
+                                    look: page.keys.first.map { .init(key: $0, isPage: true) }) {
+                        AppearanceSubpage(page: page)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One subpage of „Aussehen“: its look options and the rows that are not part of the look.
+struct AppearanceSubpage: View {
+    let page: AppearancePage
+    var keepsTarget = false
     @Environment(AppModel.self) var model
     @ObservedObject private var icons = RatingIconStore.shared
 
     private let tint = SettingsCategory.appearance.tint
 
     var body: some View {
-        let a = model.profile.appearance
-        CategoryPage(.appearance, summary: SettingsSummary.look(model.profile)) {
-            LookHeaderRow()
-            // Review I2: Sprache der App stays the first content row (since wave S), right under „Mein Look“.
+        SettingsSubpage(title: page.title, summary: page.detail, keepsTarget: keepsTarget, summaryInPane: true) {
+            LookOptionRows(sections: page.sections)
+            switch page {
+            case .badges: badgeRows
+            case .general: generalRows
+            case .home, .detail, .player: EmptyView()
+            }
+        }
+        .task(id: model.profile.sources.ratingIconSetURL) { icons.ensure(model.profile.sources.ratingIconSetURL) }
+    }
+
+    private var generalRows: some View {
+        SettingsSection("Sprache und Bilder") {
             SettingsChoiceRow(symbol: "globe", tint: tint, title: "Sprache der App",
                               detail: "Sprache von Titeln, Beschreibungen und Katalogen.",
                               options: AppLanguage.allCases, selection: model.binding(\.language),
                               alwaysList: true, label: SettingsSummary.languageName)
-            LookOptionRows()
-            SettingsSection("Poster und Bilder") {
-                PosterQualitySettingRow()
-                MetadataAddonImagesSettingRow()
-                SpoilerSettingsRow()
+            MetadataAddonImagesSettingRow()
+            SpoilerSettingsRow()
+        }
+    }
+
+    private var badgeRows: some View {
+        let a = model.profile.appearance
+        return SettingsSection("Auswahl") {
+            SettingsLinkRow(symbol: "list.bullet", tint: tint, title: "Plaketten im Detail",
+                            detail: "Einzelne Plaketten-Arten ein- und ausschalten.",
+                            value: "\(BadgeDetailPage.shownCount(a.badges)) von \(BadgeDetailPage.types.count)") {
+                BadgeDetailPage()
             }
-            SettingsSection("Bewertungen und Plaketten") {
-                SettingsLinkRow(symbol: "star", tint: tint, title: "Bewertungen",
-                                detail: "Welche Bewertungen auf Detailseite und Startseite stehen.",
-                                value: RatingChoiceSettingRow.summary(a.titles)) {
-                    RatingsSettingsPage()
-                }
-                SettingsLinkRow(symbol: "list.bullet", tint: tint, title: "Plaketten im Detail",
-                                detail: "Einzelne Plaketten-Arten ein- und ausschalten.",
-                                value: "\(BadgeDetailPage.shownCount(a.badges)) von \(BadgeDetailPage.types.count)") {
-                    BadgeDetailPage()
-                }
-                SettingsLinkRow(symbol: "photo.on.rectangle", tint: tint, title: "Eigener Bewertungs-Icon-Satz",
-                                detail: "Eigene Bilder für Bewertungen. Adresse am Handy.",
-                                value: RatingIconSettingsPage.value(model.profile.sources.ratingIconSetURL, status: icons.status)) {
-                    RatingIconSettingsPage()
-                }
+            PosterQualitySettingRow()
+            SettingsLinkRow(symbol: "star", tint: tint, title: "Bewertungen",
+                            detail: "Welche Bewertungen auf Detailseite und Startseite stehen.",
+                            value: RatingChoiceSettingRow.summary(a.titles)) {
+                RatingsSettingsPage()
+            }
+            SettingsLinkRow(symbol: "photo.on.rectangle", tint: tint, title: "Eigener Bewertungs-Icon-Satz",
+                            detail: "Eigene Bilder für Bewertungen. Adresse am Handy.",
+                            value: RatingIconSettingsPage.value(model.profile.sources.ratingIconSetURL, status: icons.status)) {
+                RatingIconSettingsPage()
             }
         }
-        .task(id: model.profile.sources.ratingIconSetURL) { icons.ensure(model.profile.sources.ratingIconSetURL) }
     }
 }
 

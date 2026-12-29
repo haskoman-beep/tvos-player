@@ -11,14 +11,13 @@ struct AudioSettings: View {
     var body: some View {
         let p = model.profile
         let custom = AudioLanguageChoice.of(p.audioPriority) == .custom
-        CategoryPage(.audio, summary: SettingsSummary.audio(audioPriority: p.audioPriority, subtitles: p.subtitleMode)) {
+        CategoryPage(.audio) {
             SettingsSection("Sprache") {
                 // E5: Voreinstellungen; ein alter, eigener Vorrang bleibt unverändert, bis eine Voreinstellung gewählt wird.
                 SettingsChoiceRow(symbol: "waveform", tint: tint, title: "Tonsprache",
                                   detail: custom
                                       ? "Gespeichert: \(AudioLanguagePreset.describe(p.audioPriority)). Bleibt so, bis du eine andere Reihenfolge wählst."
                                       : "Welche Tonspur zuerst gewählt wird; bei „Quellen sortieren: Smart“ auch die Reihenfolge der Quellen.",
-                                  detailAlwaysVisible: custom,
                                   options: AudioLanguageChoice.choices(for: p.audioPriority),
                                   selection: Binding(get: { AudioLanguageChoice.of(model.profile.audioPriority) },
                                                      set: { c in model.update { $0.audioPriority = c.apply(to: $0.audioPriority) } }),
@@ -55,7 +54,6 @@ struct AudioShapingSettingsRows: View {
                               detail: s.hasEARCReceiver
                                   ? "TrueHD/DTS-HD verlustfrei als Mehrkanal-PCM. Nur mit eARC oder HDMI-Receiver; über optisch oder einfaches ARC wird daraus Stereo."
                                   : "TrueHD/DTS-HD als Dolby Digital Plus 5.1: Surround auch über optisch und einfaches ARC.",
-                              detailAlwaysVisible: true,
                               options: [false, true], selection: model.deviceBinding(\.audioShaping.hasEARCReceiver),
                               label: SettingsSummary.soundSystemName)
             SettingsToggleRow(symbol: "speaker.wave.2", tint: tint, title: "Immer Stereo",

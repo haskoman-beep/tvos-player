@@ -74,9 +74,9 @@ import Testing
 }
 
 @Test func settingsTilesUseCornersAndLayoutLatch() {
-    // Tiles: 4 columns, gap 26, height 230, radius cornerRadius + 6.
+    // Tiles: 3 columns, gap 26, height 216, radius cornerRadius + 6.
     var v = LookPreset.values(.appleTV)
-    #expect(LookChrome.tileColumns == 4 && LookChrome.tileSpacing == 26 && LookChrome.tileHeight == 230)
+    #expect(LookChrome.tileColumns == 3 && LookChrome.tileSpacing == 26 && LookChrome.tileHeight == 216)
     #expect(LookChrome(v).tileRadius == LookMetrics.cornerRadius(v.home.corners) + 6)
     v.home.corners = .eckig
     #expect(LookChrome(v).tileRadius == 6)

@@ -45,6 +45,8 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
     let groupLabel: (Item) -> CategoryGroupLabel?
     /// Set where an outer Menu handler wins over the one below (settings); `nil` = the own handler is enough.
     var menuStep: CategoryMenuStep?
+    /// Settings: narrower column, lower entries and the header buttons side by side, so all categories fit.
+    var compact = false
     /// Menu in der linken Spalte (z. B. Einstellungen verlassen bzw. Browser schließen).
     let onExit: () -> Void
     @ViewBuilder let header: () -> Header
@@ -56,6 +58,7 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
     init(items: [Item], selected: Binding<Item>, entry: @escaping (Item) -> CategoryEntry,
          groupLabel: @escaping (Item) -> CategoryGroupLabel? = { _ in nil },
          menuStep: CategoryMenuStep? = nil,
+         compact: Bool = false,
          onExit: @escaping () -> Void,
          @ViewBuilder header: @escaping () -> Header,
          @ViewBuilder content: @escaping (Item) -> Content) {
@@ -64,6 +67,7 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
         self.entry = entry
         self.groupLabel = groupLabel
         self.menuStep = menuStep
+        self.compact = compact
         self.onExit = onExit
         self.header = header
         self.content = content
@@ -73,9 +77,14 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
         HStack(alignment: .top, spacing: Theme.Space.xl) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                    header()
-                        .focused($focused, equals: .header)
-                        .padding(.bottom, Theme.Space.m)
+                    if compact {
+                        HStack(spacing: Theme.Space.xs) { header().focused($focused, equals: .header) }
+                            .padding(.bottom, Theme.Space.s)
+                    } else {
+                        header()
+                            .focused($focused, equals: .header)
+                            .padding(.bottom, Theme.Space.m)
+                    }
                     ForEach(items, id: \.self) { item in
                         let e = entry(item)
                         let active = item == selected
@@ -85,7 +94,9 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
                         Button { selected = item } label: {
                             CategoryEntryLabel(entry: e, active: active)
                         }
-                        .buttonStyle(ThemeRowButtonStyle(minHeight: Theme.Layout.categoryRowMinHeight, maxWidth: .infinity))
+                        .buttonStyle(ThemeRowButtonStyle(minHeight: compact ? Theme.Layout.compactRowMinHeight : Theme.Layout.categoryRowMinHeight,
+                                                         maxWidth: .infinity,
+                                                         verticalPadding: compact ? Theme.Space.xs : Theme.Space.s))
                         .focused($focused, equals: .item(item))
                         .accessibilityLabel(e.title)
                         .accessibilityValue(e.count.map { $0 == 1 ? "1 Eintrag" : "\($0) Einträge" } ?? "")
@@ -95,7 +106,7 @@ struct CategoryList<Item: Hashable, Header: View, Content: View>: View {
                 .padding(.vertical, Theme.Space.m)
             }
             .scrollClipDisabled()
-            .frame(width: Theme.Layout.categoryColumnWidth)
+            .frame(width: compact ? Theme.Layout.compactColumnWidth : Theme.Layout.categoryColumnWidth)
             // Clip top and bottom so scrolled rows never draw over the page title; the sides stay open for the focus zoom.
             .mask { Rectangle().padding(.horizontal, -Theme.Space.xl) }
             .focusSection()

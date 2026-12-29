@@ -12,12 +12,7 @@ struct SourceCategorySettings: View {
     var body: some View {
         let p = model.profile
         let torboxSet = !(p.apiKeys["torbox"] ?? "").isEmpty
-        CategoryPage(.sources, summary: SettingsSummary.sources(order: p.sources.order, prefetch: p.appearance.prefetchStreams,
-                                                                instantPlay: p.player.instantPlay)) {
-            StatusCard(leading: .symbol("list.bullet.rectangle", tint),
-                       title: SettingsSummary.orderName(p.sources.order) + " sortiert",
-                       subtitle: "Quellen vorladen " + (p.appearance.prefetchStreams ? "an" : "aus"),
-                       metrics: [StatusCard.Metric(text: "TorBox: " + (torboxSet ? "Schlüssel gespeichert" : "kein Schlüssel"))])
+        CategoryPage(.sources, facts: ["TorBox: " + (torboxSet ? "Schlüssel gespeichert" : "kein Schlüssel")]) {
             SettingsSection("Auswahl") {
                 StreamOrderSettingsRow()
                 // Wave F-n: „Sofort abspielen“ card (wave G-a) only on request; default off, „Abspielen“ is the main button.

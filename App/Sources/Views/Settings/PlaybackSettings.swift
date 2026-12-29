@@ -11,7 +11,7 @@ struct PlaybackSettings: View {
 
     var body: some View {
         let p = model.profile
-        CategoryPage(.playback, summary: SettingsSummary.playback(autoplayNext: p.autoplayNext, diskCache: p.diskCache)) {
+        CategoryPage(.playback) {
             SettingsSection("Folgen") {
                 SettingsToggleRow(symbol: "forward.end", tint: tint, title: "Nächste Folge automatisch",
                                   detail: "Startet am Ende einer Folge die nächste.",

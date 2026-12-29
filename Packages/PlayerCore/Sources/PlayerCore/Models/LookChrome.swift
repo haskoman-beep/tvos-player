@@ -57,13 +57,14 @@ public struct LookChrome: Sendable, Hashable {
 
     // MARK: Settings tiles
 
-    public static let tileColumns = 4
+    /// Nine categories in three rows of three; phone entry and search stand beside the title.
+    public static let tileColumns = 3
     public static let tileSpacing: CGFloat = 26
-    public static let tileHeight: CGFloat = 230
+    public static let tileHeight: CGFloat = 216
     /// Tile radius: the card radius of `home.corners` plus 6.
     public var tileRadius: CGFloat { LookMetrics.cornerRadius(corners) + 6 }
-    /// Width of the single centred column of the `liste` layout (configurator: 460 free on each side of 1920).
-    public static let listWidth: CGFloat = 1000
+    /// Width of the single centred column of the `liste` layout (category name and its current state).
+    public static let listWidth: CGFloat = 1300
 }
 
 /// Task 5.6: the entries of the settings root in each layout. All three show the same phone entry, the search and the same
