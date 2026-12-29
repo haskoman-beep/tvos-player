@@ -325,7 +325,7 @@ struct PhoneInputView: View {
                         }
                         .frame(maxWidth: Theme.Layout.phoneTextWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("QR-Code mit der iPhone-Kamera scannen. Auf der Seite Addon-URLs, Schlüssel, Nuvio-Export oder TMDB-Links einfügen und senden. Unter „Startseite ordnen“ Reihen per Finger verschieben und ausblenden. Dort kannst du auch alle Profile sichern.")
+                        Text("QR-Code mit der iPhone-Kamera scannen. Auf der Seite Addon-URLs, Schlüssel, Nuvio-Export oder TMDB-Links einfügen und senden. Unter „Startseite ordnen“ Reihen per Finger verschieben und ausblenden, unter „Sicherung“ alle Profile sichern.")
                             .textRole(.rowTitle)
                             .frame(maxWidth: Theme.Layout.phoneTextWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true)
                     }
@@ -364,14 +364,8 @@ struct PhoneInputView: View {
                 }
             }
         }
-        // The page does not scroll, so the top menu bar stayed where the scrolled settings page had left it (off screen)
-        // and up found no target. This empty list gives `TabBarGuard` something to bind the bar to. No
-        // `PageScrollViewProbe` here: it would replace the home page's list.
-        .background { ScrollView { Color.clear.frame(height: 1) }.ignoresSafeArea().accessibilityHidden(true) }
-        .onAppear {
-            model.notice = nil; server.start(model: model); doneFocused = true
-            TabBarGuard.shared.check(.opened)
-        }
+        .onAppear { model.notice = nil; server.start(model: model); doneFocused = true }
+        .menuBarOnFixedPage()
         .onDisappear { server.stop() }
         // SEC-16: no server while the app is in the background (Home button). Fix round 1: only `.background` stops it;
         // `.inactive` (keyboard for the code, a short overlay) keeps the open request, the sealed file and the code.

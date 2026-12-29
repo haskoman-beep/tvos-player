@@ -40,6 +40,8 @@ struct SyncLoginView: View {
             FocusAnchor()
         }
         .padding(theme.space.edge)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .menuBarOnFixedPage()
         .task { await run() }
     }
 

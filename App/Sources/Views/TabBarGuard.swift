@@ -291,3 +291,13 @@ struct PageScrollViewProbe: UIViewRepresentable {
         }
     }
 }
+
+extension View {
+    /// For a pushed page that does not scroll: the top menu bar stayed where the scrolled page before had left it (off
+    /// screen) and up found no target. The empty list behind the page gives `TabBarGuard` something to bind the bar to.
+    /// No `PageScrollViewProbe` here: it would replace the home page's list.
+    func menuBarOnFixedPage() -> some View {
+        background { ScrollView { Color.clear.frame(height: 1) }.ignoresSafeArea().accessibilityHidden(true) }
+            .onAppear { TabBarGuard.shared.check(.opened) }
+    }
+}
