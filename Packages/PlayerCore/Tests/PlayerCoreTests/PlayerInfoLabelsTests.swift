@@ -32,3 +32,14 @@ import Testing
     #expect(MediaLabels.endTime(remaining: 0, now: now, timeZone: utc) == nil)
     #expect(MediaLabels.endTime(remaining: .nan, now: now, timeZone: utc) == nil)
 }
+
+@Test func endTimeOfAFilmFromItsRuntimeText() {
+    let utc = TimeZone(identifier: "UTC")!
+    let now = Date(timeIntervalSince1970: 19 * 3600 + 52 * 60)   // 19:52 UTC
+    #expect(MediaLabels.endTime(runtime: "169 min", now: now, timeZone: utc) == "Endet um 22:41")
+    #expect(MediaLabels.endTime(runtime: "2h 49min", now: now, timeZone: utc) == "Endet um 22:41")
+    // A started film ends earlier: only the rest counts.
+    #expect(MediaLabels.endTime(runtime: "169 min", remaining: 3600, now: now, timeZone: utc) == "Endet um 20:52")
+    #expect(MediaLabels.endTime(runtime: nil, now: now, timeZone: utc) == nil)
+    #expect(MediaLabels.endTime(runtime: "unbekannt", now: now, timeZone: utc) == nil)
+}

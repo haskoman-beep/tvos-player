@@ -696,8 +696,10 @@ struct DetailView: View {
         let centred = spec.alignment == .center
         VStack(alignment: centred ? .center : .leading, spacing: Theme.Space.l) {
             // Welle E-a: FSK steht in der Textzeile („2018 · 97 min · FSK 0 · Genre“), nicht als Plakette.
-            MetaLine(parts: [meta?.releaseInfo ?? item.releaseInfo, meta?.runtime, certification ?? ratings?.certification,
-                             meta?.genres?.prefix(3).joined(separator: ", ")])
+            TimelineView(.everyMinute) { clock in
+                MetaLine(parts: [meta?.releaseInfo ?? item.releaseInfo, meta?.runtime, certification ?? ratings?.certification,
+                                 meta?.genres?.prefix(3).joined(separator: ", "), endTime(at: clock.date)])
+            }
             DetailBadges(ratings: model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings), tech: techBadges,
                          ratingStyle: DetailLook.ratingStyle(theme.detail.ratingStyle, layout: spec.variant),
                          centred: centred, expectsRatingTiles: !(model.profile.apiKeys["mdblist"] ?? "").isEmpty)
@@ -1247,8 +1249,11 @@ struct DetailView: View {
                                   ratingStyle: theme.detail.ratingStyle,
                                   expectsRatingTiles: !(model.profile.apiKeys["mdblist"] ?? "").isEmpty)
         VStack(alignment: .leading, spacing: 16) {
-            MetaLine(parts: [meta?.releaseInfo ?? item.releaseInfo, HeroInfo.runtimeText(meta?.runtime),
-                             certification ?? ratings?.certification, meta?.genres?.prefix(2).joined(separator: ", ")], strong: true)
+            TimelineView(.everyMinute) { clock in
+                MetaLine(parts: [meta?.releaseInfo ?? item.releaseInfo, HeroInfo.runtimeText(meta?.runtime),
+                                 certification ?? ratings?.certification, meta?.genres?.prefix(2).joined(separator: ", "),
+                                 endTime(at: clock.date)], strong: true)
+            }
             badges
             if let next, let imdb {
                 let data = episodeData(next, imdb: imdb)
@@ -1276,6 +1281,15 @@ struct DetailView: View {
     private func stageText(_ text: String, lines: Int, width: CGFloat) -> some View {
         Text(text).font(theme.type.stage(29, .regular)).lineLimit(lines, reservesSpace: true)
             .frame(maxWidth: width, alignment: .leading)
+    }
+
+    /// „Endet um 22:41“ for a film that would start (or go on) now; not for a series.
+    private func endTime(at now: Date) -> String? {
+        guard stages.isSeries == false, stages.moviePlay != .none else { return nil }
+        let rest = imdb.flatMap { id in
+            model.progress.isWatched(id) ? nil : model.progress.entries[id].flatMap { $0.position >= 60 ? $0.duration - $0.position : nil }
+        }
+        return MediaLabels.endTime(runtime: meta?.runtime, remaining: rest, now: now)
     }
 
     private func stageProgress(_ next: MetaVideo?) -> (fraction: Double, rest: String?)? {

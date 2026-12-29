@@ -43,4 +43,10 @@ extension MediaLabels {
         let c = cal.dateComponents([.hour, .minute], from: now.addingTimeInterval(remaining))
         return String(format: "Endet um %02d:%02d", c.hour ?? 0, c.minute ?? 0)
     }
+
+    /// End of a film that would start now, from its runtime text ("169 min"); `remaining`: rest of a started film.
+    public static func endTime(runtime: String?, remaining: Double? = nil, now: Date = Date(), timeZone: TimeZone = .current) -> String? {
+        guard let seconds = remaining ?? parseRuntimeMinutes(runtime).map({ $0 * 60 }) else { return nil }
+        return endTime(remaining: seconds, now: now, timeZone: timeZone)
+    }
 }
