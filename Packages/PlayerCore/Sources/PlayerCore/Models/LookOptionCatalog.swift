@@ -323,7 +323,8 @@ public enum LookOptionCatalog {
                ("karten", "Karten")],
               "Klassisch zeigt links den Namen mit Cache-Plakette, in der Mitte den ganzen Text des Addons und rechts "
                 + "die Größe. Kompakt zeigt eine Zeile pro Quelle. Ausführlich zeigt den Text des Addons. Karten "
-                + "trennt Plaketten und Text klar.", .b5b),
+                + "trennt Plaketten und Text klar. Im Seitenlook „Stille Bühne“ zeigt Klassisch Plaketten, Sprache, Ton "
+                + "und Dateinamen, die empfohlene Quelle steht oben.", .b5b),
             // player
             e(.player, "Steuerleiste", "controlBar", "Umfang",
               [("minimal", "Minimal"), ("standard", "Standard"), ("ausfuehrlich", "Ausführlich")],

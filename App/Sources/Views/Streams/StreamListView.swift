@@ -57,8 +57,13 @@ struct StreamListView: View {
     /// Rows on screen: the full list narrowed by the chips the list still offers.
     private func visibleStreams(_ options: [SourceFilterOption]) -> [(addon: String, stream: StreamItem)] {
         let active = SourceFilter.effective(filter, options: options)
-        return active.isEmpty ? streams : streams.filter { SourceFilter.passes(traits($0.stream), active) }
+        let rows = active.isEmpty ? streams : streams.filter { SourceFilter.passes(traits($0.stream), active) }
+        return stage ? SourceRowInfo.lead(rows, first: recommended?.stream.id, id: \.stream.id) : rows
     }
+    /// Look „Stille Bühne“ with the list style „Klassisch“: rows in words, the recommended source on top.
+    private var stage: Bool { theme.stage && theme.detail.sourceList == .klassisch }
+    /// The source „Sofort abspielen“ would take, chosen once when the list is complete (it does not move later).
+    @State private var recommended: BestChoice.Pick?
     private var visibleIDs: [String] { visibleStreams(filterOptions).map(\.stream.id) }
     /// Wave P-b: source chosen in the player's side panel and the held position it starts at (cleared on close).
     @State private var sideStart: (id: String, at: Double)?
@@ -95,6 +100,13 @@ struct StreamListView: View {
                         }
                     }
                     ForEach(shown, id: \.stream.id) { entry in
+                        if stage, let first = recommended?.stream.id, shown.first?.stream.id == first {
+                            if entry.stream.id == first {
+                                SourceSectionTitle(recommended?.reason == .lastSource ? "Zuletzt gespielt" : "Empfohlen")
+                            } else if shown.count > 1, entry.stream.id == shown[1].stream.id {
+                                SourceSectionTitle("Alle Quellen")
+                            }
+                        }
                         Button {
                             fallbacks = 0; nextNote = nil; AutoNextState.userInput($autoNext); autoNext.ask = nil
                             PlaybackStability.shared.timing.markTap()
@@ -198,6 +210,7 @@ struct StreamListView: View {
             // with 972 sources). The traits go in before the rows, so the body never parses a row itself.
             let prep = await model.preparedStreams(fetched)
             let loaded = prep.entries
+            let lead = stage && !followsOtherEpisode ? await model.recommendedSource(prep, title: r.id) : nil
             // A newer run (other episode) or a closed list takes over: nothing stale lands in the list.
             guard !Task.isCancelled, (current ?? request).id == r.id else { return }
             if followsOtherEpisode {
@@ -212,6 +225,7 @@ struct StreamListView: View {
                 return
             }
             traitsByID.merge(prep.traits) { _, new in new }
+            recommended = lead
             streams = loaded
             loading = false
             if request.type == "series", request.episodes.isEmpty, let base = request.id.split(separator: ":").first {
@@ -541,6 +555,7 @@ extension StreamListView {
             nextNote = nil
             current = next
             // Liste zeigt jetzt die Quellen dieser Folge: Auswahl von Hand und Rückfall arbeiten auf ihr.
+            recommended = nil
             streams = model.orderedStreams(fetched)
             failed = []
             fallbacks = 0

@@ -12,6 +12,7 @@ import PlayerCore
 /// - `kompakt`: one line: name, cache badge, the first line of the addon text (cut), size and addon right.
 /// - `ausfuehrlich`: „Sofort verfügbar · Name · Größe“ as the head line, the full addon text below (meta, wrapping).
 /// - `karten`: head (name, size right), the badge row and the text kept apart.
+/// In the look „Stille Bühne“ `klassisch` draws `StreamRowStage`: badges and cache state, one line in words, file name.
 struct StreamRow: View {
     @Environment(AppModel.self) var model
     let addon: String?
@@ -23,6 +24,16 @@ struct StreamRow: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
+        if theme.stage, theme.detail.sourceList == .klassisch {
+            StreamRowStage(info: SourceRowInfo(stream, traits: traits, settings: model.profile.appearance.badges.drawn(as: theme.badgeStyle)),
+                           addon: addon, surface: focused ? .focusedRow : .plain)
+                .multilineTextAlignment(.leading)
+        } else {
+            addonRow
+        }
+    }
+
+    private var addonRow: some View {
         let parts = StreamRowParts(
             text: StreamRowText(stream),
             badges: StreamListBadges.badges(stream, traits: traits, mode: model.profile.sources.appBadges,
@@ -30,7 +41,7 @@ struct StreamRow: View {
             cache: StreamListBadges.cacheBadge(traits: traits, settings: model.profile.appearance.badges),
             addon: addon,
             surface: focused ? .focusedRow : .plain)
-        Group {
+        return Group {
             switch theme.detail.sourceList {
             case .klassisch: StreamRowClassic(parts: parts)
             case .kompakt: StreamRowCompact(parts: parts)
@@ -39,6 +50,55 @@ struct StreamRow: View {
             }
         }
         .multilineTextAlignment(.leading)
+    }
+}
+
+/// Heading above the recommended source and above the others; on the line of the rows, no focus target.
+struct SourceSectionTitle: View {
+    let title: String
+    @Environment(\.theme) private var theme
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title).font(theme.type.stage(29, .semibold)).foregroundStyle(theme.color.primary)
+            .accessibilityAddTraits(.isHeader)
+            .listRowBackground(Color.clear)
+    }
+}
+
+/// Look „Stille Bühne“: resolution, picture and Atmos as badges with the cache state below, then languages, sound and
+/// origin in words with the whole file name, the size right.
+private struct StreamRowStage: View {
+    let info: SourceRowInfo
+    let addon: String?
+    let surface: ThemeBadge.Surface
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .center, spacing: theme.space.m) {
+            VStack(alignment: .leading, spacing: theme.space.xs) {
+                if !info.badges.isEmpty {
+                    HStack(spacing: theme.space.xs) {
+                        ForEach(info.badges) { ThemeBadge($0, size: .detail, surface: surface) }
+                    }
+                }
+                if let cache = info.cache { ThemeBadge(cache, size: .sources, surface: surface) }
+            }
+            .frame(width: 330, alignment: .leading)
+            VStack(alignment: .leading, spacing: theme.space.xs) {
+                Text(info.line).textRoleInRow(.rowTitleEmphasis).lineLimit(2)
+                if let file = info.file {
+                    Text(file).textRoleInRow(.rowDetail).lineLimit(2).truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: theme.space.xs) {
+                if let size = info.size { Text(size).textRoleInRow(.rowTitleEmphasis).monospacedDigit() }
+                if let addon { Text(addon).textRoleInRow(.rowDetail).lineLimit(1) }
+            }
+            .fixedSize()
+        }
     }
 }
 
