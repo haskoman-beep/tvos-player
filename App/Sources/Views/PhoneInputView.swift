@@ -364,7 +364,14 @@ struct PhoneInputView: View {
                 }
             }
         }
-        .onAppear { model.notice = nil; server.start(model: model); doneFocused = true }
+        // The page does not scroll, so the top menu bar stayed where the scrolled settings page had left it (off screen)
+        // and up found no target. This empty list gives `TabBarGuard` something to bind the bar to. No
+        // `PageScrollViewProbe` here: it would replace the home page's list.
+        .background { ScrollView { Color.clear.frame(height: 1) }.ignoresSafeArea().accessibilityHidden(true) }
+        .onAppear {
+            model.notice = nil; server.start(model: model); doneFocused = true
+            TabBarGuard.shared.check(.opened)
+        }
         .onDisappear { server.stop() }
         // SEC-16: no server while the app is in the background (Home button). Fix round 1: only `.background` stops it;
         // `.inactive` (keyboard for the code, a short overlay) keeps the open request, the sealed file and the code.
