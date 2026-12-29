@@ -44,8 +44,7 @@ private struct HistoryRow: View {
             LibraryHint(title: "Verlauf", text: "Noch nichts zu Ende gesehen.")
         } else {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                Text("Verlauf").textRole(.sectionTitle).padding(.leading, Theme.Space.edge)
-                    .accessibilityAddTraits(.isHeader)
+                SectionHeading(title: "Verlauf").padding(.leading, Theme.Space.edge)
                 Strip(kind: .poster) {
                     ForEach(items) { m in
                         NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))
@@ -64,7 +63,7 @@ private struct LibraryHint: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            Text(title).textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
+            SectionHeading(title: title)
             Text(text).quietHintStyle().frame(height: 120)
         }
         .padding(.leading, Theme.Space.edge)

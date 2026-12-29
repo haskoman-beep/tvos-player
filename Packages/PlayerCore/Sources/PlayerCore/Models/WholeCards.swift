@@ -7,8 +7,11 @@ public struct WholeCards: Sendable, Equatable {
     private enum Cards: Sendable, Equatable { case even(Double), each([Double]) }
     private let cards: Cards
     private let gap: Double
+    /// How far a focused card grows past its edge (`.card` style): a scroll left by no more than that is only the
+    /// lift of a card that already stands whole, or of the revealed one.
+    private var lift: Double = 0
 
-    public init(width: Double, gap: Double) { cards = .even(width); self.gap = gap }
+    public init(width: Double, gap: Double, lift: Double = 0) { cards = .even(width); self.gap = gap; self.lift = min(lift, gap) }
     public init(widths: [Double], gap: Double) { cards = .each(widths); self.gap = gap }
 
     /// Closer than this counts as the same position (points).
@@ -18,7 +21,7 @@ public struct WholeCards: Sendable, Equatable {
     /// stays whole), moving left at the start of the revealed card.
     public func target(proposed: Double, current: Double) -> Double {
         if proposed > current + FocusScrollTarget.directionSlack { return start(atOrAfter: proposed) ?? proposed }
-        if proposed < current - FocusScrollTarget.directionSlack { return start(atOrBefore: proposed) }
+        if proposed < current - FocusScrollTarget.directionSlack { return start(atOrBefore: proposed + lift) }
         return proposed
     }
 

@@ -135,18 +135,23 @@ struct HomeView: View {
             }
     }
 
+    /// „Stille Bühne“ opens with the title started last.
+    private var stageLead: MetaPreview? {
+        theme.cards.home.stage ? model.progress.continueWatching().first?.item : nil
+    }
+
     /// Hero slides, row preload, prefetch rows and the manager.
     private func pageData(_ page: some View, hero: HomeRow?, rows: [HomeRow]) -> some View {
         page
             // Task 4.1a (F-A-4, A-B-6): the catalog stamp of the source is part of the key, so the slides follow a
             // background refresh and a failed source tries again at the next `catalogWake`; `retry` is the status tile.
-            .task(id: hero.map { "\($0.id)|\($0.content.key)\(model.catalogStamp($0.content))|h\(slides.retry)" } ?? "-") {
+            .task(id: hero.map { "\($0.id)|\($0.content.key)\(model.catalogStamp($0.content))|h\(slides.retry)|\(stageLead?.id ?? "")" } ?? "-") {
                 guard let hero else { return }
                 guard case .list(let s) = hero.content else { slides.set([]); return }
                 let r = await model.homeRowItems(s)   // same shared load as the row (heroItems without the failure)
                 // Abgebrochene Ladung (Neuaufbau beim Start, Katalog -999) liefert []: nicht als „kein Hero“ werten.
                 guard !Task.isCancelled else { return }
-                slides.set(Array(RowItems.deduped(r.items).prefix(8)), failed: r.failed)
+                slides.set(StagePage.slides(last: stageLead, source: RowItems.deduped(r.items)), failed: r.failed)
                 RemoteLog.info("hero", "\(slides.items.count) Folien\(slides.phase == .failed ? " (Laden fehlgeschlagen)" : "")")
             }
             // Welle F-f: alle Listen vorladen (oben zuerst, begrenzt); sichtbare Reihen laden zusätzlich sofort selbst.
@@ -193,14 +198,7 @@ struct HomeView: View {
                 HeroLayout(style: look.heroStyle, level: look.heroInfo, title: look.heroTitle,
                            followsFocus: look.backdropFollowsFocus, slides: slides, collapse: collapse)
                 ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: rowGap) {
-                        HeroButtons(slides: slides, onFocusChange: { heroButtonsFocus($0) },
-                                    leading: HeroMetrics.buttonLeading(look.heroStyle),
-                                    carousel: look.heroStyle == .karussell)
-                            // The buttons keep the device-verified Build 4 gap to the first row (`Theme.Space.xl`).
-                            .padding(.bottom, Theme.Space.xl - rowGap)
-                        rowList(rows, hero: true)
-                    }
+                    heroListContent(rows, look: look)
                     .padding(.top, HeroMetrics.listPadding)
                     .padding(.bottom, 60)
                     .coordinateSpace(.named(HomeTopEdgeWatch.contentSpace))   // S5: row frames
@@ -236,6 +234,30 @@ struct HomeView: View {
         .environment(focus)
     }
 
+    /// The button row and the rows. „Stille Bühne“ keeps the buttons and the first row („Weiterschauen“, low
+    /// cards) outside the lazy stack: the stack dropped them above the focused row, and „hoch“ went past them.
+    @ViewBuilder private func heroListContent(_ rows: [HomeRow], look: LookHome) -> some View {
+        let stage = theme.cards.home.stage
+        let buttons = HeroButtons(slides: slides, onFocusChange: { heroButtonsFocus($0) },
+                                  leading: HeroMetrics.buttonLeading(look.heroStyle),
+                                  carousel: look.heroStyle == .karussell)
+        if stage {
+            VStack(alignment: .leading, spacing: 0) {
+                buttons
+                VStack(alignment: .leading, spacing: rowGap) {
+                    rowList(Array(rows.prefix(1)), hero: true, more: rows.count > 1)
+                    if rows.count > 1 { LazyVStack(alignment: .leading, spacing: rowGap) { rowList(Array(rows.dropFirst()), hero: true, after: rows.first) } }
+                }
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: rowGap) {
+                // The buttons keep the device-verified Build 4 gap to the first row (`Theme.Space.xl`).
+                buttons.padding(.bottom, Theme.Space.xl - rowGap)
+                rowList(rows, hero: true)
+            }
+        }
+    }
+
     /// Wave F-j: the hero button row is the top edge. P2 fix round: only the hero buttons expand the collapsed info
     /// (`HeroCollapse`).
     private func heroButtonsFocus(_ f: Bool) {
@@ -257,17 +279,22 @@ struct HomeView: View {
         let a = model.profile.appearance
         let strip = a.titles.posterBadges == .bottom ? PosterQualityBadges.bandHeight : 0
         let kinds = tileKinds(rows)
-        return Theme.Focus.listEdgeBand(height: FocusHeadroom.tallest(kinds, cardScale: a.cardSize.scale, posterExtra: strip),
+        return Theme.Focus.listEdgeBand(height: tallestTile(kinds, a, strip),
                                         lift: listLift)
     }
 
     /// Integration build 5 (review b5a1 m3/n2): row ↔ row gap of `rowSpacing` as the list spacing, so a row's frame is
     /// exactly what `CardLayout.tallestHomeRow` measures (Build 4 `Theme.Space.xl` with „alte Karte“).
-    private var rowGap: CGFloat { oldCard ? Theme.Space.xl : CardLayout.rowGap(theme.cards.home.rowSpacing) }
+    private var rowGap: CGFloat { oldCard ? Theme.Space.xl : CardLayout.rowGap(theme.cards.home) }
 
     /// Integration build 5 (review b5a1 I1): tile kinds as the rows draw them (card form option, „alte Karte“).
     private func tileKinds(_ rows: [HomeRow]) -> [TileKind] {
         CardLayout.homeTileKinds(rows, home: theme.cards.home, oldCard: oldCard)
+    }
+
+    private func tallestTile(_ kinds: [TileKind], _ a: Appearance, _ strip: CGFloat) -> CGFloat {
+        theme.cards.home.stage && !oldCard ? CardLayout.tallest(kinds, home: theme.cards.home, posterExtra: strip)
+            : FocusHeadroom.tallest(kinds, cardScale: a.cardSize.scale, posterExtra: strip)
     }
 
     /// Review b5i M1: how a focused home card grows, from the look (Task 5.1 `FocusHeadroom.lift`: glow = system card
@@ -284,7 +311,7 @@ struct HomeView: View {
         let a = model.profile.appearance
         let strip = a.titles.posterBadges == .bottom ? PosterQualityBadges.bandHeight : 0
         let kinds = tileKinds(rows)
-        return Theme.Focus.listBottomRoom(height: FocusHeadroom.tallest(kinds, cardScale: a.cardSize.scale, posterExtra: strip),
+        return Theme.Focus.listBottomRoom(height: tallestTile(kinds, a, strip),
                                           lift: listLift)
     }
 
@@ -411,9 +438,11 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private func rowList(_ rows: [HomeRow], hero: Bool) -> some View {
+    /// Stage: the first row stands in a stack of its own. `after`: that row, for the call with the others; `more`:
+    /// others follow, so no button below yet.
+    @ViewBuilder private func rowList(_ rows: [HomeRow], hero: Bool, after: HomeRow? = nil, more: Bool = false) -> some View {
         let layout = model.profile.home
-        let firstRow = rows.first?.id
+        let firstRow = (after ?? rows.first)?.id
         let space = HomeTopEdgeWatch.contentSpace
         let watch = topWatch
         ForEach(rows) { row in
@@ -437,7 +466,7 @@ struct HomeView: View {
             // layout, not per scroll frame, and is stored without a re-render.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { watch.setRowFrame(row.id, $0) }
         }
-        if layout.rows.isEmpty {
+        if layout.rows.isEmpty, after == nil {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 Text("Deine Startseite ist leer. Füge Reihen aus Addons, Collections oder dem Fusion-Kit hinzu.")
                     .textRole(.rowDetail)
@@ -446,7 +475,7 @@ struct HomeView: View {
                                      onFocus: { topWatch.report(.actionButton, $0) }, focusTarget: focusTarget)
             }
             .padding(.leading, Theme.Space.edge)
-        } else {
+        } else if !more {
             // Keine Akzentfarbe (RootView .tint) auf der Startseite; Welle F-i: Token-Knopf wie Abspielen/Details.
             FocusReportingButton(title: "Reihen & Collections", action: { manager = ManagerTarget() },
                                  onFocus: { topWatch.report(.actionButton, $0) }, focusTarget: focusTarget)

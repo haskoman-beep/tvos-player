@@ -32,17 +32,46 @@ struct CastRow: View {
     }
 
     private func portraits(circles: Bool) -> some View {
-        let spacing: CGFloat = circles ? 26 : theme.space.m
+        let stage = theme.stage && circles
+        let spacing: CGFloat = stage ? 70 : circles ? 26 : theme.space.m
         // Tile style lifts by `focus.tileScale`; the vertical room keeps tile and shadow out of the next row.
         return WholeCardRow(alignment: .top, gap: spacing, padding: Theme.Focus.tileRowPadding) {
             ForEach(cast) { c in
-                Button { navigate(.person(id: c.id, name: c.name)) } label: {
-                    CastPortrait(member: c, circle: circles)
+                let portrait = Button { navigate(.person(id: c.id, name: c.name)) } label: {
+                    if stage { StagePortrait(member: c) } else { CastPortrait(member: c, circle: circles) }
                 }
-                .buttonStyle(ThemeTileButtonStyle())
-                .wholeCard()
+                if stage {
+                    portrait.buttonStyle(StagePortraitStyle()).wholeCard()
+                } else {
+                    portrait.buttonStyle(ThemeTileButtonStyle()).wholeCard()
+                }
             }
         }
+    }
+}
+
+/// „Stille Bühne“: a free round portrait, the name below on the picture.
+private struct StagePortrait: View {
+    let member: CastMember
+    @Environment(\.isFocused) private var focused
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let side = StageMetrics.portrait
+        VStack(spacing: Theme.Space.m) {
+            RemoteImage(url: member.photo, maxPixels: 400)
+                .frame(width: side, height: side)
+                .clipShape(Circle())
+                .overlay { if member.photo == nil { Text(String(member.name.prefix(1))).font(theme.type.stage(60, .semibold)) } }
+                .overlay { Circle().strokeBorder(.white, lineWidth: 4).opacity(focused ? 1 : 0) }
+                .shadow(color: .black.opacity(focused ? 0.45 : 0), radius: 24, y: 10)
+            Text(member.name).font(theme.type.stage(29, focused ? .semibold : .regular)).lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.center)
+                .frame(width: side + 50)
+                .foregroundStyle(.white.opacity(focused ? 1 : 0.65))
+        }
+        .frame(width: side)
+        .foregroundStyle(.white)
     }
 }
 

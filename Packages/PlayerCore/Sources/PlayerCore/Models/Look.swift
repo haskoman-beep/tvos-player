@@ -108,6 +108,23 @@ public struct LookHome: Encodable, Sendable, Hashable {
     public var focusBorder: LookFocusBorder
     public var focusShadow: LookFocusShadow
     public var focusGlow: Bool
+    /// Runtime only, never exported: the home page draws „Stille Bühne“ (`LookPageStyle.buehne`, full-screen hero).
+    public var stage = false
+
+    enum CodingKeys: String, CodingKey {
+        case heroStyle, heroInfo, heroTitle, backdropFollowsFocus, cardShape, cardSize, corners, rowSpacing, rowTitle
+        case cardTitles, expandPosters, focusScale, focusBorder, focusShadow, focusGlow
+    }
+
+    /// The options as „Stille Bühne“ draws them: „Weiterschauen“ in landscape, no titles below the cards.
+    public func onStage() -> LookHome {
+        guard heroStyle == .vollbild else { return self }
+        var h = self
+        h.stage = true
+        h.cardTitles = .aus
+        if h.cardShape == .poster { h.cardShape = .mischung }
+        return h
+    }
 
     public init(heroStyle: LookHeroStyle, heroInfo: LookHeroInfo, heroTitle: LookHeroTitle, backdropFollowsFocus: Bool,
                 cardShape: LookCardShape, cardSize: LookCardSize, corners: LookCorners, rowSpacing: LookRowSpacing,

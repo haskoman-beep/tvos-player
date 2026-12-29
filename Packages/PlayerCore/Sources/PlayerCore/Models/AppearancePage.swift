@@ -11,7 +11,7 @@ public enum AppearancePage: String, CaseIterable, Sendable, Hashable {
         public let keys: [String]
     }
 
-    public static let frequent = Section(title: "Häufig gebraucht", keys: ["accent", "cardShape", "cardSize", "typeScale"])
+    public static let frequent = Section(title: "Häufig gebraucht", keys: ["pageStyle", "accent", "cardShape", "cardSize", "typeScale"])
     public static let subpagesTitle = "Alles Weitere"
 
     public var title: String {

@@ -28,7 +28,8 @@ import PlayerCore
     /// Height of one heading line of the home rows (`Theme.TextRole.sectionTitle` in the theme's type), from the
     /// UIKit metrics of the same font: today's style is `title3`, the plan's type scale a system font of its size.
     /// The heading is one line (`lineLimit(1)` in `HomeRowView`).
-    static func headingLine(_ type: ThemeValues.TypeScale) -> CGFloat {
+    static func headingLine(_ type: ThemeValues.TypeScale, stage: Bool = false) -> CGFloat {
+        if stage { return UIFont.systemFont(ofSize: 34 * type.stageFactor).lineHeight.rounded(.up) }
         let font: UIFont
         if type.isToday {
             font = UIFont.preferredFont(forTextStyle: .title3)
@@ -94,10 +95,21 @@ struct HeroListFrame: ViewModifier {
     private var currentLayout: HeroInfoCollapse.Layout {
         // „alte Karte“ draws the standard heading (`HomeRowView`), so its estimate is Build 4's.
         let size: LookRowTitle = oldCard ? .standard : home.rowTitle
-        let heading: CGFloat = size == .standard ? HeroCollapse.headingLine(theme.type) : RowHeading.line(size, theme.type)
+        let heading: CGFloat = size == .standard ? HeroCollapse.headingLine(theme.type, stage: home.stage) : RowHeading.line(size, theme.type)
         let row = CardLayout.tallestHomeRow(rows, home: home, oldCard: oldCard, badgeBand: posterStrip,
-                                            heading: heading, headingSpacing: Theme.Space.s,
+                                            heading: heading, headingSpacing: home.stage ? 0 : Theme.Space.s,
                                             titleLine: CardTitleMetrics.line(theme.type))
+        if home.stage {
+            // The rows stand right under the compact info, so the next row shows below the focused one.
+            var info = HeroMetrics.infoMetrics.compactInfo(style, level: level)
+            info.logoMin = HeroMetrics.stageCompactLogo.height
+            info.logoMax = info.logoMin
+            var l = HeroInfoCollapse.layout(screenHeight: Theme.Screen.bounds.height, pageTop: pageTop,
+                                            bottomRoom: bottomRoom, rowHeight: row, expandedTop: 0, info: info)
+            l.collapsedTop = min(HeroMetrics.stageListTop, l.floor)
+            l.expandedTop = HeroMetrics.stageListTop
+            return l
+        }
         return HeroInfoCollapse.layout(screenHeight: Theme.Screen.bounds.height, pageTop: pageTop,
                                        bottomRoom: bottomRoom, rowHeight: row, expandedTop: expandedTop,
                                        info: HeroMetrics.infoMetrics.compactInfo(style, level: level))

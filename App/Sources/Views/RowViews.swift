@@ -78,7 +78,7 @@ struct HomeRowView: View {
         // Points the box at this pass's handlers (a plain store, like `CardAnchorAction.bind`); only while the row is
         // on screen (third review L2: a pass while covered would bring the retain cycle back).
         let _ = bindFocusBox()
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
+        VStack(alignment: .leading, spacing: theme.cards.home.stage && !cardStyle.legacy ? 0 : Theme.Space.s) {
             if row.style != .hero {
                 // P2 fix round (review M1): one line, the collapsed hero list fits a row with a one-line heading.
                 RowHeading(title: title, size: cardStyle.legacy ? .standard : cardStyle.rowTitle)
@@ -325,7 +325,9 @@ struct HomeRowView: View {
     /// alone; hero rows keep their own card. Top 10: a poster, its numeral stands outside the button (`RankedCard`).
     @ViewBuilder private func cardContent(_ e: RowEntry, kind: TileKind, titled: Bool) -> some View {
         let m = e.item
-        if row.content == .list(.upcoming) {
+        if theme.cards.home.stage, !cardStyle.legacy, kind == .landscape, row.content == .list(.continueWatching) {
+            StageContinueCard(item: m).equatable()
+        } else if row.content == .list(.upcoming) {
             UpcomingTodayCard(item: m, landscape: kind == .landscape, titleOnPicture: !titled)
         } else {
             switch row.style {
@@ -800,7 +802,7 @@ struct Strip<C: View>: View {
         // Points the box at this strip's scroll position (a plain store into the box, observed by nobody).
         let _ = anchorAction.bind($position)
         let a = model.profile.appearance
-        let s = a.cardSize.scale
+        let s = cards.legacy ? a.cardSize.scale : CardLayout.scale(kind, home: theme.cards.home)
         // Task 5.1: `LookTheme.expandsPosters` (option, never under reduce motion; also with „alte Karte“: an
         // accessibility rule, not a look). `theme.cards.home.expandPosters` equals `a.expandPosters` (`Profile.themeLook`).
         let expand = expands && theme.expandsPosters
@@ -1002,6 +1004,34 @@ private struct LandscapePicture: View {
         .onReceive(NetworkReturn.shared.$generation.dropFirst()) { _ in
             if failed != nil { failed = nil }
         }
+    }
+}
+
+/// „Stille Bühne“: a started title in landscape with its name, episode, rest and progress in the picture.
+struct StageContinueCard: View, Equatable {
+    @Environment(AppModel.self) private var model
+    @Environment(\.cardScale) private var scale
+    @Environment(\.theme) private var theme
+    let item: MetaPreview
+
+    nonisolated static func == (a: StageContinueCard, b: StageContinueCard) -> Bool { a.item == b.item }
+
+    var body: some View {
+        let size = Theme.Tile.size(.landscape, scale)
+        let state = model.progress.cardState(itemID: item.id)
+        LandscapePicture(item: item, size: size, titleOnPicture: false)
+            .overlay { StageCardShade() }
+            .overlay(alignment: .bottomLeading) {
+                let line = StagePage.cardLine(state)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(item.name).font(theme.type.stage(29, .semibold)).lineLimit(1)
+                    if !line.isEmpty { Text(line).font(theme.type.stage(29, .regular)).monospacedDigit().lineLimit(1) }
+                    StageBar(fraction: state?.fraction ?? 0).opacity((state?.fraction ?? 0) > 0 ? 1 : 0).padding(.top, 8)
+                }
+                .foregroundStyle(.white)
+                .padding(16)
+            }
+            .overlay { if state?.watched == true { WatchedMark() } }
     }
 }
 

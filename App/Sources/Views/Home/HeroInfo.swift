@@ -38,6 +38,8 @@ struct HeroInfoStyle: Equatable {
     var overviewLines: Int = 2
     /// Meta line and ratings in one line (`HeroInfoMetrics.joinsRatings`).
     var joinsRatings = false
+    /// „Stille Bühne“: field of the title logo (nil: today's info).
+    var stageField: CGSize? = nil
 }
 
 /// Logo (sonst Name) und je nach `heroInfo` Metazeile Jahr · Laufzeit · FSK · Genre, Bewertungen, Beschreibung in
@@ -63,12 +65,14 @@ struct HeroInfo: View {
                 lines {
                     if style.parts.meta {
                         // Meta ist Text, keine Plakette (§4.5): „2018 · 1 h 37 min · FSK 0 · Drama“.
-                        MetaLine(parts: [item.releaseInfo, d?.runtime, d?.certification, d?.genre])
+                        MetaLine(parts: [item.releaseInfo, d?.runtime, d?.certification, d?.genre], strong: style.stageField != nil)
                             .frame(height: HeroMetrics.metaLineHeight, alignment: .leading)
                             .layoutPriority(1)
                     }
-                    if style.parts.ratings {
-                        InfoBadges(ratings: d.map { model.ratingBadges(imdbRating: $0.imdbRating, mdblist: $0.ratings) } ?? [],
+                    if style.stageField != nil {
+                        HeroQualityBadges(item: item, ratings: ratings(d))
+                    } else if style.parts.ratings {
+                        InfoBadges(ratings: ratings(d),
                                    tech: [])
                             .frame(height: InfoBadges.height, alignment: .leading)
                     }
@@ -78,7 +82,7 @@ struct HeroInfo: View {
                 Text(d?.overview ?? item.description ?? "").font(.callout).lineLimit(style.overviewLines)
                     .frame(maxWidth: style.width, alignment: .leading)
             }
-            if style.parts.badges {
+            if style.parts.badges, style.stageField == nil {
                 HeroQualityBadges(item: item)
             }
         }
@@ -91,6 +95,10 @@ struct HeroInfo: View {
         .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: detailsID)
         // Task 3.1: a new profile scope (language, addon set) loads the details again.
         .task(id: "\(item.id)|\(model.scopes.current.epoch)") { await load() }
+    }
+
+    private func ratings(_ d: HeroDetails?) -> [RatingBadge] {
+        d.map { model.ratingBadges(imdbRating: $0.imdbRating, mdblist: $0.ratings) } ?? []
     }
 
     private func load() async {
@@ -132,13 +140,18 @@ private struct HeroTitle: View {
     let loaded: Bool
     let style: HeroInfoStyle
 
+    /// Stage: a logo that did not load gives the name.
+    @State private var failed: String?
+
     private var showsName: Bool {
         style.title == .text || loaded || !item.id.hasPrefix("tt") && !item.id.hasPrefix("tmdb:")
     }
 
     var body: some View {
         Group {
-            if style.title == .logo, let logo {
+            if style.title == .logo, let logo, logo != failed, let field = style.stageField {
+                StageLogo(url: logo, field: field) { failed = $0 }
+            } else if style.title == .logo, let logo, logo != failed {
                 RemoteImage(url: logo, maxPixels: 1200, fit: true)
                     .frame(maxWidth: 640, maxHeight: style.logoHeight, alignment: .bottomLeading)
             } else if showsName {
@@ -158,13 +171,14 @@ private struct HeroQualityBadges: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) private var theme
     let item: MetaPreview
+    var ratings: [RatingBadge] = []
     @State private var best: BestQuality?
     @State private var bestID: String?
 
     var body: some View {
         let shown = bestID == item.id ? best : nil
         let list = shown.map { QualityBadges.poster($0, settings: model.profile.appearance.badges.drawn(as: theme.badgeStyle)) } ?? []
-        InfoBadges(ratings: [], tech: list)
+        InfoBadges(ratings: ratings, tech: list)
             .frame(height: InfoBadges.height, alignment: .leading)
             .task(id: item.id) {
                 best = QualityBadgeCache.shared.best(for: item, model: model)

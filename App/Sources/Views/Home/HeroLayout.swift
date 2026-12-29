@@ -31,6 +31,10 @@ struct HeroLayout: View {
     /// P2 (follow-up 2): collapsed info while the focus is in the rows.
     let collapse: HeroCollapse
 
+    @Environment(\.theme) private var theme
+
+    private var stage: Bool { theme.cards.home.stage }
+
     private var shown: MetaPreview? {
         focus.inRows && followsFocus ? (focus.item ?? slides.current) : slides.current
     }
@@ -40,7 +44,8 @@ struct HeroLayout: View {
             // Diashow: alle 10 s, nur solange der Fokus nicht in den Reihen liegt; startet nach jeder Rückkehr neu.
             // Task 5.2: the index is part of the key, so a carousel step restarts the 10 s.
             .task(id: "\(focus.inRows)|\(slides.items.count)|\(slides.index)") {
-                guard !focus.inRows, slides.items.count > 1 else { return }
+                // „Stille Bühne“ stands still: only its button shows the next title.
+                guard !stage, !focus.inRows, slides.items.count > 1 else { return }
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(10))
                     guard !Task.isCancelled else { return }
@@ -91,6 +96,18 @@ struct HeroLayout: View {
 
     /// Parts, logo, gaps and width of the info for this style and state.
     private func infoStyle() -> HeroInfoStyle {
+        if stage {
+            // At rest no overview: it comes with the focus in the rows (and on the detail page).
+            var parts = HeroInfoParts.of(level)
+            let compact = collapse.collapsed
+            parts.badges = parts.meta
+            parts.overview = parts.overview && compact
+            let field = compact ? HeroMetrics.stageCompactLogo : HeroMetrics.stageLogo
+            return HeroInfoStyle(parts: parts, title: title, logoHeight: field.height,
+                                 spacing: compact ? HeroMetrics.compactSpacing : HeroMetrics.stageGap,
+                                 width: HeroMetrics.infoWidth(style), titleWidth: HeroMetrics.titleWidth(style),
+                                 overviewLines: collapse.overviewLines, joinsRatings: true, stageField: field)
+        }
         let m = HeroMetrics.infoMetrics
         let card = HeroInfoMetrics.isCard(style)
         let collapsed = collapse.collapsed

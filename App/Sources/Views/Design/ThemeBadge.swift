@@ -268,11 +268,14 @@ private struct TechBadgeBody<Label: View>: View {
 /// Meta-Zeile als reiner Text in `rowDetail` mit „ · “ („2018 · 97 min · FSK 0 · Animation“).
 struct MetaLine: View {
     let parts: [String?]
+    /// White instead of grey („Stille Bühne“).
+    var strong = false
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let text = DesignText.metaLine(parts)
         if !text.isEmpty {
-            Text(text)
+            (strong ? Text(text).foregroundStyle(theme.color.primary) : Text(text))
                 .textRole(.rowDetail)
                 .monospacedDigit()
                 .lineLimit(1)

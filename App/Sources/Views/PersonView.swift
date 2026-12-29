@@ -82,7 +82,7 @@ struct PersonView: View {
 
     @ViewBuilder private func section(_ title: String, _ items: [MetaPreview]) -> some View {
         if !items.isEmpty {
-            Text(title).textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
+            SectionHeading(title: title)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(240), spacing: Theme.Space.l), count: 6), alignment: .leading, spacing: 50) {
                 ForEach(items) { m in
                     NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))

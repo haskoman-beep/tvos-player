@@ -76,7 +76,8 @@ struct DetailView: View {
     /// Startfokus auf der Hauptaktion, nicht auf der (darüber liegenden) Beschreibung.
     /// W3-4: `pending` = the invisible target that holds the focus while a series waits for its episodes.
     /// Fix round 1: `trailer` tagged, so a focus on it is never taken for "nothing focused".
-    enum Focus: Hashable { case play, best, episode(String), overview, pending, trailer }
+    /// Stage: the round buttons beside the main one (`watchlist`, `seen`, `more`).
+    enum Focus: Hashable { case play, best, episode(String), overview, pending, trailer, watchlist, seen, more, season(Int) }
     @FocusState private var focus: Focus?
     /// Fokusziel mit Staffel (nil = Film bzw. keine Folgen) und Folgen-ID zum Hinscrollen.
     struct FocusTarget {
@@ -104,6 +105,10 @@ struct DetailView: View {
     /// Review (minor): the return from the player sets the season itself and its focus target; the season
     /// change must not scroll the row to its start over that target.
     @State private var skipRowStart = false
+    /// Stage: the episode the short head describes; set while the focus is below the buttons.
+    @State private var headEpisode: String?
+    /// Stage: top of the scroll area on screen (tab bar or sidebar).
+    @State private var scrollAreaTop: CGFloat = 157
 
     init(item: MetaPreview) {
         self.item = item
@@ -133,7 +138,7 @@ struct DetailView: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: Theme.Space.l) {
                         // Review W2: the head above the backing of `lower`, which reaches up into it.
-                        head(spec).zIndex(1)
+                        Group { if stage { stageHead } else { head(spec) } }.zIndex(1)
                         lower(spec)
                     }
                     .padding(.vertical, Theme.Space.edgeVertical)
@@ -144,9 +149,14 @@ struct DetailView: View {
                     logKinoHead(layoutSpec)
                 }
                 .onChange(of: scrollRequest) {
-                    guard let id = scrollTarget else { return }
+                    // Stage: only the row itself scrolls (`stageEpisodes`), the buttons stay in view.
+                    guard !stage, let id = scrollTarget else { return }
                     proxy.scrollTo(id)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
+                    if stage, scrollAreaHeight == 0 || headEpisode == nil, abs(y - scrollAreaTop) >= 1 { scrollAreaTop = y }
+                }
+                .onChange(of: focus) { old, f in if stage { followFocus(f, from: old, proxy) } }
             }
             // W3-4: a series (or a title of open type) waits on the invisible target for its episodes.
             .defaultFocus($focus, stages.needsQuietTarget ? .pending : movieMainFocus)
@@ -503,6 +513,7 @@ struct DetailView: View {
             RemoteLog.info("fokus", "Detail Eintritt: keine Folgen")
             return
         }
+        if stage { scrollRowToStart() }
         await applyFocus(playbackFocusTarget(), reason: "Eintritt")
         // R1 (M6): Karte kam während des Fokus-Setzens (Ziel war noch „Abspielen“).
         if choice != nil, DetailPage.lateCardTakesFocus(setting: model.profile.player.instantPlay, isSeries: isSeries,
@@ -577,17 +588,25 @@ struct DetailView: View {
     /// Fokusziel (§3.2): Film „Abspielen“; Serie die nächste ungesehene Folge nach der zuletzt gespielten
     /// (PlayerCore `EpisodeFocus`), auch in der nächsten Staffel. Die erste Folge einer Staffel trägt `.play`.
     private func playbackFocusTarget() -> FocusTarget {
-        guard isSeries, let imdb else { return FocusTarget(focus: movieMainFocus) }
+        guard isSeries, imdb != nil else { return FocusTarget(focus: movieMainFocus) }
+        guard let v = nextEpisode else { return FocusTarget() }
+        // Stage: the main button plays that episode, the focus goes there.
+        if stage { return FocusTarget(season: v.season) }
+        let first = seasonEpisodes(v.season ?? 1).first?.id
+        return FocusTarget(season: v.season, focus: v.id == first ? .play : .episode(v.id), video: v.id)
+    }
+
+    /// The next unwatched episode after the one played last (PlayerCore `EpisodeFocus`), also in the next season.
+    private var nextEpisode: MetaVideo? {
+        guard isSeries, let imdb else { return nil }
         let videos = meta?.videos ?? []
         let anchor = model.progress.latest(forItem: imdb).flatMap { p in
             p.season.flatMap { s in p.episode.map { EpisodeRef(season: s, episode: $0) } }
         }
         guard let t = EpisodeFocus.target(episodes: EpisodeRef.list(from: videos), anchor: anchor,
                                           isWatched: { model.progress.isWatched("\(imdb):\($0.season):\($0.episode)") })
-        else { return FocusTarget() }
-        let eps = videos.filter { $0.season == t.season }.sorted { ($0.episode ?? 0) < ($1.episode ?? 0) }
-        guard let v = eps.first(where: { $0.episode == t.episode }) else { return FocusTarget(season: t.season) }
-        return FocusTarget(season: t.season, focus: v.id == eps.first?.id ? .play : .episode(v.id), video: v.id)
+        else { return nil }
+        return videos.first { $0.season == t.season && $0.episode == t.episode }
     }
 
     /// Fokus setzen; die Folge liegt evtl. außerhalb des angelegten Bereichs: erst hinscrollen, dann bis zu
@@ -799,16 +818,20 @@ struct DetailView: View {
     }
 
     /// Task 5.3: a secondary button with the SF Symbol `film` (no Unicode sign).
-    private func trailerButton(_ key: String) -> some View {
-        Button {
+    @ViewBuilder private func trailerButton(_ key: String) -> some View {
+        let button = Button {
             // Doppeldruck: laufende Auflösung behalten, sonst ginge der Abbruch-Griff verloren.
             guard !trailerLoading else { return }
             trailerTask = Task { await playTrailer(key) }
         } label: {
             ThemeButtonLabel(trailerLoading ? "Trailer wird geladen …" : "Trailer", symbol: "film")
         }
-        .buttonStyle(ThemeButton(.secondary))
         .focused($focus, equals: .trailer)
+        if stage {
+            button.buttonStyle(StageButtonStyle(kind: .tall))
+        } else {
+            button.buttonStyle(ThemeButton(.secondary))
+        }
     }
 
     /// Trailer im eigenen Player: zuerst trailerio.cc (direkte Datei in Profilsprache), sonst YouTube-Adresse über Innertube;
@@ -877,6 +900,8 @@ struct DetailView: View {
         if seasons.isEmpty {
             Text("Keine Folgen gefunden.").textRole(.rowDetail)
             if overview.isEmpty && extra?.trailerYouTube == nil { FocusAnchor(kind: .back) }   // N6
+        } else if stage {
+            stageEpisodes(imdb)
         } else {
             seasonBar
             let eps = seasonEpisodes(season)
@@ -934,20 +959,22 @@ struct DetailView: View {
     private func episodeButton<L: View>(_ v: MetaVideo, imdb: String, isFirst: Bool,
                                         @ViewBuilder label: @escaping (EpisodeLabelData) -> L) -> some View {
         Button { openEpisode(v, imdb: imdb) } label: { label(episodeData(v, imdb: imdb)) }
-            .focused($focus, equals: isFirst ? .play : .episode(v.id))
+            .focused($focus, equals: isFirst && !stage ? .play : .episode(v.id))
             .id(v.id)
     }
 
-    private func openEpisode(_ v: MetaVideo, imdb: String) {
+    private func openEpisode(_ v: MetaVideo, imdb: String, resumeLastSource: Bool = false) {
         let e = v.episode ?? 0
+        let season = v.season ?? season
         markOpenedPlayback()
         let list = EpisodeRef.list(from: meta?.videos ?? [], includeSpecials: EpisodeRef.includesSpecials(playingSeason: season))
         navigate(.streams(PlayRequest(type: "series", id: "\(imdb):\(season):\(e)", title: EpisodeTitle.text(name: item.name, season: season, episode: e),
-                                      item: progressItem(imdb), season: season, episode: e, episodes: list)))
+                                      item: progressItem(imdb), season: season, episode: e, episodes: list,
+                                      resumeLastSource: resumeLastSource)))
     }
 
     private func episodeData(_ v: MetaVideo, imdb: String) -> EpisodeLabelData {
-        let key = "\(imdb):\(season):\(v.episode ?? 0)"
+        let key = "\(imdb):\(v.season ?? season):\(v.episode ?? 0)"
         let watched = model.progress.isWatched(key)
         let entry = model.progress.entries[key]
         let started = !watched && (entry?.position ?? 0) >= 60
@@ -1145,6 +1172,261 @@ struct DetailView: View {
         }
     }
 
+    // MARK: „Stille Bühne“
+
+    /// The stage head replaces the layout „links“ with „Titel oben: Logo“; the other choices keep their own head.
+    private var stage: Bool {
+        theme.stage && theme.detail.layout == .links && model.profile.detailExtras.titleArt == .logo
+    }
+
+    /// Fills the screen down to the button row (bottom edge at 840), so the parts keep their place while they load.
+    private var stageHeadHeight: CGFloat { max(520, 840 - scrollAreaTop - Theme.Space.edgeVertical) }
+
+    private var stageHead: some View {
+        let next = nextEpisode
+        let started = next.flatMap { v in imdb.flatMap { model.progress.latest(forItem: $0) }.map { _ in v } }
+        let short = headEpisode.flatMap { id in meta?.videos?.first { $0.id == id } }
+        return VStack(alignment: .leading, spacing: 0) {
+            Group {
+                stageTitle(CGSize(width: 680, height: 170))
+                stageInfo(started).padding(.top, 32)
+            }
+            .opacity(short == nil ? 1 : 0)
+            HStack(alignment: .top, spacing: StageMetrics.gap) { stageActions(next, started: started != nil) }
+                .padding(.top, 40)
+                .focusSection()
+                // Down from the menu bar: the main button, not the round one that lies below the tab.
+                .defaultFocus($focus, .play, priority: .userInitiated)
+                // Not fully clear: the focus engine skips a transparent button.
+                .opacity(short == nil ? 1 : WholeCards.hidden)
+        }
+        .frame(maxWidth: .infinity, minHeight: stageHeadHeight, alignment: .bottomLeading)
+        .overlay(alignment: .bottomLeading) {
+            if let short { stageShortHead(short).transition(.opacity) }
+        }
+        .animation(theme.motion.gated(.easeInOut(duration: 0.25)), value: short?.id)
+        .id("stage.head")
+        .padding(.leading, contentLeading)
+        .padding(.trailing, Theme.Space.edge)
+    }
+
+    @ViewBuilder private func stageTitle(_ field: CGSize) -> some View {
+        let logo = imagesSettled ? meta?.logo : nil
+        Group {
+            if let logo, logo != failedLogo {
+                StageLogo(url: logo, field: field) { failedLogo = $0 }.accessibilityLabel(item.name)
+            } else {
+                Text(item.name).textRole(.display).lineLimit(2).minimumScaleFactor(0.5)
+                    .frame(width: field.width, height: field.height, alignment: .bottomLeading)
+            }
+        }
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Meta line and badges, then the description; a started series shows where it goes on instead.
+    @ViewBuilder private func stageInfo(_ next: MetaVideo?) -> some View {
+        let width = CGFloat(layoutSpec.infoWidth)
+        let badges = DetailBadges(ratings: model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings), tech: techBadges,
+                                  ratingStyle: theme.detail.ratingStyle,
+                                  expectsRatingTiles: !(model.profile.apiKeys["mdblist"] ?? "").isEmpty)
+        VStack(alignment: .leading, spacing: 16) {
+            MetaLine(parts: [meta?.releaseInfo ?? item.releaseInfo, HeroInfo.runtimeText(meta?.runtime),
+                             certification ?? ratings?.certification, meta?.genres?.prefix(2).joined(separator: ", ")], strong: true)
+            badges
+            if let next, let imdb {
+                let data = episodeData(next, imdb: imdb)
+                Text("S\(next.season ?? 1) F\(data.number) · \(data.title)").font(theme.type.stage(34, .semibold)).lineLimit(1)
+                    .frame(maxWidth: width, alignment: .leading)
+                stageText(data.overview ?? overview, lines: 2, width: width)
+            } else {
+                stageText(overview, lines: min(4, DetailLook.descriptionLineLimit(theme.detail.descriptionLines, layout: .links)),
+                          width: width)
+            }
+            if let p = stageProgress(next) {
+                HStack(spacing: Theme.Space.m) {
+                    StageBar(fraction: p.fraction).frame(width: 300)
+                    if let rest = p.rest { Text(rest).font(theme.type.stage(29, .regular)).monospacedDigit() }
+                }
+            }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func stageText(_ text: String, lines: Int, width: CGFloat) -> some View {
+        Text(text).font(theme.type.stage(29, .regular)).lineLimit(lines, reservesSpace: true)
+            .frame(maxWidth: width, alignment: .leading)
+    }
+
+    private func stageProgress(_ next: MetaVideo?) -> (fraction: Double, rest: String?)? {
+        guard let imdb else { return nil }
+        let key = next.map { "\(imdb):\($0.season ?? 1):\($0.episode ?? 0)" } ?? imdb
+        guard !isSeries || next != nil, !model.progress.isWatched(key), let e = model.progress.entries[key],
+              e.position >= 60 else { return nil }
+        return (e.fraction, StagePage.remaining(e.duration - e.position))
+    }
+
+    /// Main capsule, watchlist, trailer, watched (films) and „Mehr“.
+    @ViewBuilder private func stageActions(_ next: MetaVideo?, started: Bool) -> some View {
+        if stages.id == .missing {
+            Text(idMiss.pageText).textRole(.rowDetail)
+            FocusAnchor(kind: .back)
+        } else if isSeries, next == nil {
+            Color.clear.frame(width: 1, height: StageMetrics.height)
+        } else if isSeries || stages.moviePlay != .none {
+            let resume = isSeries ? nil : imdb.flatMap { model.progress.resumePosition(for: $0) }
+            if !isSeries, let imdb { bestChoiceCard(imdb, resume: resume) }
+            Button {
+                if let next, let imdb { openEpisode(next, imdb: imdb, resumeLastSource: started) } else { pressPlay() }
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "play.fill").imageScale(.small)
+                    Text(next.map { "\(started ? "Weiter" : "Abspielen") · S\($0.season ?? 1) F\($0.episode ?? 0)" }
+                         ?? (resume == nil ? "Abspielen" : "Weiter"))
+                }
+            }
+            .buttonStyle(StageButtonStyle(kind: .main))
+            .focused($focus, equals: .play)
+            StageWatchlistButton(item: item).focused($focus, equals: .watchlist)
+            if stages.showsExtras, let k = extra?.trailerYouTube { trailerButton(k) }
+            if !isSeries { StageSeenButton(item: item).focused($focus, equals: .seen) }
+            stageMore(next)
+        }
+        if stages.needsQuietTarget {
+            Color.clear.frame(width: 1, height: 1).quietFocusTarget().focused($focus, equals: .pending)
+        }
+    }
+
+    private func stageMore(_ next: MetaVideo?) -> some View {
+        Menu {
+            if let imdb {
+                Button {
+                    if let next { openEpisode(next, imdb: imdb) } else {
+                        markOpenedPlayback()
+                        navigate(.streams(model.moviePlayRequest(item, imdb: imdb, meta: meta, resumeLastSource: false)))
+                    }
+                } label: { Label("Quelle wählen", systemImage: "list.bullet") }
+            }
+            if !overview.isEmpty {
+                Button { showFullText = true } label: { Label("Ganze Beschreibung", systemImage: "text.alignleft") }
+            }
+            if isSeries {
+                let seen = model.tileMenu(for: item, inContinueRow: false).contains(.markUnwatched)
+                Button { Task { await model.perform(seen ? .markUnwatched : .markWatched, on: item) } } label: {
+                    Label(seen ? "Ganze Serie als ungesehen markieren" : "Ganze Serie als gesehen markieren",
+                          systemImage: seen ? "eye.slash" : "eye")
+                }
+            }
+        } label: {
+            Label("Mehr", systemImage: "ellipsis")
+        }
+        .menuStyle(.button)
+        .buttonStyle(StageButtonStyle(kind: .circle, name: "Mehr"))
+        .accessibilityLabel("Mehr")
+        .focused($focus, equals: .more)
+    }
+
+    /// While the focus is in the episodes: small logo and what the focused episode is about.
+    private func stageShortHead(_ v: MetaVideo) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            stageTitle(CGSize(width: 360, height: 80))
+            Text("S\(v.season ?? 1) F\(v.episode ?? 0) · \(v.name ?? v.title ?? "Folge")")
+                .font(theme.type.stage(34, .semibold)).lineLimit(1).padding(.top, 24)
+            stageText(v.overview ?? "", lines: 2, width: CGFloat(layoutSpec.infoWidth)).padding(.top, 10)
+        }
+        .foregroundStyle(.white)
+        .accessibilityHidden(true)
+    }
+
+    private func stageEpisodes(_ imdb: String) -> some View {
+        let eps = seasonEpisodes(season)
+        let seen = eps.filter { model.progress.isWatched("\(imdb):\(season):\($0.episode ?? 0)") }.count
+        return VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 60) {
+                    ForEach(seasons, id: \.self) { s in
+                        Button("Staffel \(s)") { season = s }
+                            .buttonStyle(StageTabStyle(selected: s == season))
+                            .focused($focus, equals: .season(s))
+                            .accessibilityAddTraits(s == season ? .isSelected : [])
+                            .hiddenOutsideRow()
+                    }
+                    Text("\(seen) von \(eps.count) gesehen").font(theme.type.stage(29, .regular)).monospacedDigit()
+                        .foregroundStyle(.white).hiddenOutsideRow()
+                }
+                .padding(.top, 22).padding(.bottom, 4)
+            }
+            .scrollClipDisabled()
+            .focusRow()
+            .defaultFocus($focus, .season(season), priority: .userInitiated)
+            .id("stage.seasons")
+            if episodesAsRow {
+                ScrollViewReader { row in
+                    WholeCardRow(alignment: .top, gap: CardLayout.stageGap, padding: 36, lift: CardLayout.stageGap) {
+                        ForEach(eps) { v in
+                            let data = episodeData(v, imdb: imdb)
+                            VStack(alignment: .leading, spacing: 16) {
+                                Button { openEpisode(v, imdb: imdb) } label: { StageEpisodeStill(data: data) }
+                                    .buttonStyle(.card)
+                                    .focused($focus, equals: .episode(v.id))
+                                    .accessibilityLabel(data.heading)
+                                    .accessibilityValue(data.watched ? "Gesehen" : "")
+                                StageEpisodeCaption(title: data.heading, detail: [v.runtime, v.released.map(ISODate.germanDay)],
+                                                    lowered: focus == .episode(v.id))
+                            }
+                            .frame(width: StageMetrics.episode.width, alignment: .leading)
+                            .wholeCard()
+                            .id(v.id)
+                        }
+                    }
+                    // Four whole pictures: the row ends at the safe area, like the home rows.
+                    .padding(.trailing, -Theme.Space.edge)
+                    // Down from the buttons: the episode that comes next; back into the row: the one left.
+                    .defaultFocus($focus, rowEntry(eps), priority: .userInitiated)
+                    .onChange(of: scrollRequest, initial: true) {
+                        if let id = scrollTarget { row.scrollTo(id, anchor: .leading) }
+                    }
+                }
+            } else {
+                episodeList(eps, imdb: imdb).padding(.top, Theme.Space.l)
+            }
+        }
+    }
+
+    private func rowEntry(_ eps: [MetaVideo]) -> Focus? {
+        let id = [headEpisode, nextEpisode?.id].compactMap { $0 }.first { id in eps.contains { $0.id == id } }
+        return (id ?? eps.first?.id).map { .episode($0) }
+    }
+
+    /// Into the episodes: the short head, and the season line moves up so the row stands whole on screen. Back on the
+    /// buttons: the page's top again, with the menu bar.
+    private func followFocus(_ f: Focus?, from old: Focus?, _ proxy: ScrollViewProxy) {
+        let slide = theme.motion.gated(.easeInOut(duration: 0.3))
+        switch f {
+        case .episode(let id):
+            headEpisode = id
+            if case .episode = old { return }   // along the row: the page stands
+            showSeasons(proxy, slide)
+        case .season where headEpisode != nil:
+            showSeasons(proxy, slide)
+        case .play, .best, .trailer, .watchlist, .seen, .more:
+            headEpisode = nil
+            DispatchQueue.main.async { withAnimation(slide) { proxy.scrollTo("stage.head", anchor: .bottom) } }
+        default: break
+        }
+    }
+
+    private func showSeasons(_ proxy: ScrollViewProxy, _ slide: Animation?) {
+        guard scrollAreaHeight > 0 else { return }
+        DispatchQueue.main.async {
+            withAnimation(slide) {
+                proxy.scrollTo("stage.seasons", anchor: UnitPoint(x: 0, y: Self.seasonsTop / scrollAreaHeight))
+            }
+        }
+    }
+
+    /// Season line below the top of the scroll area while the focus is in the episodes.
+    private static let seasonsTop: CGFloat = 300
+
     /// Episodes, trailer note and the TMDB extras below the head, on a backing in the background tone so text
     /// stays readable over any picture.
     @ViewBuilder private func lower(_ spec: DetailLayoutSpec) -> some View {
@@ -1158,6 +1440,8 @@ struct DetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, contentLeading)
         .padding(.trailing, Theme.Space.edge)
+        // Stage: room for the name of a focused round button.
+        .padding(.top, stage && !stages.showsEpisodes ? 44 : 0)
         .background(alignment: .top) { if hasLower { DetailLowerBacking() } }
     }
 

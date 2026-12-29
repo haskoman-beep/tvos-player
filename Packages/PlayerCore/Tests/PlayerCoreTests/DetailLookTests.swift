@@ -146,8 +146,8 @@ import Testing
 
 @Test func detailExtraRowsReadAndWriteTheProfileField() {
     var p = Profile(name: "X")
-    #expect(LookOptionCatalog.extras.map(\.key) == ["episodes", "titleArt"])
-    #expect(LookOptionCatalog.rows.count == LookOptionCatalog.all.count + 2)
+    #expect(LookOptionCatalog.extras.map(\.key) == ["episodes", "titleArt", "pageStyle"])
+    #expect(LookOptionCatalog.rows.count == LookOptionCatalog.all.count + 3)
     #expect(LookOptionCatalog.all.count == 35)
     #expect(p.lookRawValue("episodes") == "reihe")
     #expect(p.lookRawValue("titleArt") == "logo")
@@ -254,4 +254,18 @@ import Testing
     let (unknown, _) = try decode("liste")
     #expect(unknown.overrides.detail.sourceList == nil)
     #expect(unknown.resolved().detail.sourceList == .klassisch)
+}
+
+@Test func pageStyleIsClassicUntilChosenAndSurvivesSaving() throws {
+    let old = #"{"id":"00000000-0000-0000-0000-000000000001","name":"X","detailExtras":{"episodes":"liste"}}"#
+    var p = try JSONDecoder().decode(Profile.self, from: Data(old.utf8))
+    #expect(p.detailExtras == LookDetailExtras(episodes: .liste))
+    let look = p.look
+    p.setLook("pageStyle", to: "buehne")
+    #expect(p.look == look)
+    #expect(p.isLookOverridden("pageStyle"))
+    let q = try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(p))
+    #expect(q.detailExtras == LookDetailExtras(episodes: .liste, pageStyle: .buehne))
+    p.setLook("pageStyle", to: nil)
+    #expect(p.detailExtras.pageStyle == .klassisch)
 }

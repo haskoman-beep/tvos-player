@@ -10,19 +10,26 @@ public enum LookEpisodes: String, LookOption { case reihe, liste }
 /// „Titel oben“: the title logo replaces the poster (default), or always the poster (today).
 public enum LookTitleArt: String, LookOption { case logo, poster }
 
-/// Task 5.3: the two detail options of the user's device test (23.11.) that the configurator does not have. Ruling
+/// „Seitenlook“: today's pages (default), or „Stille Bühne“: capsule and round buttons everywhere; on the home page
+/// (full-screen hero) and the detail page (layout „links“) a low stage with a large title logo and free cards.
+public enum LookPageStyle: String, LookOption { case klassisch, buehne }
+
+/// The options outside the configurator. Task 5.3: the two detail options of the user's device test (23.11.) that the configurator does not have. Ruling
 /// 24.11.: they belong to the profile (`Profile.detailExtras`), outside `LookValues`, so `export.json`, the preset
 /// "Mein Look" and the import stay unchanged. Missing in older profiles → defaults; an unknown value falls back
 /// alone and is noted. Written only when it differs from the defaults (an untouched profile keeps its bytes).
+/// `pageStyle` („Seitenlook“) joined them later for the same reason.
 public struct LookDetailExtras: Codable, Sendable, Hashable {
     public var episodes: LookEpisodes
     public var titleArt: LookTitleArt
+    public var pageStyle: LookPageStyle
 
-    public init(episodes: LookEpisodes = .reihe, titleArt: LookTitleArt = .logo) {
-        self.episodes = episodes; self.titleArt = titleArt
+    public init(episodes: LookEpisodes = .reihe, titleArt: LookTitleArt = .logo,
+                pageStyle: LookPageStyle = .klassisch) {
+        self.episodes = episodes; self.titleArt = titleArt; self.pageStyle = pageStyle
     }
 
-    enum CodingKeys: String, CodingKey { case episodes, titleArt }
+    enum CodingKeys: String, CodingKey { case episodes, titleArt, pageStyle }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -30,13 +37,15 @@ public struct LookDetailExtras: Codable, Sendable, Hashable {
         let d = LookDetailExtras()
         episodes = c.decodeLenient(LookEpisodes.self, forKey: .episodes, default: d.episodes, report: r)
         titleArt = c.decodeLenient(LookTitleArt.self, forKey: .titleArt, default: d.titleArt, report: r)
+        pageStyle = c.decodeLenient(LookPageStyle.self, forKey: .pageStyle, default: d.pageStyle, report: r)
     }
 
-    /// Raw value of a row key (`episodes`, `titleArt`), `nil` for other keys.
+    /// Raw value of a row key (`episodes`, `titleArt`, `pageStyle`), `nil` for other keys.
     public func rawValue(_ key: String) -> String? {
         switch key {
         case "episodes": episodes.rawValue
         case "titleArt": titleArt.rawValue
+        case "pageStyle": pageStyle.rawValue
         default: nil
         }
     }
@@ -52,6 +61,9 @@ public struct LookDetailExtras: Codable, Sendable, Hashable {
         case "titleArt":
             guard let v = raw.map({ LookTitleArt(rawValue: $0) }) ?? d.titleArt else { return false }
             titleArt = v
+        case "pageStyle":
+            guard let v = raw.map({ LookPageStyle(rawValue: $0) }) ?? d.pageStyle else { return false }
+            pageStyle = v
         default:
             return false
         }

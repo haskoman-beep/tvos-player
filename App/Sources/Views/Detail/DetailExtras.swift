@@ -35,7 +35,7 @@ struct DetailExtras: View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
             // Task 5.3: `detail.cast` (circles, cards, one text line or off; `CastRow`).
             if !info.cast.isEmpty, theme.detail.cast != .aus {
-                Text("Besetzung").textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
+                SectionHeading(title: "Besetzung")
                 CastRow(cast: info.cast, style: theme.detail.cast)
                     .frame(maxWidth: castWidth, alignment: .leading)
                     // Layout „zentriert“: the narrow row can be entered from the whole page width.
@@ -43,12 +43,12 @@ struct DetailExtras: View {
                     .focusSection()
             }
             if !info.studioLogos.isEmpty {
-                Text(isSeries ? "Sender & Studios" : "Studios").textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
+                SectionHeading(title: isSeries ? "Sender & Studios" : "Studios")
                 // Build 7: focusable plates → studio page; the log line comes after the logo lookups.
                 StudioRow(studios: info.studioLogos, titleID: info.tmdbID, fromSeries: isSeries)
             }
             if !info.recommendations.isEmpty {
-                Text("Ähnliche Titel").textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
+                SectionHeading(title: "Ähnliche Titel")
                 // Wave F-k: same room for the card lift as the home rows (poster at factor 1), at least 44.
                 WholeCardRow(gap: 40, padding: similarPadding) {
                     ForEach(info.recommendations) { m in
@@ -69,7 +69,7 @@ struct DetailExtras: View {
             }
             let rows = aboutRows
             if !rows.isEmpty {
-                Text("Über").textRole(.sectionTitle).accessibilityAddTraits(.isHeader)
+                SectionHeading(title: "Über")
                 Button {} label: {
                     Grid(alignment: .leading, horizontalSpacing: 40, verticalSpacing: 14) {
                         ForEach(rows, id: \.0) { r in

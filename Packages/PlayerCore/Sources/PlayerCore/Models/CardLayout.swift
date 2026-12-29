@@ -61,6 +61,31 @@ public enum CardLayout {
         }
     }
 
+    /// Card ↔ card gap of „Stille Bühne“: exactly six posters or four landscape cards between the edges.
+    public static let stageGap: CGFloat = 32
+
+    /// Size factor of a tile of `kind` on this home. „Stille Bühne“ at „gross“: posters 253 × 380 (six in a row),
+    /// landscape cards 396 × 223 (four in a row); the other sizes keep their ratio to it.
+    public static func scale(_ kind: TileKind, home: LookHome) -> CGFloat {
+        let f = factor(home.cardSize)
+        guard home.stage else { return f }
+        return f / factor(.gross) * (kind == .landscape ? 0.9 : 380.0 / 360)
+    }
+
+    /// Picture size of a tile of `kind` on this home.
+    public static func tileSize(_ kind: TileKind, home: LookHome) -> CGSize {
+        guard home.stage, kind != .hero else { return tileSize(kind, size: home.cardSize) }
+        let s = PosterSize.tileSize(kind, scale: scale(kind, home: home))
+        return CGSize(width: s.width.rounded(), height: s.height.rounded())
+    }
+
+    /// Tallest tile among `kinds` (`posterExtra`: quality strip below a poster), as this home draws them.
+    public static func tallest(_ kinds: [TileKind], home: LookHome, posterExtra: CGFloat) -> CGFloat {
+        Set(kinds).reduce(0) { h, k in
+            max(h, FocusHeadroom.tallest([k], cardScale: scale(k, home: home), posterExtra: posterExtra))
+        }
+    }
+
     /// Rows whose cards get the title strip below (`cardTitles`): film and series cards. Top 10 shows its rank,
     /// hero, logo and collection tiles carry their name in the picture.
     public static func showsTitleStrip(style: RowStyle) -> Bool { style == .poster || style == .landscape }
@@ -79,6 +104,11 @@ public enum CardLayout {
 
     /// Row ↔ row gap of `rowSpacing` (36 / 48 / 64).
     public static func rowGap(_ s: LookRowSpacing) -> CGFloat { LookMetrics.rowSpacing(s).row }
+
+    /// Row ↔ row gap of this home; on the stage 36 less, so the next row shows below the focused one.
+    public static func rowGap(_ home: LookHome) -> CGFloat {
+        rowGap(home.rowSpacing) - (home.stage ? LookMetrics.rowSpacing(.eng).row : 0)
+    }
 
     // MARK: Whole home (review I1: hero collapse, list bands)
 
@@ -133,7 +163,7 @@ public enum CardLayout {
     /// height of the title font, `showsTitles`: the row has title strips at all (`showsTitleStrip`).
     public static func row(kind: TileKind, home: LookHome, badgeBand: CGFloat, titleLine: CGFloat,
                            showsTitles: Bool = true) -> CardRowGeometry {
-        let tile = tileSize(kind, size: home.cardSize)
+        let tile = tileSize(kind, home: home)
         let below = kind == .poster ? max(0, badgeBand) : 0
         let titled = showsTitles && home.cardTitles != .aus && (kind == .poster || kind == .landscape)
         let strip: CGFloat = titled ? titleGap + max(0, titleLine).rounded(.up) : 0
@@ -142,7 +172,7 @@ public enum CardLayout {
         let card = tile.height + below
         let pad = FocusHeadroom.rowPadding(height: card, scale: lift.scale, shadow: lift.reach, minimum: 32 * f)
         let shift = FocusHeadroom.perSide(height: card, scale: lift.scale, shadow: 0)
-        let gap: CGFloat = kind == .hero ? 20 * f
+        let gap: CGFloat = home.stage && kind != .hero ? stageGap : kind == .hero ? 20 * f
             : FocusHeadroom.tileSpacing(width: tile.width, scale: lift.scale, clearance: lift.side,
                                         minimum: LookMetrics.rowSpacing(home.rowSpacing).card)
         return CardRowGeometry(kind: kind, tile: tile, below: below, titleStrip: strip, titleShift: shift,

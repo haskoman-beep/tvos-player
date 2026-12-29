@@ -53,8 +53,8 @@ public struct LookOptionEntry: Sendable, Hashable, Identifiable {
 public enum LookOptionCatalog {
     public static let all: [LookOptionEntry] = makeAll()
 
-    /// Task 5.3 (ruling 24.11.): the two detail rows outside the configurator (`Profile.detailExtras`), in their
-    /// own group after „Quellenliste“. Not part of `all` (the 35 configurator options, export and import).
+    /// Task 5.3 (ruling 24.11.): the rows outside the configurator (`Profile.detailExtras`), in their
+    /// own groups after „Quellenliste“. Not part of `all` (the 35 configurator options, export and import).
     public static let extras: [LookOptionEntry] = [
         LookOptionEntry(area: .detail, group: "Folgen und Titel", key: "episodes", label: "Folgen",
                         help: "Reihe zeigt die Folgen nebeneinander mit Bild und beginnt bei der ersten ungesehenen. "
@@ -66,6 +66,12 @@ public enum LookOptionCatalog {
                             + "Poster zeigt immer das Poster.",
                         choices: [LookChoice(raw: "logo", label: "Logo"), LookChoice(raw: "poster", label: "Poster")],
                         availableFrom: .b5b),
+        LookOptionEntry(area: .global, group: "Seiten", key: "pageStyle", label: "Seitenlook",
+                        help: "Stille Bühne zeigt ein großes Logo, runde Knöpfe und freie Karten; „Weiterschauen“ steht quer. "
+                            + "Kartentitel entfallen dort. Startseite nur mit Hero-Stil Vollbild, Detailseite nur mit Layout Links.",
+                        choices: [LookChoice(raw: "klassisch", label: "Klassisch"),
+                                  LookChoice(raw: "buehne", label: "Stille Bühne")],
+                        availableFrom: .b4),
     ]
 
     /// All rows of Einstellungen › Aussehen: the 35 configurator options plus `extras`.

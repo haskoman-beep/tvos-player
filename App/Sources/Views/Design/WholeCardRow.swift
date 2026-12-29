@@ -10,12 +10,14 @@ struct WholeCardRow<Cards: View>: View {
     let gap: CGFloat
     /// Room above and below for the lifted card.
     let padding: CGFloat
+    /// Growth of the focused card past its edge when the button style reports it (`.card`).
+    var lift: CGFloat = 0
     @ViewBuilder let cards: Cards
     @State private var width: CGFloat = 0
     @State private var cardWidth: CGFloat = 0
 
     var body: some View {
-        let whole = WholeCards(width: Double(cardWidth), gap: Double(gap))
+        let whole = WholeCards(width: Double(cardWidth), gap: Double(gap), lift: Double(lift))
         ScrollView(.horizontal) {
             LazyHStack(alignment: alignment, spacing: gap) { cards }
                 .padding(.vertical, padding)

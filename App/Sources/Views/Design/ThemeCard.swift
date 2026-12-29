@@ -223,9 +223,11 @@ struct RowHeading: View {
     let title: String
     let size: LookRowTitle
     @Environment(\.theme) private var theme
+    private var stage: Bool { theme.cards.home.stage && size == .standard }
 
     var body: some View {
-        Text(title).font(RowHeading.font(size, theme.type)).tracking(RowHeading.tracking(size, theme.type))
+        Text(title).font(stage ? theme.type.stage(34, .semibold) : RowHeading.font(size, theme.type))
+            .tracking(stage ? 0 : RowHeading.tracking(size, theme.type))
             .foregroundStyle(theme.color.primary)
             .lineLimit(1).accessibilityAddTraits(.isHeader)
     }

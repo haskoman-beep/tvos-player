@@ -72,6 +72,40 @@ struct EpisodeCardLabel: View {
     }
 }
 
+/// „Stille Bühne“: the free picture of an episode with the watched mark and the progress in it.
+struct StageEpisodeStill: View {
+    let data: EpisodeLabelData
+
+    var body: some View {
+        let size = StageMetrics.episode
+        RemoteImage(url: data.thumbnail, maxPixels: 800, blur: data.spoiler ? SpoilerStill.blurRadius : 0)
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .spoilerMark(data.spoiler)
+            .overlay { if data.watched { WatchedMark() } }
+            .overlay(alignment: .bottom) { if let p = data.progress { StageBar(fraction: p).padding(16) } }
+    }
+}
+
+/// Number, title, runtime and date under a picture; moves down with the lifted picture.
+struct StageEpisodeCaption: View {
+    let title: String
+    let detail: [String?]
+    let lowered: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let line = DesignText.metaLine(detail)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(theme.type.stage(29, .semibold)).foregroundStyle(.white).lineLimit(1)
+            Text(line.isEmpty ? " " : line).font(theme.type.stage(29, .regular)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+        }
+        .offset(y: lowered ? 14 : 0)
+        .animation(theme.motion.focusAnimation, value: lowered)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Task 5.3 (`episodes = liste`): today's list row (still left, title with mark or progress, two lines of text).
 struct EpisodeListLabel: View {
     let data: EpisodeLabelData

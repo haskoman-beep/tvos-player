@@ -289,6 +289,13 @@ enum HeroMetrics {
     }()
     /// Top padding of the hero list content above the button row (`HomeView.heroHome`).
     static let listPadding: CGFloat = 24
+    /// „Stille Bühne“ (page coordinates, the page starts at 157): logo field and its top at rest, list top at rest
+    /// (button at 572 on screen), gap logo ↔ meta line, logo field while the focus is in the rows.
+    static let stageLogo = CGSize(width: 640, height: 170)
+    static let stageLogoTop: CGFloat = 143
+    static let stageListTop: CGFloat = 379
+    static let stageGap: CGFloat = 32
+    static let stageCompactLogo = CGSize(width: 480, height: 72)
     /// Longest backdrop crossfade (today's 0.6 s; `motion.backdrop` standard is 0.7). The P3 prefetch rest (1 s)
     /// starts after the backdrop rest (b5r: `BackdropRest`, at least 800 ms) plus this fade.
     static let backdropFade: Double = Double(BackdropRest.fadeMilliseconds) / 1000
@@ -623,36 +630,54 @@ struct HeroButtons: View {
     /// Review N4: the running claim of a hero focus request (re-asserts „Abspielen“ for a short while).
     @State private var heroClaim: Task<Void, Never>?
 
-    enum Field: Hashable { case play, details }
+    enum Field: Hashable { case play, watchlist, details, next }
 
-    var body: some View {
-        HStack(spacing: Theme.Space.l) {
+    private var stage: Bool { theme.cards.home.stage }
+
+    @ViewBuilder private var buttons: some View {
+        if stage { stageButtons } else { classicButtons }
+    }
+
+    /// „Stille Bühne“: the main capsule says where it goes on; watchlist, details and the next title beside it.
+    private var stageButtons: some View {
+        HStack(spacing: StageMetrics.gap) {
             Button { slides.phase == .failed ? retryHero() : play() } label: {
-                // Task 4.1a (F-A-4): failed hero source → the play button is the status tile "erneut laden".
-                if slides.phase == .failed {
-                    Label("Erneut laden", systemImage: "arrow.clockwise")
-                } else {
-                    Label(starting ? "Wird geladen …" : "Abspielen", systemImage: "play.fill")
+                HStack(spacing: 14) {
+                    Image(systemName: slides.phase == .failed ? "arrow.clockwise" : "play.fill").imageScale(.small)
+                    Text(slides.phase == .failed ? "Erneut laden" : starting ? "Wird geladen …" : playLabel)
                 }
             }
+            .buttonStyle(StageButtonStyle(kind: .main))
             .focused($field, equals: .play)
-            .buttonStyle(ThemeActionButtonStyle())
-            Button { if let m = slides.current { navigate(.detail(m)) } } label: {
-                Label("Details", systemImage: "info.circle")
+            if let m = slides.current {
+                StageWatchlistButton(item: m).focused($field, equals: .watchlist)
+                Button { navigate(.detail(m)) } label: { Label("Details", systemImage: "info.circle") }
+                    .buttonStyle(StageButtonStyle(kind: .circle, name: "Details"))
+                    .focused($field, equals: .details)
             }
-            .focused($field, equals: .details)
-            .buttonStyle(ThemeActionButtonStyle())
-            Spacer(minLength: Theme.Space.xl)
             if slides.items.count > 1 {
-                HStack(spacing: Theme.Space.s) {
-                    ForEach(slides.items.indices, id: \.self) { i in
-                        Circle().fill(.white.opacity(i == slides.index ? 1 : 0.35))
-                            .frame(width: 12, height: 12)
+                Button { slides.advance() } label: {
+                    HStack(spacing: 14) {
+                        Text("\(slides.index + 1) von \(slides.items.count)").monospacedDigit()
+                        Image(systemName: "chevron.right").imageScale(.small)
                     }
                 }
-                .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: slides.index)
+                .buttonStyle(StageButtonStyle(kind: .tall))
+                .focused($field, equals: .next)
+                .accessibilityLabel("Nächster Titel, \(slides.index + 1) von \(slides.items.count)")
+                .padding(.leading, StageMetrics.gap)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.bottom, StageMetrics.nameRoom - Theme.Space.s)
+    }
+
+    private var playLabel: String {
+        StagePage.playLabel(slides.current.flatMap { model.progress.cardState(itemID: $0.id) })
+    }
+
+    var body: some View {
+        buttons
         .padding(.leading, leading)
         .padding(.trailing, Theme.Space.edge)
         .padding(.vertical, Theme.Space.s)
@@ -681,6 +706,36 @@ struct HeroButtons: View {
         .task { await claimLaunchFocus() }
     }
 
+    private var classicButtons: some View {
+        HStack(spacing: Theme.Space.l) {
+            Button { slides.phase == .failed ? retryHero() : play() } label: {
+                // Task 4.1a (F-A-4): failed hero source → the play button is the status tile "erneut laden".
+                if slides.phase == .failed {
+                    Label("Erneut laden", systemImage: "arrow.clockwise")
+                } else {
+                    Label(starting ? "Wird geladen …" : "Abspielen", systemImage: "play.fill")
+                }
+            }
+            .focused($field, equals: .play)
+            .buttonStyle(ThemeActionButtonStyle())
+            Button { if let m = slides.current { navigate(.detail(m)) } } label: {
+                Label("Details", systemImage: "info.circle")
+            }
+            .focused($field, equals: .details)
+            .buttonStyle(ThemeActionButtonStyle())
+            Spacer(minLength: Theme.Space.xl)
+            if slides.items.count > 1 {
+                HStack(spacing: Theme.Space.s) {
+                    ForEach(slides.items.indices, id: \.self) { i in
+                        Circle().fill(.white.opacity(i == slides.index ? 1 : 0.35))
+                            .frame(width: 12, height: 12)
+                    }
+                }
+                .animation(theme.motion.gated(.easeInOut(duration: 0.3)), value: slides.index)
+            }
+        }
+    }
+
     /// Kaltstart: „Abspielen“ holt sich den ersten Fokus selbst (siehe `LaunchFocus`). Verliert es ihn, bevor er
     /// 300 ms gehalten hat, war das die Seitenleiste → zurückholen. Der Anspruch endet nur, wenn „Abspielen“ den Fokus
     /// 300 ms hält, der Fokus in den Reihen war oder das Startfenster vorbei ist. Ein Wegdrücken danach ist gewollt:
@@ -705,7 +760,7 @@ struct HeroButtons: View {
                 if ContinuousClock.now - since >= LaunchFocus.hold {
                     LaunchFocus.finish("Abspielen hält den Fokus", way: "hero", usableAt: since); return
                 }
-            case .details:
+            case .details, .watchlist, .next:
                 heldSince = nil
             }
             try? await Task.sleep(for: .milliseconds(100))

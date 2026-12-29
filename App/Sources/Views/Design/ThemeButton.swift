@@ -58,6 +58,14 @@ private struct ThemeButtonBody: View {
     }
 
     var body: some View {
+        if theme.stage {
+            StageSurface(kind: .capsule, name: nil, strong: selected, pressed: configuration.isPressed) { configuration.label }
+        } else {
+            classic
+        }
+    }
+
+    @ViewBuilder private var classic: some View {
         let shadow = theme.elevation.focus
         configuration.label
             .font(theme.type.font(.rowTitleEmphasis))

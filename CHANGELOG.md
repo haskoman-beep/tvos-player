@@ -20,6 +20,13 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
 <!-- Build 1 of the improvement plan (maintainers): CI runs the PlayerCore tests before every build; profile decoding never fails on a single value; fixed measuring points for the remote log. -->
 
 ### Added
+- Settings › Aussehen › „Seitenlook“ (page look): „Klassisch“ (as before, default) or „Stille Bühne“ (quiet stage).
+  The stage has one family of capsule and round buttons in the whole app (white always means focus), a large title
+  logo low on the page, „Weiterschauen“ as wide cards with name, episode and time left in the picture, six posters in
+  a row, no automatic slide change, and it opens with the title started last. The film and series pages put watchlist,
+  trailer, watched and „Mehr“ (more) beside the main button; on a series the main button continues with the next
+  episode, and the head shows what the focused episode is about. Home: only with the hero style „Vollbild“, detail
+  page: only with the layout „Links“ and the title as a logo.
 - Settings: „Einstellung suchen“ (find a setting) above the categories. It finds rows by title and by other words
   („Receiver“, „OLED“), forgives a typo, shows where the row is, and opens its page with the focus on the row.
 - „Profile nicht lesbar“ (profiles not readable): if the stored profiles cannot be read, the app shows this page

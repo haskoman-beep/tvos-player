@@ -104,7 +104,7 @@ public enum SettingsSearch {
         "badgeStyle": "Detailseite Badges", "ratingStyle": "Detailseite IMDb Rating", "sourceList": "Streams Detailseite",
         "controlBar": "Player", "badges": "Player Badges", "timeDisplay": "Player Restzeit Uhrzeit",
         "trackPanel": "Player Audio", "upNext": "Player Autoplay", "stillWatching": "Player", "episodes": "Serie Detailseite",
-        "titleArt": "Logo Poster Detailseite",
+        "titleArt": "Logo Poster Detailseite", "pageStyle": "Design Theme Knöpfe Buttons Bühne Startseite Detailseite",
     ]
 
     private static let rows: [SettingsSearchEntry] = [

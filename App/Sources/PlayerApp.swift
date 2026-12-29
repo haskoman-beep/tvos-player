@@ -79,7 +79,8 @@ struct RootView: View {
 
     var body: some View {
         // Task 4.4: runtime theme from the profile's look (derived from the old fields, `Profile.themeLook`).
-        let theme = ThemeValues.make(model.profile.themeLook, reduceMotion: reduceMotion,
+        let theme = ThemeValues.make(model.profile.themeLook, pageStyle: model.profile.detailExtras.pageStyle,
+                                     reduceMotion: reduceMotion,
                                      reduceTransparency: reduceTransparency)
         Group {
             if case .unreadable(let reason, let candidates) = model.storeState {

@@ -31,7 +31,7 @@ struct TorBoxFilesRow: View {
     var body: some View {
         if let key {
             VStack(alignment: .leading, spacing: theme.space.s) {
-                Text("Meine TorBox-Dateien").textRole(.sectionTitle).padding(.leading, theme.space.edge)
+                SectionHeading(title: "Meine TorBox-Dateien").padding(.leading, theme.space.edge)
                 if let files, !files.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: theme.space.m) {

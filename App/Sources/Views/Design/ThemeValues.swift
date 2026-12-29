@@ -37,6 +37,9 @@ struct ThemeValues: Equatable {
     /// accent); `standard` carries the baseline (today's defaults).
     var chrome = LookChrome(LookPreset.baseline)
 
+    /// „Seitenlook: Stille Bühne“ (`Profile.detailExtras.pageStyle`): capsule and round buttons, stage pages.
+    var stage = false
+
     /// Task 5.1: the card and row options of the home page (`LookHome`).
     var cards: Cards = Cards()
 
@@ -224,8 +227,10 @@ struct ThemeValues: Equatable {
                        expand: 0.3))
 
     /// The theme for a profile's look (`Profile.themeLook`, see the ruling there) and the system settings.
-    static func make(_ values: LookValues, reduceMotion: Bool, reduceTransparency: Bool) -> ThemeValues {
+    static func make(_ values: LookValues, pageStyle: LookPageStyle = .klassisch, reduceMotion: Bool,
+                     reduceTransparency: Bool) -> ThemeValues {
         var t = standard
+        t.stage = pageStyle == .buehne
         let accent = LookTheme.accent(values.global.accent)
         t.color.accent = rgb(accent.accent)
         t.color.onAccent = rgb(accent.onAccent)
@@ -252,7 +257,7 @@ struct ThemeValues: Equatable {
         t.detail = values.detail
         t.chrome = LookChrome(values)
         // Task 5.1: cards and rows. Glow keeps the system card (its own radius); otherwise `corners`.
-        t.cards = Cards(home: values.home)
+        t.cards = Cards(home: t.stage ? values.home.onStage() : values.home)
         t.radius.card = values.home.focusGlow ? nil : LookMetrics.cornerRadius(values.home.corners)
         if LookTheme.usesPlanMotion(values, reduceMotion: reduceMotion) {
             let m = LookTheme.motion(values.global.motion, reduceMotion: reduceMotion)

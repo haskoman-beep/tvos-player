@@ -13,7 +13,8 @@ struct LookPreview: View {
 
     var body: some View {
         let scene = Scene(look: profile.themeLook, titleArt: profile.lookRawValue("titleArt") ?? "",
-                          episodes: profile.lookRawValue("episodes") ?? "", key: key)
+                          episodes: profile.lookRawValue("episodes") ?? "", key: key,
+                          stage: profile.detailExtras.pageStyle == .buehne)
         Canvas { context, size in scene.draw(&context, size) }
             .frame(width: Theme.Layout.paneWidth, height: Theme.Layout.paneWidth * 9 / 16)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
@@ -29,6 +30,8 @@ struct LookPreview: View {
         let titleArt: String
         let episodes: String
         let key: String
+        /// „Seitenlook: Stille Bühne“ (home: full-screen hero, detail page: layout „links“).
+        let stage: Bool
 
         private var accent: Color { ThemeValues.rgb(LookTheme.accent(look.global.accent).accent) }
         private var base: Color { ThemeValues.rgb(LookTheme.background(look.global.background).base) }
@@ -52,6 +55,7 @@ struct LookPreview: View {
 
         private func home(_ c: inout GraphicsContext, _ p: Pen) {
             let h = look.home
+            if stage, h.heroStyle == .vollbild, look.global.navigation != .seitenleiste { return stageHome(&c, p) }
             p.box(&c, 0, 0, 1, 1, base)
             switch h.heroStyle {
             case .vollbild:
@@ -95,6 +99,30 @@ struct LookPreview: View {
                 p.text(&c, "Weiterschauen", x, 0.46, titleSize)
                 row(&c, p, x, 0.585, LookMetrics.cardSize(h.cardSize, shape: h.cardShape), factor: 0.18, focused: 1)
             }
+        }
+
+        /// Low stage: large title, capsule and round buttons, landscape cards with the text in the picture.
+        private func stageHome(_ c: inout GraphicsContext, _ p: Pen) {
+            p.box(&c, 0, 0, 1, 1, Self.sky)
+            p.box(&c, 0, 0.35, 1, 0.65, Gradient(colors: [base.opacity(0), base.opacity(0.85)]))
+            p.box(&c, 0.21, 0.04, 0.58, 0.065, .white.opacity(0.18), radius: 9)
+            for i in 0..<5 { p.box(&c, 0.24 + Double(i) * 0.108, 0.065, 0.06, 0.016, .white.opacity(i == 0 ? 1 : 0.5), radius: 2) }
+            p.text(&c, "BEISPIEL", 0.083, 0.27, 40, weight: .black)
+            p.text(&c, "2024 · 1 h 40 min", 0.083, 0.455, 14)
+            stageButtons(&c, p, 0.54)
+            p.text(&c, "Weiterschauen", 0.083, 0.66, 14)
+            for i in 0..<4 {
+                let x = 0.083 + Double(i) * 0.223
+                p.box(&c, x, 0.745, 0.206, 0.206, Self.cards[i], radius: 6)
+                p.box(&c, x + 0.01, 0.92, 0.186, 0.008, .black.opacity(0.4), radius: 1)
+                p.box(&c, x + 0.01, 0.92, 0.09, 0.008, .white, radius: 1)
+            }
+        }
+
+        private func stageButtons(_ c: inout GraphicsContext, _ p: Pen, _ y: Double) {
+            p.box(&c, 0.083, y, 0.177, 0.078, .white, radius: 100)
+            p.text(&c, "▶ Weiter", 0.125, y + 0.012, 13, .black)
+            for i in 0..<2 { p.box(&c, 0.278 + Double(i) * 0.056, y, 0.044, 0.078, .white.opacity(0.28), radius: 100) }
         }
 
         private func row(_ c: inout GraphicsContext, _ p: Pen, _ x0: Double, _ y: Double, _ card: CGSize, factor: CGFloat, focused: Int?) {
@@ -150,6 +178,15 @@ struct LookPreview: View {
             let d = look.detail
             p.box(&c, 0, 0, 1, 1, Self.sky)
             p.box(&c, 0, 0.4, 1, 0.6, Gradient(colors: [.black.opacity(0), .black.opacity(0.85)]))
+            if stage, d.layout == .links, titleArt == "logo", key != "episodes" {
+                p.text(&c, "BEISPIEL", 0.083, 0.2, 40, weight: .black)
+                badge(&c, p, 0.083, 0.42)
+                p.text(&c, d.ratingStyle == .text ? "IMDb 7,9" : "★ 7,9", 0.2, 0.42, 14)
+                p.lines(&c, min(4, LookMetrics.descriptionLines(d.descriptionLines)), 0.083, 0.53, 0.36, step: 0.04)
+                stageButtons(&c, p, 0.7)
+                if d.cast != .aus { for i in 0..<6 { p.box(&c, 0.083 + Double(i) * 0.13, 0.9, 0.094, 0.167, Self.cards[i % 5], radius: 100) } }
+                return
+            }
             let centered = d.layout == .zentriert
             let x = centered ? 0.32 : 0.08
             // The episodes need room below, so the picture then starts at the top in every layout.

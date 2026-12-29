@@ -430,6 +430,14 @@ struct ThemeActionButtonStyle: ButtonStyle {
         @Environment(\.theme) private var theme
 
         var body: some View {
+            if theme.stage {
+                StageSurface(kind: .capsule, name: nil, strong: selected, pressed: configuration.isPressed) { configuration.label }
+            } else {
+                classic
+            }
+        }
+
+        @ViewBuilder private var classic: some View {
             let shadow = theme.elevation.focus
             configuration.label
                 .foregroundStyle(focused ? theme.color.primaryOnFocus : theme.color.primary)
