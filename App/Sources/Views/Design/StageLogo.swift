@@ -2,11 +2,12 @@ import SwiftUI
 import PlayerCore
 
 /// Title logo of the stage: fitted into `field` after its transparent border is cut off, so every logo starts at the
-/// same line and has the size it looks like.
+/// same line and has the size it looks like. A logo that arrives fades in; one that is cached stands at once.
 struct StageLogo: View {
     let url: String
     let field: CGSize
     var onFailure: (String) -> Void = { _ in }
+    @Environment(\.theme) private var theme
     @State private var shown: (url: String, image: UIImage)?
 
     init(url: String, field: CGSize, onFailure: @escaping (String) -> Void = { _ in }) {
@@ -21,6 +22,8 @@ struct StageLogo: View {
             if let shown, shown.url == url {
                 Image(uiImage: shown.image).resizable().aspectRatio(contentMode: .fit)
                     .frame(maxWidth: field.width, maxHeight: field.height, alignment: .bottomLeading)
+                    .id(url)
+                    .transition(.opacity)
             }
         }
         .frame(width: field.width, height: field.height, alignment: .bottomLeading)
@@ -28,7 +31,8 @@ struct StageLogo: View {
             if shown?.url == url { return }
             let image = await TrimmedLogos.image(url)
             guard !Task.isCancelled else { return }
-            if let image { shown = (url, image) } else { onFailure(url) }
+            guard let image else { return onFailure(url) }
+            withAnimation(theme.motion.gated(.easeOut(duration: 0.2))) { shown = (url, image) }
         }
     }
 }
