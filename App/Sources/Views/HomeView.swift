@@ -115,6 +115,7 @@ struct HomeView: View {
                 HomePosterPrefetcher.shared.resume()   // W4 (4.2)
                 topWatch.start()
                 topWatch.onFailedMove = { up, row in rescueFailedMove(up: up, from: row) }
+                topWatch.onBarReturn = { focusTarget.request(.row($0)) }
                 // Phase 0a.1: row titles for the row jump diagnosis (log lines only).
                 topWatch.rowTitle = { id in
                     model.profile.home.rows.first { $0.id == id }.map { model.homeRowTitle($0.content) } ?? "?"
@@ -128,6 +129,7 @@ struct HomeView: View {
                 HomePosterPrefetcher.shared.suspend()   // W4 (4.2): no poster prefetch behind a covering page
                 topWatch.stop()
                 topWatch.onFailedMove = nil   // review N5
+                topWatch.onBarReturn = nil
                 topWatch.onMoveAfterRescue = nil
                 topWatch.rowTitle = nil
                 FrameMeter.homeVisible(false)
@@ -243,7 +245,7 @@ struct HomeView: View {
                                   carousel: look.heroStyle == .karussell)
         if stage {
             VStack(alignment: .leading, spacing: 0) {
-                buttons
+                buttons.modifier(StageButtonsFade(collapse: collapse)).modifier(BarReturnGate(watch: topWatch))
                 VStack(alignment: .leading, spacing: rowGap) {
                     rowList(Array(rows.prefix(1)), hero: true, more: rows.count > 1)
                     if rows.count > 1 { LazyVStack(alignment: .leading, spacing: rowGap) { rowList(Array(rows.dropFirst()), hero: true, after: rows.first) } }
@@ -252,7 +254,7 @@ struct HomeView: View {
         } else {
             LazyVStack(alignment: .leading, spacing: rowGap) {
                 // The buttons keep the device-verified Build 4 gap to the first row (`Theme.Space.xl`).
-                buttons.padding(.bottom, Theme.Space.xl - rowGap)
+                buttons.padding(.bottom, Theme.Space.xl - rowGap).modifier(BarReturnGate(watch: topWatch))
                 rowList(rows, hero: true)
             }
         }
@@ -462,6 +464,7 @@ struct HomeView: View {
                     if inside, hero || row.id != firstRow { showHeading(of: row) }
                     if !inside, headingRow == row.id { headingRow = nil }
                 })
+            .modifier(BarReturnGate(watch: watch, row: row.id))
             // S5: the row's frame in the list content (the scroll target of `scrollToRow`); changes only with the
             // layout, not per scroll frame, and is stored without a re-render.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { watch.setRowFrame(row.id, $0) }
@@ -536,6 +539,27 @@ struct HomeView: View {
             DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { scroll(id) } }   // motion-ok: focus scroll
         }
     }
+}
+
+/// Out of reach while the tab bar holds the focus and the way back leads to a row further down (`BarReturn`). A
+/// modifier of its own, so a change does not run the page.
+private struct BarReturnGate: ViewModifier {
+    let watch: HomeTopEdgeWatch
+    /// nil: the button row.
+    var row: UUID?
+
+    func body(content: Content) -> some View {
+        let order = watch.shownRows
+        content.disabled(row.map { watch.barReturn.isBlocked(row: $0, order: order) } ?? watch.barReturn.blocksButtons(order: order))
+    }
+}
+
+/// Stage: the button row stays loaded above the rows; its lower edge showed through the description there. Not fully
+/// clear, so „up“ still finds it.
+private struct StageButtonsFade: ViewModifier {
+    let collapse: HeroCollapse
+
+    func body(content: Content) -> some View { content.opacity(collapse.collapsed ? WholeCards.hidden : 1) }
 }
 
 /// Wave F-j: vertical home scroll view reports its distance from the very top and can scroll there.

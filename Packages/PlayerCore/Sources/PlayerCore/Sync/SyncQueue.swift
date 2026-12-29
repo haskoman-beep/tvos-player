@@ -424,6 +424,14 @@ extension ProgressBook {
     /// Tile shows "watched": a finished movie, or a series marked as watched as a whole.
     public func isTileWatched(_ itemID: String) -> Bool { entries[itemID]?.finished == true }
 
+    /// An episode is watched on its own, or because the whole series was marked; an episode released after that is not.
+    public func isEpisodeWatched(series id: String, season: Int, episode: Int, released: String?) -> Bool {
+        if isWatched("\(id):\(season):\(episode)") { return true }
+        guard let marker = entries[id], marker.finished, Self.isSeriesMarker(marker) else { return false }
+        guard let released, let day = ISODate.parse(released) else { return true }
+        return day <= marker.updated
+    }
+
     /// Marks a title as watched. Series: a whole-series marker; its unfinished episodes leave Continue Watching.
     public mutating func markWatched(item: MetaPreview, series: Bool, now: Date = Date()) {
         if series { entries = entries.filter { $0.value.item.id != item.id || $0.value.finished } }

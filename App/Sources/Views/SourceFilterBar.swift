@@ -28,6 +28,8 @@ struct SourceFilterBar: View {
         .scrollClipDisabled()
         .padding(.horizontal, -Theme.Space.xs)   // first chip on the line of the rows
         .focusSection()
+        // From the list or the tab bar: the filter in use, not the chip that lies nearest.
+        .defaultFocus($focusedChip, options.first { selected.contains($0.chip) }?.id ?? "all", priority: .userInitiated)
         .onChange(of: focusedChip) { old, new in
             if let old, let new, old != new { onUserMove() }
         }

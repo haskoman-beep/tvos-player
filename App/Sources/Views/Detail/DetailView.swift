@@ -509,7 +509,7 @@ struct DetailView: View {
         if isSeries, seasons.isEmpty {
             // Cinemeta failed: no episode to go to. The invisible target is gone; the description or the empty
             // state's anchor takes the focus.
-            if !overview.isEmpty { focus = .overview }
+            if stage { focus = stageFirstAction } else if !overview.isEmpty { focus = .overview }
             RemoteLog.info("fokus", "Detail Eintritt: keine Folgen")
             return
         }
@@ -589,7 +589,7 @@ struct DetailView: View {
     /// (PlayerCore `EpisodeFocus`), auch in der nächsten Staffel. Die erste Folge einer Staffel trägt `.play`.
     private func playbackFocusTarget() -> FocusTarget {
         guard isSeries, imdb != nil else { return FocusTarget(focus: movieMainFocus) }
-        guard let v = nextEpisode else { return FocusTarget() }
+        guard let v = nextEpisode else { return FocusTarget(focus: stage ? stageFirstAction : .play) }
         // Stage: the main button plays that episode, the focus goes there.
         if stage { return FocusTarget(season: v.season) }
         let first = seasonEpisodes(v.season ?? 1).first?.id
@@ -604,9 +604,18 @@ struct DetailView: View {
             p.season.flatMap { s in p.episode.map { EpisodeRef(season: s, episode: $0) } }
         }
         guard let t = EpisodeFocus.target(episodes: EpisodeRef.list(from: videos), anchor: anchor,
-                                          isWatched: { model.progress.isWatched("\(imdb):\($0.season):\($0.episode)") })
+                                          isWatched: { r in videos.first { $0.season == r.season && $0.episode == r.episode }.map { isWatched($0, imdb) } ?? false })
         else { return nil }
-        return videos.first { $0.season == t.season && $0.episode == t.episode }
+        let next = videos.first { $0.season == t.season && $0.episode == t.episode }
+        // Stage: all watched, the main button starts the series over.
+        if stage, let v = next, isWatched(v, imdb), let first = EpisodeRef.list(from: videos).first {
+            return videos.first { $0.season == first.season && $0.episode == first.episode }
+        }
+        return next
+    }
+
+    private func isWatched(_ v: MetaVideo, _ imdb: String) -> Bool {
+        model.progress.isEpisodeWatched(series: imdb, season: v.season ?? 1, episode: v.episode ?? 0, released: v.released)
     }
 
     /// Fokus setzen; die Folge liegt evtl. außerhalb des angelegten Bereichs: erst hinscrollen, dann bis zu
@@ -899,7 +908,7 @@ struct DetailView: View {
     @ViewBuilder private func episodes(_ imdb: String) -> some View {
         if seasons.isEmpty {
             Text("Keine Folgen gefunden.").textRole(.rowDetail)
-            if overview.isEmpty && extra?.trailerYouTube == nil { FocusAnchor(kind: .back) }   // N6
+            if !stage, overview.isEmpty && extra?.trailerYouTube == nil { FocusAnchor(kind: .back) }   // N6
         } else if stage {
             stageEpisodes(imdb)
         } else {
@@ -975,7 +984,7 @@ struct DetailView: View {
 
     private func episodeData(_ v: MetaVideo, imdb: String) -> EpisodeLabelData {
         let key = "\(imdb):\(v.season ?? season):\(v.episode ?? 0)"
-        let watched = model.progress.isWatched(key)
+        let watched = isWatched(v, imdb)
         let entry = model.progress.entries[key]
         let started = !watched && (entry?.position ?? 0) >= 60
         return EpisodeLabelData(number: v.episode ?? 0, title: v.name ?? v.title ?? "Folge", overview: v.overview,
@@ -994,7 +1003,7 @@ struct DetailView: View {
         let s = season
         let eps = seasonEpisodes(s)
         let refs = eps.compactMap { v in v.episode.map { EpisodeRef(season: s, episode: $0) } }
-        guard let start = DetailLook.episodeRowStart(refs, isWatched: { model.progress.isWatched("\(imdb):\($0.season):\($0.episode)") }),
+        guard let start = DetailLook.episodeRowStart(refs, isWatched: { r in eps.first { $0.episode == r.episode }.map { isWatched($0, imdb) } ?? false }),
               let v = eps.first(where: { $0.episode == start.episode }) else { return }
         scrollTarget = v.id
         scrollRequest += 1
@@ -1196,7 +1205,7 @@ struct DetailView: View {
                 .padding(.top, 40)
                 .focusSection()
                 // Down from the menu bar: the main button, not the round one that lies below the tab.
-                .defaultFocus($focus, .play, priority: .userInitiated)
+                .defaultFocus($focus, isSeries && next == nil ? stageFirstAction : .play, priority: .userInitiated)
                 // Not fully clear: the focus engine skips a transparent button.
                 .opacity(short == nil ? 1 : WholeCards.hidden)
         }
@@ -1239,8 +1248,12 @@ struct DetailView: View {
                     .frame(maxWidth: width, alignment: .leading)
                 stageText(data.overview ?? overview, lines: 2, width: width)
             } else {
-                stageText(overview, lines: min(4, DetailLook.descriptionLineLimit(theme.detail.descriptionLines, layout: .links)),
-                          width: width)
+                // Room for text only while it may still come; a film has room for four lines.
+                if !overview.isEmpty {
+                    Text(overview).font(theme.type.stage(29, .regular)).lineLimit(4).frame(maxWidth: width, alignment: .leading)
+                } else if !stages.complete {
+                    stageText("", lines: 2, width: width)
+                }
             }
             if let p = stageProgress(next) {
                 HStack(spacing: Theme.Space.m) {
@@ -1271,16 +1284,26 @@ struct DetailView: View {
             Text(idMiss.pageText).textRole(.rowDetail)
             FocusAnchor(kind: .back)
         } else if isSeries, next == nil {
-            Color.clear.frame(width: 1, height: StageMetrics.height)
+            // No episode to play (none listed, or only announced ones): everything else stays.
+            if stages.showsEpisodes {
+                if stages.showsExtras, let k = extra?.trailerYouTube { trailerButton(k) }
+                StageWatchlistButton(item: item).focused($focus, equals: .watchlist)
+                stageMore(nil)
+            } else {
+                Color.clear.frame(width: 1, height: StageMetrics.height)
+            }
         } else if isSeries || stages.moviePlay != .none {
             let resume = isSeries ? nil : imdb.flatMap { model.progress.resumePosition(for: $0) }
             if !isSeries, let imdb { bestChoiceCard(imdb, resume: resume) }
             Button {
-                if let next, let imdb { openEpisode(next, imdb: imdb, resumeLastSource: started) } else { pressPlay() }
+                if let next, let imdb {
+                    openEpisode(next, imdb: imdb, resumeLastSource: started && !isWatched(next, imdb))
+                } else { pressPlay() }
             } label: {
                 HStack(spacing: 14) {
                     Image(systemName: "play.fill").imageScale(.small)
-                    Text(next.map { "\(started ? "Weiter" : "Abspielen") · S\($0.season ?? 1) F\($0.episode ?? 0)" }
+                    Text(next.map { v in StagePage.seriesLabel(season: v.season ?? 1, episode: v.episode ?? 0, started: started,
+                                                               watched: imdb.map { isWatched(v, $0) } ?? false) }
                          ?? (resume == nil ? "Abspielen" : "Weiter"))
                 }
             }
@@ -1296,9 +1319,16 @@ struct DetailView: View {
         }
     }
 
+    /// The first button of a series without an episode to play.
+    private var stageFirstAction: Focus {
+        if stages.showsExtras, extra?.trailerYouTube != nil { return .trailer }
+        let menu = model.tileMenu(for: item, inContinueRow: false)
+        return menu.contains(.watchlistAdd) || menu.contains(.watchlistRemove) ? .watchlist : .more
+    }
+
     private func stageMore(_ next: MetaVideo?) -> some View {
         Menu {
-            if let imdb {
+            if let imdb, !isSeries || next != nil {
                 Button {
                     if let next { openEpisode(next, imdb: imdb) } else {
                         markOpenedPlayback()
@@ -1339,16 +1369,20 @@ struct DetailView: View {
 
     private func stageEpisodes(_ imdb: String) -> some View {
         let eps = seasonEpisodes(season)
-        let seen = eps.filter { model.progress.isWatched("\(imdb):\(season):\($0.episode ?? 0)") }.count
+        let seen = eps.filter { isWatched($0, imdb) }.count
         return VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal) {
                 HStack(spacing: 60) {
-                    ForEach(seasons, id: \.self) { s in
-                        Button("Staffel \(s)") { season = s }
-                            .buttonStyle(StageTabStyle(selected: s == season))
-                            .focused($focus, equals: .season(s))
-                            .accessibilityAddTraits(s == season ? .isSelected : [])
-                            .hiddenOutsideRow()
+                    if StagePage.seasonsAsMenu(seasons.count) {
+                        seasonMenu
+                    } else {
+                        ForEach(seasons, id: \.self) { s in
+                            Button("Staffel \(s)") { season = s }
+                                .buttonStyle(StageTabStyle(selected: s == season))
+                                .focused($focus, equals: .season(s))
+                                .accessibilityAddTraits(s == season ? .isSelected : [])
+                                .hiddenOutsideRow()
+                        }
                     }
                     Text("\(seen) von \(eps.count) gesehen").font(theme.type.stage(29, .regular)).monospacedDigit()
                         .foregroundStyle(.white).hiddenOutsideRow()
@@ -1357,7 +1391,7 @@ struct DetailView: View {
             }
             .scrollClipDisabled()
             .focusRow()
-            .defaultFocus($focus, .season(season), priority: .userInitiated)
+            .defaultFocus($focus, .season(StagePage.seasonsAsMenu(seasons.count) ? 0 : season), priority: .userInitiated)
             .id("stage.seasons")
             if episodesAsRow {
                 ScrollViewReader { row in
@@ -1390,6 +1424,26 @@ struct DetailView: View {
                 episodeList(eps, imdb: imdb).padding(.top, Theme.Space.l)
             }
         }
+    }
+
+    /// Many seasons: one button with the chosen season, its menu lists all. Focus value `.season(0)`.
+    private var seasonMenu: some View {
+        Menu {
+            Picker("Staffel", selection: $season) {
+                ForEach(seasons, id: \.self) { Text("Staffel \($0)").tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 12) {
+                Text("Staffel \(season)")
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(StageTabStyle(selected: true))
+        .accessibilityLabel("Staffel \(season), Staffel wählen")
+        .focused($focus, equals: .season(0))
     }
 
     private func rowEntry(_ eps: [MetaVideo]) -> Focus? {

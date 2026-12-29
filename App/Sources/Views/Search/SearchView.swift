@@ -17,6 +17,9 @@ struct SearchView: View {
     @State private var popular: [MetaPreview] = []
     /// What `popular` was loaded for.
     @State private var popularKey: StartKey?
+    /// The focused hit, and the one to enter the hits on: the best one, later the one left last.
+    @FocusState private var hit: String?
+    @State private var lastHit: String?
 
     private struct SearchKey: Equatable { var query: String; var submits: Int }
     private struct StartKey: Equatable { var profile: UUID; var key: String?; var language: String? }
@@ -51,10 +54,15 @@ struct SearchView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(240), spacing: Theme.Space.l), count: 6), alignment: .leading, spacing: 50) {
                     ForEach(search.items) { m in
                         NavigationLinkish(route: .detail(m), onActivate: { remember(search.text); return $0 }, label: PosterCard(item: m))
+                            .focused($hit, equals: m.id)
                             .tileMenu(m)   // Wave L
                     }
                 }
                 .padding(.horizontal, Theme.Space.edge)
+                .focusSection()
+                .defaultFocus($hit, search.items.first { $0.id == lastHit }?.id ?? search.items.first?.id, priority: .userInitiated)
+                .onChange(of: hit) { _, id in if let id { lastHit = id } }
+                .onChange(of: search.items.map(\.id)) { lastHit = nil }
             }
             .padding(.vertical, 40)
         }

@@ -20,6 +20,9 @@ enum StageMetrics {
     static let gap: CGFloat = 24
     /// Room below a button row for the name of the focused round button.
     static let nameRoom: CGFloat = 46
+    /// Heading of a section to its row, and the row to the next heading.
+    static let headingGap: CGFloat = 28
+    static let sectionGap: CGFloat = 72
     static let cardRadius: CGFloat = 22
     /// Card of an episode (four in a row).
     static let episode = CGSize(width: 396, height: 223)

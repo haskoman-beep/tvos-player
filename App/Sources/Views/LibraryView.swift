@@ -16,7 +16,7 @@ struct LibraryView: View {
         let nothingToFocus = !watchlist && model.progress.continueWatching().isEmpty && model.progress.history().isEmpty
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: Theme.Space.xl) {
-                HomeRowView(row: continueRow, onActivate: { $0 })
+                HomeRowView(row: continueRow, onActivate: { $0 }, entersAtStart: true)
                 if watchlist {
                     HomeRowView(row: watchlistRow, onActivate: { $0 })
                 } else {
@@ -52,6 +52,8 @@ private struct HistoryRow: View {
                             .hiddenUnlessWhole()
                     }
                 }
+                // Reached from any card above, also when no poster lies straight below it.
+                .focusSection()
             }
         }
     }

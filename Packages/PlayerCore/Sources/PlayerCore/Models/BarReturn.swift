@@ -1,0 +1,42 @@
+import Foundation
+
+/// The way back from the top tab bar. The Menu button leads from any row to the bar while the list stays where it is;
+/// the focus engine then takes whatever lies nearest below the bar, which is a row scrolled out above the visible one.
+/// While the bar holds the focus, and until a row has it again, everything above the row the focus came from is out of
+/// reach, so „down“ leads there (and to the card that row remembers).
+public struct BarReturn<Row: Hashable & Sendable>: Sendable, Equatable {
+    private enum Place: Sendable { case page, bar, between }
+
+    /// The row the focus was in last; nil: the button row, or no row yet.
+    private var last: Row?
+    private var place = Place.page
+
+    public init() {}
+
+    public mutating func focused(row: Row) { last = row; place = .page }
+    public mutating func focusedButtons() { last = nil; place = .page }
+
+    public mutating func bar(entered: Bool) {
+        if entered { place = .bar } else if place == .bar { place = last == nil ? .page : .between }
+    }
+
+    /// The page is covered or another tab is shown; the row stays remembered.
+    public mutating func pageLeft() { place = .page }
+
+    /// The row that has to get the focus: it left the bar and has not reached a row yet (tvOS stops on an invisible
+    /// filler of a focus section first).
+    public var returning: Row? { place == .between ? last : nil }
+
+    /// `order`: the rows of the page from the top. A row that left the page blocks nothing.
+    public func isBlocked(row: Row, order: [Row]) -> Bool {
+        guard let goal = goal(order), let i = order.firstIndex(of: row) else { return false }
+        return i < goal
+    }
+
+    public func blocksButtons(order: [Row]) -> Bool { goal(order) != nil }
+
+    private func goal(_ order: [Row]) -> Int? {
+        guard place != .page, let last else { return nil }
+        return order.firstIndex(of: last)
+    }
+}

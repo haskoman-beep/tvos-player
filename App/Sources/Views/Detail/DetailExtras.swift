@@ -32,58 +32,106 @@ struct DetailExtras: View {
     }
 
     var body: some View {
+        if theme.stage { stageSections } else { classicSections }
+    }
+
+    private var classicSections: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
-            // Task 5.3: `detail.cast` (circles, cards, one text line or off; `CastRow`).
-            if !info.cast.isEmpty, theme.detail.cast != .aus {
+            if showsCast {
                 SectionHeading(title: "Besetzung")
-                CastRow(cast: info.cast, style: theme.detail.cast)
-                    .frame(maxWidth: castWidth, alignment: .leading)
-                    // Layout „zentriert“: the narrow row can be entered from the whole page width.
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .focusSection()
+                cast
             }
             if !info.studioLogos.isEmpty {
                 SectionHeading(title: isSeries ? "Sender & Studios" : "Studios")
-                // Build 7: focusable plates → studio page; the log line comes after the logo lookups.
-                StudioRow(studios: info.studioLogos, titleID: info.tmdbID, fromSeries: isSeries)
+                studios
             }
             if !info.recommendations.isEmpty {
                 SectionHeading(title: "Ähnliche Titel")
-                // Wave F-k: same room for the card lift as the home rows (poster at factor 1), at least 44.
-                WholeCardRow(gap: 40, padding: similarPadding) {
-                    ForEach(info.recommendations) { m in
-                        NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))
-                            .modifier(RestPrefetch(route: .detail(m)))
-                            .tileMenu(m)   // Wave L
-                            .wholeCard()
-                    }
-                }
-                // Wave F-k R1: these tiles prefetch their sources too (badge); log line per page, after 2 s of rest.
-                .environment(\.prefetchRow, PrefetchRow(key: "similar", title: "Ähnliche Titel"))
-                .task(id: info.recommendations.map(\.id)) { noteSimilarBadges() }
-                .onReceive(QualityBadgeCache.shared.stored) { ids in
-                    // Wave F-k R2 (m5): only when one of these titles got its sources (P3: batched IDs).
-                    guard info.recommendations.contains(where: { QualityBadgeCache.shared.match(ids, for: $0, model: model) != nil }) else { return }
-                    noteSimilarBadges()
-                }
+                similar
             }
-            let rows = aboutRows
-            if !rows.isEmpty {
+            if !aboutRows.isEmpty {
                 SectionHeading(title: "Über")
-                Button {} label: {
-                    Grid(alignment: .leading, horizontalSpacing: 40, verticalSpacing: 14) {
-                        ForEach(rows, id: \.0) { r in
-                            GridRow {
-                                Text(r.0).foregroundStyle(.secondary)
-                                Text(r.1)
-                            }
-                        }
-                    }
-                    .font(.callout).padding(36).frame(maxWidth: 1400, alignment: .leading)
-                }
-                .buttonStyle(.card)
+                about
             }
         }
+    }
+
+    /// Stage: a heading stands close to its row and far from the row above it. The rows bring room for the lift of a
+    /// focused card; it counts as part of these gaps. The studios close the page, under the facts that name them.
+    private var stageSections: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showsCast { stageSection("Besetzung", room: Theme.Focus.tileRowPadding) { cast } }
+            if !info.recommendations.isEmpty { stageSection("Ähnliche Titel", room: similarPadding) { similar } }
+            if !aboutRows.isEmpty {
+                stageSection("Über", room: 0) {
+                    VStack(alignment: .leading, spacing: StageMetrics.headingGap - Theme.Focus.tileRowPadding) {
+                        about
+                        if !info.studioLogos.isEmpty { studios }
+                    }
+                }
+            } else if !info.studioLogos.isEmpty {
+                stageSection(isSeries ? "Sender & Studios" : "Studios", room: Theme.Focus.tileRowPadding) { studios }
+            }
+        }
+    }
+
+    /// `room`: lift room the content has above and below itself.
+    private func stageSection<C: View>(_ title: String, room: CGFloat, @ViewBuilder content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeading(title: title)
+            content().padding(.top, StageMetrics.headingGap - room).padding(.bottom, StageMetrics.sectionGap - room)
+        }
+    }
+
+    private var showsCast: Bool { !info.cast.isEmpty && theme.detail.cast != .aus }
+
+    /// Task 5.3: `detail.cast` (circles, cards, one text line or off; `CastRow`).
+    private var cast: some View {
+        CastRow(cast: info.cast, style: theme.detail.cast)
+            .frame(maxWidth: castWidth, alignment: .leading)
+            // Layout „zentriert“: the narrow row can be entered from the whole page width.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
+    }
+
+    /// Build 7: focusable plates → studio page; the log line comes after the logo lookups.
+    private var studios: some View {
+        StudioRow(studios: info.studioLogos, titleID: info.tmdbID, fromSeries: isSeries)
+    }
+
+    /// Wave F-k: same room for the card lift as the home rows (poster at factor 1), at least 44.
+    private var similar: some View {
+        WholeCardRow(gap: 40, padding: similarPadding) {
+            ForEach(info.recommendations) { m in
+                NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))
+                    .modifier(RestPrefetch(route: .detail(m)))
+                    .tileMenu(m)   // Wave L
+                    .wholeCard()
+            }
+        }
+        // Wave F-k R1: these tiles prefetch their sources too (badge); log line per page, after 2 s of rest.
+        .environment(\.prefetchRow, PrefetchRow(key: "similar", title: "Ähnliche Titel"))
+        .task(id: info.recommendations.map(\.id)) { noteSimilarBadges() }
+        .onReceive(QualityBadgeCache.shared.stored) { ids in
+            // Wave F-k R2 (m5): only when one of these titles got its sources (P3: batched IDs).
+            guard info.recommendations.contains(where: { QualityBadgeCache.shared.match(ids, for: $0, model: model) != nil }) else { return }
+            noteSimilarBadges()
+        }
+    }
+
+    private var about: some View {
+        Button {} label: {
+            Grid(alignment: .leading, horizontalSpacing: 40, verticalSpacing: 14) {
+                ForEach(aboutRows, id: \.0) { r in
+                    GridRow {
+                        Text(r.0).foregroundStyle(.secondary)
+                        Text(r.1)
+                    }
+                }
+            }
+            .font(.callout).padding(36).frame(maxWidth: 1400, alignment: .leading)
+        }
+        .buttonStyle(.card)
     }
 
     private var aboutRows: [(String, String)] {

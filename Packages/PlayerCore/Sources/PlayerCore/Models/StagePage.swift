@@ -27,6 +27,14 @@ public enum StagePage {
         return (state.fraction ?? 0) > 0 ? "Weiter" : "Abspielen"
     }
 
+    /// Main button of a series: „Weiter · S1 F8“, „Abspielen · S1 F1“, or „Von vorn · S1 F1“ once all is watched.
+    public static func seriesLabel(season: Int, episode: Int, started: Bool, watched: Bool) -> String {
+        "\(watched ? "Von vorn" : started ? "Weiter" : "Abspielen") · S\(season) F\(episode)"
+    }
+
+    /// Six seasons and the counter fit into one line; more become a menu.
+    public static func seasonsAsMenu(_ count: Int) -> Bool { count > 6 }
+
     /// „noch 23 Min.“, „noch 1 Std. 52 Min.“; nil without a known rest.
     public static func remaining(_ seconds: Double?) -> String? {
         guard let seconds, seconds.isFinite, seconds > 0 else { return nil }

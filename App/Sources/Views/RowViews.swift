@@ -14,6 +14,8 @@ struct HomeRowView: View {
     var menu: HomeRowMenu? = nil
     /// Wave F-j: focus enters (true) or leaves (false) this row (home page: top edge watch, heading scroll).
     var onFocusInside: ((Bool) -> Void)? = nil
+    /// First row of a page without a focus memory (library): entered on its first card, later on the card left last.
+    var entersAtStart = false
     /// Build 4 follow-up S4 (F-A-5): the loaded items and their cards (`ForEach` id `rowKey`, rank), built once when
     /// the items arrive instead of on every body pass. One value (S4 review), so ids and items cannot drift apart.
     @State private var list = RowList()
@@ -86,7 +88,7 @@ struct HomeRowView: View {
             }
             content
                 .focusSection()
-                .defaultFocus($focusedRoute, rememberedRoute, priority: .userInitiated)
+                .defaultFocus($focusedRoute, rememberedRoute ?? (entersAtStart ? entryRoute : nil), priority: .userInitiated)
         }
         // Task 5.1: the strip and its cards draw these options (default outside: legacy).
         .environment(\.cardStyle, cardStyle)
@@ -537,6 +539,11 @@ struct HomeRowView: View {
         }
     }
 
+    private var entryRoute: Route? {
+        if let last = focusBox.lastCard, displayed.contains(where: { route(for: $0) == last }) { return last }
+        return firstRoute
+    }
+
     /// First tile of the row, if tiles are shown.
     private var firstRoute: Route? {
         switch row.content {
@@ -650,6 +657,8 @@ final class RowFocusBox {
     var inside: Bool { tracker.inside }
     /// The focused card of the row, nil without one.
     var card: Route? { tracker.card }
+    /// The card focused last, also after the focus left the row.
+    private(set) var lastCard: Route?
     /// The focused placeholder as the row's `focusedPlaceholder` value (status tile → 0).
     var placeholderSlot: Int? { tracker.focusStateSlot }
     /// Third review M1: the latched placeholder (focus state value), see `RowFocusTracker.pendingSlot`.
@@ -672,7 +681,10 @@ final class RowFocusBox {
         self.onLeftRow = onLeftRow
     }
 
-    func card(_ r: Route, focused: Bool) { run(tracker.card(r, focused: focused)) }
+    func card(_ r: Route, focused: Bool) {
+        if focused { lastCard = r }
+        run(tracker.card(r, focused: focused))
+    }
 
     func placeholder(_ slot: Int, focused: Bool) { run(tracker.placeholder(slot, focused: focused)) }
 
@@ -1185,7 +1197,7 @@ private struct CardStateMarks: View, Equatable {
         ZStack {
             // Task 5.1 (D-23): shared marks of every card (same look as before).
             if st.watched { WatchedMark() }
-            let top = DesignText.metaLine([st.episode, st.remainingSeconds.map { "noch \(max(1, Int($0 / 60))) min" }])
+            let top = DesignText.metaLine([st.episode, StagePage.remaining(st.remainingSeconds)])
             if !top.isEmpty && !hidesTopLabel {
                 ThemeBadge(kind: .status(nil, onImage: true), text: top).padding(Theme.Space.xs)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

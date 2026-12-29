@@ -15,6 +15,10 @@ import PlayerCore
     static let actionButtonID = "home.actionButton"
 
     private(set) var barRequest: HomeTopRules.BarRequest = .automatic
+    /// Where „down“ from the tab bar leads (`BarReturn`); read by `BarReturnGate` only.
+    private(set) var barReturn = BarReturn<UUID>()
+    /// The shown rows in page order (from `keepRows`), for `barReturn`.
+    private(set) var shownRows: [UUID] = []
 
     @ObservationIgnored private var focus = HomeTopFocus(edge: .heroButtons)
     @ObservationIgnored private var tracker = TopEdgeTracker()
@@ -28,6 +32,8 @@ import PlayerCore
     @ObservationIgnored private var settle: Task<Void, Never>?
     /// The first arrival per appearance is always logged, later ones only when something is off.
     @ObservationIgnored private var loggedArrival = false
+    /// Set by `HomeView`: the focus came down from the tab bar and belongs into this row.
+    @ObservationIgnored var onBarReturn: ((UUID) -> Void)?
     /// Set by the scroll view (ScrollViewReader): scrolls to `topID`.
     @ObservationIgnored var scrollToTop: (() -> Void)?
     /// Set by the scroll view (ScrollViewReader): scrolls a home row (heading included) to the list's top edge.
@@ -59,6 +65,7 @@ import PlayerCore
     }
 
     func report(_ part: HomeTopFocus.Part, _ isFocused: Bool) {
+        if part == .heroButtons, isFocused { noteReturn { $0.focusedButtons() } }
         focus.set(part, isFocused)
         refresh()
     }
@@ -168,6 +175,14 @@ import PlayerCore
         rowSpans = rowSpans.filter { shown.contains($0.key) }
         unconfirmedRows = unconfirmedRows.union(shown.subtracting(kept)).intersection(shown)
         rowOrder = ids
+        if shownRows != ids { shownRows = ids }
+    }
+
+    /// Assigns only a real change (the gates of the rows read it).
+    private func noteReturn(_ change: (inout BarReturn<UUID>) -> Void) {
+        var r = barReturn
+        change(&r)
+        if r != barReturn { barReturn = r }
     }
 
     /// Phase 0a.1: rows whose stored frame an order change may have moved and that have not written it since.
@@ -193,7 +208,10 @@ import PlayerCore
     @ObservationIgnored private var rowReports: [UUID: Double] = [:]
 
     /// A row reported that it holds the focus (`HomeRowView.onFocusInside`).
-    func noteRowReported(_ id: UUID) { rowReports[id] = Self.now }
+    func noteRowReported(_ id: UUID) {
+        rowReports[id] = Self.now
+        noteReturn { $0.focused(row: id) }
+    }
 
     /// The row under a focus item of the home list (its centre in the list content, as `rescueLater`), or which
     /// step of the lookup failed (Phase 0a.2).
@@ -399,6 +417,7 @@ import PlayerCore
         loggedArrival = false
         // Back from another tab via the bar: the focus may still be in it.
         inBar = navigation == .top && Self.focusedItem().map(Self.isInTabBar) == true
+        noteReturn { $0.bar(entered: inBar) }
         updateRequest()
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIFocusSystem.movementDidFailNotification, object: nil, queue: .main) { [weak self] note in
@@ -412,6 +431,7 @@ import PlayerCore
     func stop() {
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
+        noteReturn { $0.pageLeft() }
         settle?.cancel()
         settle = nil
         headingChecks?.cancel()
@@ -429,6 +449,14 @@ import PlayerCore
         let nextInBar = !failed && navigation == .top && context.nextFocusedItem.map(Self.isInTabBar) == true
         if !failed, nextInBar != inBar {
             inBar = nextInBar
+            noteReturn { $0.bar(entered: nextInBar) }
+            if let row = barReturn.returning, shownRows.contains(row) {
+                // One hop: the rows learn first that those above are out of reach.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.barReturn.returning == row else { return }
+                    self.onBarReturn?(row)
+                }
+            }
             updateRequest()
         }
         if !failed {

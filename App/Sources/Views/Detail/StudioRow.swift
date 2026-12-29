@@ -79,6 +79,8 @@ private struct StudioPlate: View {
     @Environment(\.theme) private var theme
     /// Logo address that could not be loaded: the name instead.
     @State private var failedLogo: String?
+    /// Logo that is only a filled outline in one colour (`LogoShape`): the name instead.
+    @State private var lostLogo: String?
 
     static let logoHeight: CGFloat = 56
     static let logoMaxWidth: CGFloat = 220
@@ -92,13 +94,14 @@ private struct StudioPlate: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let logo = studio.logo, failedLogo != logo {
+        if let logo = studio.logo, failedLogo != logo, lostLogo != logo, !LogoShapes.isLost(logo) {
             RemoteImage(url: logo, maxPixels: 600, fit: true, placeholder: AnyView(Color.clear),
                         onFailure: { failedLogo = $0 })
                 // Template tint: the logo's shape in one colour, readable on the plate whatever its own colours.
                 .saturation(0)
                 .brightness(focused ? -1 : 1)
                 .frame(maxWidth: Self.logoMaxWidth, maxHeight: Self.logoHeight)
+                .task(id: logo) { if await LogoShapes.check(logo) { lostLogo = logo } }
         } else {
             Text(studio.name)
                 .textRoleInRow(.rowTitleEmphasis)
@@ -107,6 +110,46 @@ private struct StudioPlate: View {
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: Self.logoMaxWidth, minHeight: Self.logoHeight, maxHeight: Self.logoHeight)
         }
+    }
+}
+
+/// Logos already looked at (`LogoShape.lostInOneColour`), once per app run.
+@MainActor private enum LogoShapes {
+    private static var known: [String: Bool] = [:]
+
+    static func isLost(_ url: String) -> Bool { known[url] == true }
+
+    static func check(_ url: String) async -> Bool {
+        if let k = known[url] { return k }
+        guard let image = await TrimmedLogos.image(url) else { return false }
+        let lost = await Task.detached(priority: .userInitiated) { lostInOneColour(image) }.value
+        known[url] = lost
+        return lost
+    }
+
+    nonisolated private static func lostInOneColour(_ image: UIImage) -> Bool {
+        guard let source = image.cgImage else { return false }
+        let w = min(source.width, 160)
+        let h = max(1, source.height * w / max(1, source.width))
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = rgba.withUnsafeMutableBytes { raw -> Bool in
+            guard let c = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            c.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return false }
+        var alpha = [UInt8](repeating: 0, count: w * h), luminance = alpha
+        for i in 0..<(w * h) {
+            let a = Int(rgba[4 * i + 3])
+            alpha[i] = UInt8(a)
+            guard a > 0 else { continue }
+            // Premultiplied: divided by the alpha again.
+            let l = (299 * Int(rgba[4 * i]) + 587 * Int(rgba[4 * i + 1]) + 114 * Int(rgba[4 * i + 2])) / 1000
+            luminance[i] = UInt8(min(255, l * 255 / a))
+        }
+        return LogoShape.lostInOneColour(alpha: alpha, luminance: luminance, width: w, height: h)
     }
 }
 
