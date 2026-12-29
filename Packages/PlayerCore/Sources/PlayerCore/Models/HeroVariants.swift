@@ -53,6 +53,9 @@ public struct HeroInfoMetrics: Hashable, Sendable {
     /// Collapsed logo when there is room, and its smallest size (`HeroMetrics.compactLogo…`).
     public var compactLogo: CGFloat = 100
     public var compactLogoMin: CGFloat = 80
+    /// Collapsed full-screen info: its smallest logo, and the room kept free between the overview and the row heading.
+    public var fullscreenLogoMin: CGFloat = 64
+    public var fullscreenRowGap: CGFloat = 16
     /// Gap between the info parts (`Theme.Space.m`), collapsed and in a card `Theme.Space.s`.
     public var spacing: CGFloat = 20
     public var compactSpacing: CGFloat = 12
@@ -126,17 +129,24 @@ public struct HeroInfoMetrics: Hashable, Sendable {
         return min(open, max(0, top - frameGap - frameTop))
     }
 
-    /// The collapsed info of `style` as `HeroInfoCollapse` places it. Full screen standard is exactly the
-    /// collapsed info of Build 4 follow-up 2; a card adds its insets and the gap to the list.
+    /// Collapsed full screen: the ratings stand behind the meta line in one line. The saved line gives the overview its
+    /// second line and the row heading some room above it (user decision 29.12.).
+    public static func joinsRatings(_ style: LookHeroStyle, collapsed: Bool) -> Bool { collapsed && !isCard(style) }
+
+    /// The collapsed info of `style` as `HeroInfoCollapse` places it: full screen with joined meta and ratings line and
+    /// the gap to the row heading; a card adds its insets and the gap to the list.
     public func compactInfo(_ style: LookHeroStyle, level: LookHeroInfo) -> HeroInfoCollapse.CompactInfo {
         let p = HeroInfoParts.collapsed(level, style: style)
         let card = Self.isCard(style)
+        let joined = Self.joinsRatings(style, collapsed: true) && p.meta && p.ratings
         return HeroInfoCollapse.CompactInfo(topInset: card ? frameTop + cardInnerTop : topInset,
-                                            logoMax: compactLogo, logoMin: compactLogoMin, spacing: compactSpacing,
-                                            metaLine: p.meta ? metaLine : 0, ratings: p.ratings ? ratings : 0,
-                                            overview: p.overview ? overview : 0, gaps: p.count,
+                                            logoMax: compactLogo, logoMin: card ? compactLogoMin : fullscreenLogoMin,
+                                            spacing: compactSpacing,
+                                            metaLine: p.meta ? (joined ? max(0, metaLine - ratings) : metaLine) : 0,
+                                            ratings: p.ratings ? ratings : 0,
+                                            overview: p.overview ? overview : 0, gaps: p.count - (joined ? 1 : 0),
                                             badges: p.badges ? badges : 0,
-                                            bottomInset: card ? cardInnerBottom + frameGap : 0)
+                                            bottomInset: card ? cardInnerBottom + frameGap : fullscreenRowGap)
     }
 }
 

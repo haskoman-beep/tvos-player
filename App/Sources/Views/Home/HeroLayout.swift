@@ -98,19 +98,25 @@ struct HeroLayout: View {
         let logo: CGFloat = collapsed ? collapse.compactLogo : (card ? m.cardLogo : m.logo)
         let spacing: CGFloat = collapsed || card ? m.compactSpacing : m.spacing
         return HeroInfoStyle(parts: parts, title: title, logoHeight: logo, spacing: spacing,
-                             width: HeroMetrics.infoWidth(style), overviewLines: collapsed ? collapse.overviewLines : 2)
+                             width: HeroMetrics.infoWidth(style), titleWidth: HeroMetrics.titleWidth(style),
+                             overviewLines: collapsed ? collapse.overviewLines : 2,
+                             joinsRatings: HeroInfoMetrics.joinsRatings(style, collapsed: collapsed))
     }
 }
 
 extension HeroMetrics {
-    /// Task 5.2: width of the overview and title text. Full screen keeps today's `contentMaxWidth` (device-verified
-    /// line breaks); banner 860 (plan); carousel 700 after its 0.8 scale (laid out at 875).
+    /// Task 5.2: width of the overview. Full screen and banner 860: the line ends stay inside the dark part of
+    /// `HeroScrim` (user decision 29.12.; 1100 before); carousel 700 after its 0.8 scale (laid out at 875).
     static func infoWidth(_ style: LookHeroStyle) -> CGFloat {
         switch style {
-        case .banner: 860
+        case .banner, .vollbild, .aus: 860
         case .karussell: 700 / infoMetrics.carouselInfoScale
-        case .vollbild, .aus: Theme.Layout.contentMaxWidth
         }
+    }
+
+    /// Width of the title text: the full-screen name keeps `contentMaxWidth`, so long names do not get smaller.
+    static func titleWidth(_ style: LookHeroStyle) -> CGFloat {
+        HeroInfoMetrics.isCard(style) ? infoWidth(style) : Theme.Layout.contentMaxWidth
     }
 
     /// Task 5.2: leading inset of the button row: full screen at the content edge, banner and carousel inside the

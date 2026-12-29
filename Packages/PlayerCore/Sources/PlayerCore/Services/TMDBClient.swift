@@ -87,6 +87,11 @@ public struct TMDBClient: Sendable {
                                  defaultType: .movie, skipPeople: true)
     }
 
+    /// Popular films and series of this week (start view of the search page; people are left out).
+    public func trending() async throws -> [MetaPreview] {
+        try await results(url("/trending/all/week"), defaultType: .movie, skipPeople: true)
+    }
+
     public func imdbID(tmdbID: Int, type: MediaType) async throws -> String? {
         let u = try url("/\(type == .series ? "tv" : "movie")/\(tmdbID)/external_ids")
         let r = try JSONDecoder().decode(ExternalIDs.self, from: try await http.data(from: u))

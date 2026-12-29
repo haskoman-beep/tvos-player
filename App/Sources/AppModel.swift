@@ -927,6 +927,7 @@ final class AppModel {
         let removed = ProfileBlocks.remove(profile: id, from: progressStore.storage)
         FusionKitStore.setStoredSettings(nil, for: id)
         CollectionLinkStore.setStoredLinks(nil, for: id)
+        SearchHistoryStore.save(SearchHistory(), for: id)
         forgetNuvioProfile(id)   // plan_nuvio_konto T8: nuvio-<profile>.json and the in-memory state
         RemoteLog.info("speicher", "Profildaten entfernt · \(removed.count) Block/Blöcke")
     }

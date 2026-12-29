@@ -2,7 +2,7 @@ import SwiftUI
 import PlayerCore
 
 /// Task 5.3 (`detail.cast`): the cast of a title.
-/// - `kreise`: round portrait 150×150, the name below (meta), 26 apart.
+/// - `kreise`: round portrait 150×150, the name below in up to two lines (meta), 26 apart.
 /// - `karten`: card 170 wide with a portrait 170×220 (rounded), name and role.
 /// - `text`: one line „Mit A, B, C“ (meta, not focusable; the people stay reachable through the other styles).
 /// - `aus`: nothing (the caller drops the header too).
@@ -59,7 +59,8 @@ private struct CastPortrait: View {
     var body: some View {
         VStack(spacing: theme.space.xs) {
             picture
-            Text(member.name).textRoleInRow(.rowDetail).lineLimit(1)
+            // Two lines, always reserved: names break instead of ending in „…“, and all tiles stay equally high.
+            Text(member.name).textRoleInRow(.rowDetail).lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
             if !circle, let role = member.role {
                 Text(role).font(theme.type.font(.badge)).foregroundStyle(theme.color.secondary).lineLimit(1)
             }

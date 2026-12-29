@@ -112,12 +112,32 @@ import Testing
     #expect(HeroInfoParts.collapsed(.minimal, style: .karussell) == .of(.minimal))
 }
 
-@Test func fullscreenStandardCompactInfoIsTodays() {
+@Test func collapsedFullscreenInfoJoinsMetaAndRatings() {
     let m = HeroInfoMetrics.standard
     let c = m.compactInfo(.vollbild, level: .standard)
-    let today = HeroInfoCollapse.CompactInfo(topInset: 12, logoMax: 100, logoMin: 80, spacing: 12, metaLine: 30,
-                                             ratings: 34, overview: m.overview)
-    #expect(c == today)
+    #expect(c == HeroInfoCollapse.CompactInfo(topInset: 12, logoMax: 100, logoMin: 64, spacing: 12, metaLine: 0,
+                                              ratings: 34, overview: m.overview, gaps: 2, bottomInset: 16))
+    #expect(HeroInfoMetrics.joinsRatings(.vollbild, collapsed: true))
+    #expect(!HeroInfoMetrics.joinsRatings(.vollbild, collapsed: false))
+    #expect(!HeroInfoMetrics.joinsRatings(.banner, collapsed: true))
+    // Without ratings and meta line there is nothing to join.
+    #expect(m.compactInfo(.vollbild, level: .minimal).gaps == 0)
+}
+
+/// Sizes of the device log (list 404…1035, tallest row 627) and of the simulator (639): two lines of overview and free room above the heading.
+@Test func collapsedFullscreenInfoLeavesRoomAboveTheHeadingOnTheDevice() {
+    var m = HeroInfoMetrics.standard
+    for (overview, row, top) in [(74, 627, 247), (82, 627, 247), (74, 639, 235)] as [(CGFloat, CGFloat, CGFloat)] {
+        m.overview = overview
+        let l = HeroInfoCollapse.layout(screenHeight: 1080, pageTop: 157, bottomRoom: 45, rowHeight: row,
+                                        expandedTop: HomeTopEdge.rowsTop(style: .vollbild, info: .standard, metrics: m),
+                                        info: m.compactInfo(.vollbild, level: .standard))
+        #expect(l.fits)
+        #expect(l.collapsedTop == top)
+        #expect(l.overviewLines == 2)
+        let used = m.topInset + l.compactLogo + 2 * m.compactSpacing + m.ratings + m.overview
+        #expect(l.collapsedTop - used >= m.fullscreenRowGap)
+    }
 }
 
 @Test func cardHeightShrinksAboveTheCollapsedList() {

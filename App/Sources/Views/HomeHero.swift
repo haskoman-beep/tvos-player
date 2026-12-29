@@ -266,16 +266,7 @@ enum HeroMetrics {
     static let compactSpacing: CGFloat = Theme.Space.s
     /// Two lines of the overview (`.callout`, `lineLimit(2)`).
     static let overviewHeight: CGFloat = (UIFont.preferredFont(forTextStyle: .callout).lineHeight * 2).rounded(.up)
-    /// P2: the collapsed info as `HeroFullscreen` places it (PlayerCore `HeroInfoCollapse`): top inset, logo, meta line,
-    /// ratings and the two-line overview (device test 1: nothing is dropped any more).
-    static let compactInfo = HeroInfoCollapse.CompactInfo(topInset: Theme.Space.s, logoMax: compactLogoHeight,
-                                                          logoMin: compactLogoMin, spacing: compactSpacing,
-                                                          metaLine: metaLineHeight,
-                                                          ratings: ThemeBadge.TechSize.detail.height,   // InfoBadges.height
-                                                          overview: overviewHeight)
     /// Task 5.2: the hero pieces for PlayerCore (`HeroInfoMetrics`, today's tokens, measured overview).
-    /// `infoMetrics.compactInfo(.vollbild, level: .standard)` equals `compactInfo` (test
-    /// `fullscreenStandardCompactInfoIsTodays`).
     /// Review M2: every piece that has an app token is fed from it, so a token change cannot drift.
     static let infoMetrics: HeroInfoMetrics = {
         var m = HeroInfoMetrics.standard
@@ -327,7 +318,7 @@ struct HeroBackdrop: View {
     var body: some View {
         ZStack {
             HeroPicture(url: url, fallback: fallback)
-            HeroScrim()
+            HeroScrim(fullscreen: true)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -336,11 +327,21 @@ struct HeroBackdrop: View {
 
 /// Verläufe nach links und unten, damit die Info lesbar bleibt (Vollbild und Karten, Task 5.2).
 struct HeroScrim: View {
+    /// Full screen: the shade stays strong up to the end of the overview (`HeroMetrics.infoWidth`, 0.53 of the screen),
+    /// so its line ends reach 4.5 : 1 even on a white picture, and is gone right after it. A card keeps the old one.
+    var fullscreen = false
+
+    private var side: [Gradient.Stop] {
+        fullscreen
+            ? [.init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.64), location: 0.35),
+               .init(color: .black.opacity(0.54), location: 0.54), .init(color: .clear, location: 0.82)]
+            : [.init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.35), location: 0.45),
+               .init(color: .clear, location: 0.7)]
+    }
+
     var body: some View {
         ZStack {
-            LinearGradient(stops: [.init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.35), location: 0.45),
-                                   .init(color: .clear, location: 0.7)],
-                           startPoint: .leading, endPoint: .trailing)
+            LinearGradient(stops: side, startPoint: .leading, endPoint: .trailing)
             LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .black.opacity(0.6), location: 0.6),
                                    .init(color: .black.opacity(0.95), location: 1)],
                            startPoint: .top, endPoint: .bottom)

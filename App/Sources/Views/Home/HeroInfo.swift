@@ -29,11 +29,15 @@ struct HeroInfoStyle: Equatable {
     var title: LookHeroTitle
     var logoHeight: CGFloat
     var spacing: CGFloat
-    /// Width of the overview and the title text.
+    /// Width of the overview.
     var width: CGFloat
+    /// Width of the title text.
+    var titleWidth: CGFloat
     /// Lines of the overview: 2, or 1 in the collapsed info when the two lines leave the tallest row no room
     /// (`HeroInfoCollapse.Layout.overviewLines`, user decision 26.11.).
     var overviewLines: Int = 2
+    /// Meta line and ratings in one line (`HeroInfoMetrics.joinsRatings`).
+    var joinsRatings = false
 }
 
 /// Logo (sonst Name) und je nach `heroInfo` Metazeile Jahr · Laufzeit · FSK · Genre, Bewertungen, Beschreibung in
@@ -52,15 +56,23 @@ struct HeroInfo: View {
         let d = current
         VStack(alignment: .leading, spacing: style.spacing) {
             HeroTitle(item: item, logo: d?.logo ?? item.logo, loaded: d != nil, style: style)
-            if style.parts.meta {
-                // Meta ist Text, keine Plakette (§4.5): „2018 · 1 h 37 min · FSK 0 · Drama“.
-                MetaLine(parts: [item.releaseInfo, d?.runtime, d?.certification, d?.genre])
-                    .frame(height: HeroMetrics.metaLineHeight, alignment: .leading)
-            }
-            if style.parts.ratings {
-                InfoBadges(ratings: d.map { model.ratingBadges(imdbRating: $0.imdbRating, mdblist: $0.ratings) } ?? [],
-                           tech: [])
-                    .frame(height: InfoBadges.height, alignment: .leading)
+            if style.parts.meta || style.parts.ratings {
+                // One container for both arrangements: the parts keep their identity and move while the info collapses.
+                let lines = style.joinsRatings ? AnyLayout(HStackLayout(spacing: Theme.Space.m))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: style.spacing))
+                lines {
+                    if style.parts.meta {
+                        // Meta ist Text, keine Plakette (§4.5): „2018 · 1 h 37 min · FSK 0 · Drama“.
+                        MetaLine(parts: [item.releaseInfo, d?.runtime, d?.certification, d?.genre])
+                            .frame(height: HeroMetrics.metaLineHeight, alignment: .leading)
+                            .layoutPriority(1)
+                    }
+                    if style.parts.ratings {
+                        InfoBadges(ratings: d.map { model.ratingBadges(imdbRating: $0.imdbRating, mdblist: $0.ratings) } ?? [],
+                                   tech: [])
+                            .frame(height: InfoBadges.height, alignment: .leading)
+                    }
+                }
             }
             if style.parts.overview {
                 Text(d?.overview ?? item.description ?? "").font(.callout).lineLimit(style.overviewLines)
@@ -131,7 +143,7 @@ private struct HeroTitle: View {
                     .frame(maxWidth: 640, maxHeight: style.logoHeight, alignment: .bottomLeading)
             } else if showsName {
                 Text(item.name).textRole(.display).lineLimit(2).minimumScaleFactor(0.6)
-                    .frame(maxWidth: style.width, alignment: .bottomLeading)
+                    .frame(maxWidth: style.titleWidth, alignment: .bottomLeading)
             }
         }
         .frame(height: style.logoHeight, alignment: .bottomLeading)
