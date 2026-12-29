@@ -29,7 +29,7 @@ public enum PhoneImportDetect {
 
     /// Text der Rückmeldung zur Kennung (`unknown` bzw. ein `Refusal`).
     public static func noteText(_ code: String) -> String? {
-        if code == "unknown" { return "Schnell-Import nicht erkannt. Möglich: Addon-Manifest, TMDB-/Trakt-Liste, Collection-Link oder -Code (Widget-Export, Preview Pack, Collection-Export)." }
+        if code == "unknown" { return "Eingabe nicht erkannt. Möglich: Addon-Manifest, TMDB-/Trakt-Liste, Collection-Link oder -Code (Widget-Export, Preview Pack, Collection-Export)." }
         return Refusal(rawValue: code)?.text
     }
 
@@ -51,6 +51,19 @@ public enum PhoneImportDetect {
         // Wave F-o round 2: every other JSON link is a collection link; the TV detects the format from the content.
         _ = host
         if path.hasSuffix(".json") { return .command(.importCollectionLink(t)) }
+        return .unknown
+    }
+
+    /// The field „Liste oder Sammlung“ under „Startseite“: like `detect`, but what only the TV can judge (a link that
+    /// does not end in .json, code of an unknown format, a short form like `list:5`) still goes there, as it did with
+    /// the former single fields; the TV answers with the reason.
+    static func detectRow(_ raw: String) -> Result {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let found = detect(s)
+        guard found == .unknown, !s.isEmpty else { return found }
+        if s.hasPrefix("{") || s.hasPrefix("[") { return .command(.importCollectionCode(Data(s.utf8))) }
+        if TMDBLink.source(from: s) != nil || TraktLink.source(from: s) != nil { return .command(.addTMDBLink(s)) }
+        if let u = URL(string: s), ["http", "https"].contains(u.scheme?.lowercased() ?? ""), u.host != nil { return .command(.importCollectionLink(s)) }
         return .unknown
     }
 

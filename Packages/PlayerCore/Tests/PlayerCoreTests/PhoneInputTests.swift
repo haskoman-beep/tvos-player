@@ -34,19 +34,19 @@ private func state() -> PhoneHomeState {
 }
 
 @Test func phoneSectionsInTargetOrderWithAnchors() {
-    #expect(PhoneSection.allCases.map(\.title) == ["Schnell-Import", "Addons", "Konten & Schlüssel", "Nuvio-Konto", "Startseite", "Aussehen", "System"])
-    #expect(PhoneSection.allCases.map(\.rawValue) == ["import", "addon", "keys", "nuvio", "home", "aussehen", "system"])
+    #expect(PhoneSection.allCases.map(\.title) == ["Schnell-Import", "Addons", "Schlüssel", "Nuvio-Konto", "Startseite", "Aussehen", "Sicherung", "System"])
+    #expect(PhoneSection.allCases.map(\.rawValue) == ["import", "addon", "keys", "nuvio", "home", "aussehen", "sicherung", "system"])
     #expect(PhoneSection.url("http://h/?t=x", section: .home) == "http://h/?t=x#home")
     #expect(PhoneSection.url("http://h/?t=x", section: nil) == "http://h/?t=x")
     let page = PhoneInputPage()
     let (resp, _) = page.handle(req("GET /?t=tok HTTP/1.1\r\n\r\n"), profileName: "Ich", home: state()) { Data() }
     let html = String(data: resp.body, encoding: .utf8)!
-    let pos = ["id=import>", "id=addon>", "id=keys>", "id=nuvio>", "id=home>", "id=order>", "id=system>"].map { html.range(of: $0)?.lowerBound }
+    let pos = ["id=import>", "id=addon>", "id=keys>", "id=nuvio>", "id=home>", "id=order>", "id=aussehen>", "id=sicherung>", "id=system>"].map { html.range(of: $0)?.lowerBound }
     #expect(pos.allSatisfy { $0 != nil })
     #expect(pos.compactMap { $0 } == pos.compactMap { $0 }.sorted())
-    // Bestehende Felder bleiben (Namen unverändert), alle Schlüssel samt TorBox im Abschnitt „Konten & Schlüssel“ (wave S).
+    // Bestehende Felder bleiben (Namen unverändert), alle Schlüssel samt TorBox im Abschnitt „Schlüssel“ (wave S).
     for name in ["import", "addon", "key_tmdb", "key_mdblist", "key_trakt_id", "key_trakt_secret", "key_simkl_id",
-                 "key_torbox", "key_atvloadly", "key_playerlog", "nuvio_url", "nuvio_json", "tmdb_link", "kit_url", "backup_json"] {
+                 "key_torbox", "key_atvloadly", "key_playerlog", "row_import", "kit_url", "look_json", "icon_set", "backup_json"] {
         #expect(html.contains("name=\(name)"), "Feld \(name)")
     }
     // Task 1.8 (E-51): no TVDB key field, the app has no TVDB client.
@@ -83,6 +83,43 @@ private func state() -> PhoneHomeState {
     // Skript: Ziehen, Sperre während eines Zugs, Neuladen statt erneut senden.
     #expect(html.contains("pointerdown") && html.contains("classList.add('busy')") && html.contains("location.replace"))
     #expect(!html.contains("f.submit()"))
+}
+
+/// Redesign of the phone page: overview plus one view per section, all in one form.
+@Test func phonePageHasOverviewTilesAndViews() {
+    let html = PhoneInputPage().page(profileName: "Ich", note: nil, home: state(), nuvio: .connected(profileName: nil))
+    for s in PhoneSection.allCases where s != .quickImport {
+        #expect(html.contains("href=\"#\(s.rawValue)\""), "tile \(s)")
+        #expect(html.contains("<section class=view id=\(s.rawValue)>"), "view \(s)")
+    }
+    #expect(html.contains("3 Reihen, 1 ausgeblendet") && html.contains("Verbunden"))
+    // One menu per row; the page asks before it deletes, also without the sheet.
+    #expect(html.components(separatedBy: "<details class=menu>").count - 1 == 3)
+    // The views are hidden by the script only, so the page also works without it.
+    #expect(html.contains("classList.add('js')") && !PhoneInputPage.css.contains("\n.view{display:none"))
+    // A drag is followed on the document (a capture on the grip ends with the first move of the row).
+    #expect(html.contains("document.addEventListener('pointermove',move)") && !html.contains("setPointerCapture"))
+    // Every icon that is used is defined.
+    for part in html.components(separatedBy: "href=\"#i-").dropFirst() {
+        let name = part.prefix { $0 != "\"" }
+        #expect(html.contains("<symbol id=\"i-\(name)\""), "icon \(name)")
+    }
+}
+
+/// The one field for rows takes what the four former fields took.
+@Test func rowImportFieldTakesListsCollectionsAndCode() {
+    let page = PhoneInputPage()
+    func run(_ v: String) -> (String?, [PhoneCommand]) {
+        let (r, c) = page.handle(post("/submit", "row_import=" + v.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!), profileName: "Ich") { Data() }
+        return (r.extraHeaders["Location"], c)
+    }
+    #expect(run("https://www.themoviedb.org/list/5").1 == [.addTMDBLink("https://www.themoviedb.org/list/5")])
+    #expect(run("https://a.example/pack.json").1 == [.importCollectionLink("https://a.example/pack.json")])
+    #expect(run("https://a.example/pack?id=1").1 == [.importCollectionLink("https://a.example/pack?id=1")])
+    #expect(run("[1]").1 == [.importCollectionCode(Data("[1]".utf8))])
+    #expect(run("https://a.example/manifest.json").1 == [.addAddon("https://a.example/manifest.json")])
+    #expect(run("hallo") == ("/?imp=unknown", []))
+    #expect(run(#"{"profiles":[]}"#) == ("/?imp=backup", []))
 }
 
 @Test func orderSectionEmptyAndNotes() {

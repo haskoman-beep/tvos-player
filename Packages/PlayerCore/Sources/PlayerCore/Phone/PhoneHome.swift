@@ -11,16 +11,19 @@ public enum PhoneSection: String, CaseIterable, Sendable {
     case home
     /// Task 4.3: look from the configurator.
     case look = "aussehen"
+    /// Own view since the redesign; it used to stand at the end of „System“.
+    case backup = "sicherung"
     case system
 
     public var title: String {
         switch self {
         case .quickImport: "Schnell-Import"
         case .addon: "Addons"
-        case .keys: "Konten & Schlüssel"
+        case .keys: "Schlüssel"
         case .nuvio: "Nuvio-Konto"
         case .home: "Startseite"
         case .look: "Aussehen"
+        case .backup: "Sicherung"
         case .system: "System"
         }
     }

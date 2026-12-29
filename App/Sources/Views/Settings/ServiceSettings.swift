@@ -26,7 +26,7 @@ struct AccountSettingsRows: View {
         case .connected: "OK meldet ab."
         case .expired: "Anmeldung abgelaufen. OK meldet neu an, wartende Änderungen bleiben gemerkt."
         case .connectable: "Anmelden mit Code auf einem anderen Gerät."
-        case .missingClient: "Client ID am Handy unter „Konten & Schlüssel“ eintragen."
+        case .missingClient: "Client ID am Handy unter „Schlüssel“ eintragen."
         }
     }
 
