@@ -11,6 +11,14 @@ struct DetailExtras: View {
     /// Task 5.3: width of the cast row (layout „zentriert“: 860), nil = the page width.
     var castWidth: CGFloat? = nil
     @Environment(\.theme) private var theme
+    /// The other films of the title's series (`TMDBClient.otherParts`).
+    @State private var parts: [MetaPreview] = []
+
+    /// Similar titles without the films already listed as parts of the series.
+    private var similarTitles: [MetaPreview] {
+        let known = Set(parts.map(\.rowKey))
+        return known.isEmpty ? info.recommendations : info.recommendations.filter { !known.contains($0.rowKey) }
+    }
 
     /// Wave F-k: vertical room of „Ähnliche Titel“ (`.card` lift of a 360 pt poster + quality strip below).
     private var similarPadding: CGFloat {
@@ -32,7 +40,12 @@ struct DetailExtras: View {
     }
 
     var body: some View {
-        if theme.stage { stageSections } else { classicSections }
+        Group { if theme.stage { stageSections } else { classicSections } }
+            .task(id: info.filmSeries) {
+                guard let series = info.filmSeries, let tmdb = model.tmdb else { parts = []; return }
+                let found = (try? await tmdb.otherParts(of: series, than: info.tmdbID)) ?? []
+                if !Task.isCancelled { parts = found }
+            }
     }
 
     private var classicSections: some View {
@@ -45,7 +58,11 @@ struct DetailExtras: View {
                 SectionHeading(title: isSeries ? "Sender & Studios" : "Studios")
                 studios
             }
-            if !info.recommendations.isEmpty {
+            if let series = info.filmSeries, !parts.isEmpty {
+                SectionHeading(title: series.name)
+                posterRow(parts, key: "series", title: series.name)
+            }
+            if !similarTitles.isEmpty {
                 SectionHeading(title: "Ähnliche Titel")
                 similar
             }
@@ -64,7 +81,10 @@ struct DetailExtras: View {
             if !info.studioLogos.isEmpty {
                 stageSection(isSeries ? "Sender & Studios" : "Studios", room: Theme.Focus.tileRowPadding) { studios }
             }
-            if !info.recommendations.isEmpty { stageSection("Ähnliche Titel", room: similarPadding) { similar } }
+            if let series = info.filmSeries, !parts.isEmpty {
+                stageSection(series.name, room: similarPadding) { posterRow(parts, key: "series", title: series.name) }
+            }
+            if !similarTitles.isEmpty { stageSection("Ähnliche Titel", room: similarPadding) { similar } }
             if !aboutRows.isEmpty { stageSection("Über", room: 0) { about } }
         }
     }
@@ -94,9 +114,9 @@ struct DetailExtras: View {
     }
 
     /// Wave F-k: same room for the card lift as the home rows (poster at factor 1), at least 44.
-    private var similar: some View {
+    private func posterRow(_ titles: [MetaPreview], key: String, title: String) -> some View {
         WholeCardRow(gap: 40, padding: similarPadding) {
-            ForEach(info.recommendations) { m in
+            ForEach(titles) { m in
                 NavigationLinkish(route: .detail(m), onActivate: { $0 }, label: PosterCard(item: m))
                     .modifier(RestPrefetch(route: .detail(m)))
                     .tileMenu(m)   // Wave L
@@ -104,7 +124,11 @@ struct DetailExtras: View {
             }
         }
         // Wave F-k R1: these tiles prefetch their sources too (badge); log line per page, after 2 s of rest.
-        .environment(\.prefetchRow, PrefetchRow(key: "similar", title: "Ähnliche Titel"))
+        .environment(\.prefetchRow, PrefetchRow(key: key, title: title))
+    }
+
+    private var similar: some View {
+        posterRow(similarTitles, key: "similar", title: "Ähnliche Titel")
         .task(id: info.recommendations.map(\.id)) { noteSimilarBadges() }
         .onReceive(QualityBadgeCache.shared.stored) { ids in
             // Wave F-k R2 (m5): only when one of these titles got its sources (P3: batched IDs).

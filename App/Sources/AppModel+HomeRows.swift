@@ -18,8 +18,13 @@ struct CatalogLoad: Sendable {
 extension AppModel {
     /// Einträge einer Reihe; misst und loggt die Dauer jeder echten Abfrage („Reihe geladen <titel> <ms> ms“).
     func homeRowItems(_ s: CatalogSource) async -> CatalogLoad {
-        if case .continueWatching = s.kind { return await loadItems(s) }   // lokal, sofort
-        let key = "\(profile.id.uuidString)|\(s.id)"
+        let key = homeRowKey(s.id)
+        if case .continueWatching = s.kind {   // lokal, sofort
+            let r = await loadItems(s)
+            noteHomeRow(key, s, r)
+            homeRowLoadDone.send((id: s.id, load: r))
+            return r
+        }
         if let running = homeRowLoads[key] { return await running.value }
         // Build 7 review (L4): failed within 30 s and nothing stored: no new request (a row's retry forgets it first).
         if cache[s.id] == nil, recentLoadFailures.isRecent(s.id) { return CatalogLoad(items: [], failed: true) }
@@ -29,6 +34,7 @@ extension AppModel {
         let r = await task.value
         if homeRowLoads[key] == task { homeRowLoads[key] = nil }
         if r.failed { recentLoadFailures.mark(s.id) } else { recentLoadFailures.forget(s.id) }
+        noteHomeRow(key, s, r)
         homeRowLoadDone.send((id: s.id, load: r))
         if !r.fromCache {
             let ms = Int(Date().timeIntervalSince(t0) * 1000)
@@ -37,11 +43,58 @@ extension AppModel {
         return r
     }
 
+    private func homeRowKey(_ source: String) -> String { "\(profile.id.uuidString)|\(source)" }
+
+    /// Keeps the titles for the rows below and whether the list is empty. Only a real answer counts as empty: a failed
+    /// load, a missing key or addon keeps its row with the status tile.
+    private func noteHomeRow(_ key: String, _ s: CatalogSource, _ r: CatalogLoad) {
+        guard key == homeRowKey(s.id) else { return }   // profile switched meanwhile
+        if !r.failed { homeRowTitles[key] = r.items }
+        let answered = switch s.kind {
+        case .continueWatching, .upcoming: true
+        default: cache[s.id] != nil
+        }
+        let empty = !r.failed && answered && r.items.isEmpty
+        if empty != emptyHomeRows.contains(key) {
+            if empty { emptyHomeRows.insert(key) } else { emptyHomeRows.remove(key) }
+        }
+    }
+
+    /// Rows of the home page: fixed order, without the lists known to be empty.
+    var homeRows: [HomeRow] {
+        let rows = profile.home.rowsBelowHero(profile.appearance)
+        let empty = Set(HomeRowPreload.sources(rows).map(\.id) + [CatalogSource.continueWatching.id])
+            .filter { emptyHomeRows.contains(homeRowKey($0)) }
+        return empty.isEmpty ? rows : HomeLayout.filled(rows, empty: empty)
+    }
+
+    /// Lists left out right now: nobody shows them, so the page asks them again (`HomeView`).
+    var hiddenHomeSources: [CatalogSource] {
+        let shown = Set(homeRows.map(\.id))
+        return profile.home.rowsBelowHero(profile.appearance).compactMap { row in
+            guard !shown.contains(row.id), case .list(let s) = row.content else { return nil }
+            return s
+        }
+    }
+
+    /// Titles shown in the lists above a row.
+    func homeTitles(_ above: [RowItems.Above]) -> [MetaPreview] {
+        above.flatMap { a -> [MetaPreview] in
+            let items = homeRowTitles[homeRowKey(a.source.id)] ?? cache[a.source.id] ?? []
+            return a.shown.map { Array(items.prefix($0)) } ?? items
+        }
+    }
+
     /// Alle Listen der Startseite vorladen (oben zuerst, gleichzeitig höchstens `HomeRowPreload.limit`).
     /// Nur, was noch gar keinen Stand hat: Reihen aus dem Plattencache erneuern sich weiter erst beim ersten Zeigen
     /// (sonst stieße das Vorladen beim Start alle Erneuerungen auf einmal an).
     func preloadHomeRows(_ rows: [HomeRow]) async {
         await awaitCatalogSnapshot()
+        // Known from the last run: rows that are empty go before the user reaches them.
+        for s in HomeRowPreload.sources(rows) where cache[s.id]?.isEmpty == true {
+            noteHomeRow(homeRowKey(s.id), s, CatalogLoad(items: applySyncQueue(s, []), fromCache: true))
+        }
+        if rows.contains(where: { $0.content == .list(.continueWatching) }) { _ = await homeRowItems(.continueWatching) }
         let sources = HomeRowPreload.sources(rows).filter { $0.kind == .upcoming || cache[$0.id] == nil }
         guard !sources.isEmpty else { return }
         let t0 = Date()

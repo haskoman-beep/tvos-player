@@ -16,6 +16,10 @@ struct HomeRowView: View {
     var onFocusInside: ((Bool) -> Void)? = nil
     /// First row of a page without a focus memory (library): entered on its first card, later on the card left last.
     var entersAtStart = false
+    /// Home page: the lists above this one; their titles are not repeated here (`RowItems.once`).
+    var above: [RowItems.Above] = []
+    /// The items as loaded, before `once`.
+    @State private var loadedItems: [MetaPreview] = []
     /// Build 4 follow-up S4 (F-A-5): the loaded items and their cards (`ForEach` id `rowKey`, rank), built once when
     /// the items arrive instead of on every body pass. One value (S4 review), so ids and items cannot drift apart.
     @State private var list = RowList()
@@ -102,7 +106,8 @@ struct HomeRowView: View {
             // (retry tile) is still waiting for.
             let placeholder = focusBox.placeholderSlot ?? focusBox.pendingSlot
             // Task 4.1a (F-A-5): a catalog may list a title twice; one card per (type, id), the first wins.
-            list = RowList(loaded: r.items); failed = r.failed; loaded = true
+            loadedItems = r.items
+            list = RowList(loaded: once(r.items)); failed = r.failed; loaded = true
             // Fokus lag auf einem Platzhalter: an dieselbe Stelle der fertigen Reihe (bzw. auf die Statuskachel).
             // Erst im nächsten Durchlauf: dann gibt es die Karten schon.
             if let placeholder {
@@ -125,6 +130,12 @@ struct HomeRowView: View {
                     if let target { handOver(to: target) } else { focusPlaceholder(slot) }
                 }
             }
+        }
+        // A list above arrived or changed later: its titles go here too, unless the focus is in this row.
+        .onReceive(model.homeRowLoadDone) { e in
+            guard loaded, above.contains(where: { $0.source.id == e.id }), !rowHoldsFocus else { return }
+            let next = RowList(loaded: once(loadedItems))
+            if next != list { list = next }
         }
         // Build 6 (redraw): no `onChange(of: focusedRoute)` here any more. Before, the row read its focus state at body
         // time (these handlers, the cards' focus flags) and every focus move (old card → nil → new card) ran the whole
@@ -177,6 +188,11 @@ struct HomeRowView: View {
             // Wave F-p R1: page left with focus in this row before its prefetch rest ended: no stale request.
             if let r = focusBox.card { StreamPrefetcher.shared.cancelRest(r) }
         }
+    }
+
+    private func once(_ items: [MetaPreview]) -> [MetaPreview] {
+        guard !above.isEmpty else { return items }
+        return RowItems.once(items, above: model.homeTitles(above), keeping: focusBox.lastCard?.heroPreview.rowKey)
     }
 
     /// Review M1: focus left the row: a pending hand-over ends here (no stale restart on a later visit).
@@ -535,8 +551,13 @@ struct HomeRowView: View {
     private func claimFocusTarget() {
         guard let focusTarget, focusTarget.claim(.row(row.id)) else { return }
         let target = rememberedRoute ?? firstRoute
-        DispatchQueue.main.async {
-            if let target { focusCard(target) } else { focusPlaceholder(0) }
+        // A context menu that is still closing (about 0.6 s) takes the focus again: ask until the row has it.
+        Task { @MainActor in
+            for _ in 0..<12 {
+                if let target { focusCard(target) } else { focusPlaceholder(0) }
+                try? await Task.sleep(for: .milliseconds(100))
+                if focusBox.card != nil || focusBox.placeholderSlot != nil { return }
+            }
         }
     }
 

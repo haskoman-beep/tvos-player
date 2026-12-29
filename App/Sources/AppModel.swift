@@ -93,6 +93,11 @@ final class AppModel {
     let catalogDisk = CatalogDiskStore()
     /// Welle F-f: laufende Reihen-Ladungen je Profil und Quelle (AppModel+HomeRows); Reihe und Vorladen teilen sie.
     @ObservationIgnored var homeRowLoads: [String: Task<CatalogLoad, Never>] = [:]
+    /// Titles of the lists of the home page as last loaded, per profile and source: a title stands in the topmost row only
+    /// (`RowItems.once`).
+    @ObservationIgnored var homeRowTitles: [String: [MetaPreview]] = [:]
+    /// Lists that answered without a title (same key); the home page leaves these rows out.
+    var emptyHomeRows: Set<String> = []
     /// Build 7 (folder): folder id → sources started ahead when its tile rested in focus (page log line) and when
     /// (at most one warm-up per folder a minute, so a failing catalog is not asked on every rest).
     @ObservationIgnored var folderPrefetches: [String: (count: Int, at: Date)] = [:]

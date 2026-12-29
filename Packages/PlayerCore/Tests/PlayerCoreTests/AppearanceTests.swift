@@ -65,7 +65,7 @@ import Testing
     let l = HomeLayout(rows: [collHero, wl])
     #expect(l.heroSource(Appearance(heroRowID: collHero.id))?.id == wl.id)
     #expect(l.heroSource(Appearance())?.id == wl.id)
-    #expect(l.rowsBelowHero(Appearance()).map(\.id) == [collHero.id, wl.id])
+    #expect(l.rowsBelowHero(Appearance()).map(\.id) == [wl.id, collHero.id])   // the watchlist stands above
     // Only collections: no hero, the page uses the layout without hero.
     #expect(HomeLayout(rows: [collHero]).heroSource(Appearance(heroRowID: collHero.id)) == nil)
 }
@@ -77,7 +77,7 @@ import Testing
     let l = HomeLayout(rows: [cw, hero, wl])
     #expect(l.rowsBelowHero(Appearance()).map(\.id) == [cw.id, wl.id])
     // Hero-Quelle ist eine normale Liste: bleibt als Reihe sichtbar.
-    #expect(l.rowsBelowHero(Appearance(heroRowID: wl.id)).map(\.id) == [cw.id, hero.id, wl.id])
+    #expect(l.rowsBelowHero(Appearance(heroRowID: wl.id)).map(\.id) == [cw.id, wl.id, hero.id])
     // Hero aus: nichts wird ausgeblendet.
-    #expect(l.rowsBelowHero(Appearance(heroEnabled: false)).map(\.id) == [cw.id, hero.id, wl.id])
+    #expect(l.rowsBelowHero(Appearance(heroEnabled: false)).map(\.id) == [cw.id, wl.id, hero.id])
 }

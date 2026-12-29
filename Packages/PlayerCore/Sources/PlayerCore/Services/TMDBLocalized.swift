@@ -35,6 +35,15 @@ public struct LocalizedMeta: Sendable, Equatable {
     /// Sprache (`iso_639_1`) dieses Trailers, falls TMDB sie angibt.
     public var trailerYouTubeLanguage: String?
     public var recommendations: [MetaPreview] = []
+    /// Film series the title belongs to.
+    public var filmSeries: FilmSeries?
+}
+
+/// A TMDB collection as named on the page of one of its films („Dune Filmreihe“).
+public struct FilmSeries: Sendable, Hashable {
+    public var id: Int
+    public var name: String
+    public init(id: Int, name: String) { self.id = id; self.name = name }
 }
 
 public struct CastMember: Sendable, Equatable, Identifiable {
@@ -94,6 +103,17 @@ extension TMDBClient {
                         ["append_to_response": extra, "include_image_language": "\(languageCode),en,null",
                          "include_video_language": "\(languageCode),en,null"])
         return Self.parseLocalized(try await http.data(from: u), lang: languageCode, region: regionCode, series: series)
+    }
+
+    /// The other films of a series by release date; parts without a date are only announced and left out.
+    public func otherParts(of series: FilmSeries, than tmdbID: Int) async throws -> [MetaPreview] {
+        let obj = try JSONSerialization.jsonObject(with: try await http.data(from: url("/collection/\(series.id)"))) as? [String: Any]
+        let dated = (obj?["parts"] as? [[String: Any]] ?? []).compactMap { p -> (String, MetaPreview)? in
+            guard let date = p["release_date"] as? String, !date.isEmpty, p["id"] as? Int != tmdbID,
+                  let m = Self.preview(p, defaultType: .movie) else { return nil }
+            return (date, m)
+        }
+        return dated.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
     public func season(tmdbID: Int, season: Int) async throws -> [Int: LocalizedEpisode] {
@@ -177,6 +197,9 @@ extension TMDBClient {
             m.writers = Array(Set(crew.filter { ["Screenplay", "Writer"].contains($0["job"] as? String ?? "") }.compactMap { nonEmpty($0["name"]) })).sorted()
             m.studioLogos = Array(studios("production_companies").prefix(3))
             m.studios = m.studioLogos.map(\.name)
+            if let c = o["belongs_to_collection"] as? [String: Any], let id = c["id"] as? Int, let name = nonEmpty(c["name"]) {
+                m.filmSeries = FilmSeries(id: id, name: name)
+            }
             m.budget = (o["budget"] as? Int).flatMap { $0 > 0 ? $0 : nil }
             m.revenue = (o["revenue"] as? Int).flatMap { $0 > 0 ? $0 : nil }
             m.releaseDate = nonEmpty(o["release_date"])

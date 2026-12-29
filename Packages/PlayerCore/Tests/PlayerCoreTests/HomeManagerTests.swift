@@ -115,7 +115,7 @@ private func rows(_ n: Int) -> HomeLayout {
     let l = rows(3)
     var m = HomeManager(layout: l)
     guard case .added(let first, at: 3) = m.toggle(.collection(id: "neu1")) else { Issue.record("add"); return }
-    guard case .added(let second, at: 4) = m.toggle(.list(.watchlist)) else { Issue.record("add 2"); return }
+    guard case .added(let second, at: 4) = m.toggle(.list(.upcoming)) else { Issue.record("add 2"); return }
     #expect(m.rows.suffix(2).map(\.id) == [first.id, second.id] && m.isNew(first.id) && m.isNew(second.id))
     #expect(m.focusAfterBrowser(previous: .add) == .row(first.id))
     #expect(HomeManager.Event.added(first, at: 3).logText(title: "Kino") == "Reihe hinzugefügt an 4: Kino")

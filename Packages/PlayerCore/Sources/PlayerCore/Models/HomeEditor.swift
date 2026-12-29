@@ -35,6 +35,9 @@ public struct HomeEditor: Sendable {
     /// In dieser Sitzung hinzugefügte Reihen, in Reihenfolge des Hinzufügens (Markierung „neu“ im Verwalter).
     public private(set) var added: [UUID] = []
 
+    /// Fixed order of the home page (`HomeLayout.arranged`).
+    mutating func arrange() { layout.rows = HomeLayout.arranged(layout.rows) }
+
     public func isNew(_ id: UUID) -> Bool { added.contains(id) }
 
     @discardableResult

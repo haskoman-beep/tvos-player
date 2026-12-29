@@ -83,8 +83,9 @@ import PlayerCore
     }
 
     /// S5: a row's frame in `contentSpace` changed (row built by the lazy list, or its height changed).
-    func setRowFrame(_ id: UUID, _ frame: CGRect) {
-        rowSpans[id] = HomeRowSpan(minY: Double(frame.minY), maxY: Double(frame.maxY))
+    func setRowFrame(_ id: UUID, _ frame: CGRect, from place: HomeRowPlaces<UUID>.Place) {
+        rowPlaces.report(id, HomeRowSpan(minY: Double(frame.minY), maxY: Double(frame.maxY)), from: place)
+        rowSpans[id] = rowPlaces.span(id)
         unconfirmedRows.remove(id)
     }
 
@@ -174,6 +175,13 @@ import PlayerCore
         let kept = rowOrder.isEmpty ? shown : HomeRowJump.keptFrames(old: rowOrder, new: ids)
         rowSpans = rowSpans.filter { shown.contains($0.key) }
         unconfirmedRows = unconfirmedRows.union(shown.subtracting(kept)).intersection(shown)
+        // The first row changed: the old and the new one stand in another stack now, with a frame written there.
+        let moved = Set([rowOrder.first, ids.first].compactMap { $0 }).intersection(shown)
+        let newFirst = rowOrder.first != ids.first
+        rowPlaces.ordered(ids)
+        if newFirst {
+            for id in moved { if let s = rowPlaces.span(id), s != rowSpans[id] { rowSpans[id] = s; unconfirmedRows.remove(id) } }
+        }
         rowOrder = ids
         if shownRows != ids { shownRows = ids }
     }
@@ -184,6 +192,8 @@ import PlayerCore
         change(&r)
         if r != barReturn { barReturn = r }
     }
+
+    @ObservationIgnored private var rowPlaces = HomeRowPlaces<UUID>()
 
     /// Phase 0a.1: rows whose stored frame an order change may have moved and that have not written it since.
     @ObservationIgnored private var unconfirmedRows: Set<UUID> = []

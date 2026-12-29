@@ -74,7 +74,7 @@ public struct Appearance: Codable, Sendable, Hashable {
 
 extension HomeLayout {
     /// Reihe, deren Titel im Hero laufen: explizit gewählt, sonst erste Hero-Reihe,
-    /// sonst erste Liste außer Weiterschauen und „Heute neu“; nil, wenn der Hero aus ist.
+    /// sonst erste Liste außer Weiterschauen und „Heute neu“ (die Merkliste zuletzt, sie steht fest oben); nil, wenn der Hero aus ist.
     public func heroSource(_ a: Appearance) -> HomeRow? {
         guard a.heroEnabled else { return nil }
         // Task 4.1a round 2 (M2): only list rows can feed the hero (a collection holds folders, nothing to play);
@@ -82,15 +82,16 @@ extension HomeLayout {
         func isList(_ r: HomeRow) -> Bool { if case .list = r.content { true } else { false } }
         if let id = a.heroRowID, let r = rows.first(where: { $0.id == id }), isList(r) { return r }
         if let r = rows.first(where: { $0.style == .hero && isList($0) }) { return r }
-        return rows.first { row in
-            if case .list(let s) = row.content, s.kind != .continueWatching, s.kind != .upcoming { return true }
-            return false
+        func feeds(_ r: HomeRow, watchlist: Bool) -> Bool {
+            guard case .list(let s) = r.content, s.kind != .continueWatching, s.kind != .upcoming else { return false }
+            return watchlist || s.kind != .watchlist
         }
+        return rows.first { feeds($0, watchlist: false) } ?? rows.first { feeds($0, watchlist: true) }
     }
 
-    /// Alle Reihen unter dem Hero; eine Hero-Reihe, die selbst Hero-Quelle ist, entfällt.
+    /// Alle Reihen unter dem Hero in fester Ordnung (`arranged`); eine Hero-Reihe, die selbst Hero-Quelle ist, entfällt.
     public func rowsBelowHero(_ a: Appearance) -> [HomeRow] {
-        guard let src = heroSource(a), src.style == .hero else { return rows }
-        return rows.filter { $0.id != src.id }
+        guard let src = heroSource(a), src.style == .hero else { return Self.arranged(rows) }
+        return Self.arranged(rows.filter { $0.id != src.id })
     }
 }

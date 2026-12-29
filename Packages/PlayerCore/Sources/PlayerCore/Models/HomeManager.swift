@@ -76,6 +76,7 @@ public struct HomeManager: Sendable {
 
     public init(layout: HomeLayout, hidden: [HomeRow] = [], added: [UUID] = []) {
         editor = HomeEditor(layout: layout, added: added)
+        editor.arrange()
         self.hidden = hidden
     }
 
@@ -108,8 +109,10 @@ public struct HomeManager: Sendable {
     /// Reihen noch da sind; ein laufendes Verschieben bricht ab. false = nichts zu tun.
     @discardableResult
     public mutating func adopt(layout new: HomeLayout, hidden newHidden: [HomeRow]) -> Bool {
-        guard new != layout || newHidden != hidden else { return false }
-        editor = HomeEditor(layout: new, added: editor.added)
+        var next = HomeEditor(layout: new, added: editor.added)
+        next.arrange()
+        guard next.layout != layout || newHidden != hidden else { return false }
+        editor = next
         hidden = newHidden
         moving = nil
         return true
@@ -126,24 +129,25 @@ public struct HomeManager: Sendable {
     // MARK: Aktionsleiste
 
     public mutating func moveToTop(_ id: UUID) -> Outcome {
-        let m = editor.moveToTop(id)
-        return outcome(id, m)
+        place(id) { $0.moveToTop(id) }
     }
 
     public mutating func moveToBottom(_ id: UUID) -> Outcome {
-        let m = editor.moveToBottom(id)
-        return outcome(id, m)
+        place(id) { $0.moveToBottom(id) }
     }
 
     /// „An Position …“, `position` 1-basiert (wird begrenzt).
     public mutating func move(_ id: UUID, toPosition position: Int) -> Outcome {
-        let m = editor.move(id, to: position - 1)
-        return outcome(id, m)
+        place(id) { $0.move(id, to: position - 1) }
     }
 
-    private func outcome(_ id: UUID, _ m: RowMove?) -> Outcome {
-        guard let m, let at = layout.index(of: id) else { return Outcome(event: nil, focus: entryFocus(row: id)) }
-        return Outcome(event: .moved(rows[at], m), focus: .row(id))
+    /// A move within the fixed order (`HomeLayout.arranged`); no event when the row ends where it was.
+    private mutating func place(_ id: UUID, _ change: (inout HomeEditor) -> Void) -> Outcome {
+        guard let from = layout.index(of: id) else { return Outcome(event: nil, focus: entryFocus(row: id)) }
+        change(&editor)
+        editor.arrange()
+        guard let to = layout.index(of: id), to != from else { return Outcome(event: nil, focus: .row(id)) }
+        return Outcome(event: .moved(rows[to], RowMove(from: from, to: to)), focus: .row(id))
     }
 
     public mutating func cycleStyle(_ id: UUID) -> Outcome {
@@ -171,8 +175,10 @@ public struct HomeManager: Sendable {
     /// „Wieder einblenden“: unten anhängen, Fokus auf die Reihe. Lag der Inhalt schon auf der Startseite,
     /// verschwindet nur der Eintrag (kein Ereignis), Fokus auf die vorhandene Reihe.
     public mutating func restore(_ id: UUID) -> Outcome {
-        switch editor.restore(id, from: &hidden) {
-        case let .restored(row, at)?: Outcome(event: .restored(row, at: at), focus: .row(row.id))
+        let result = editor.restore(id, from: &hidden)
+        editor.arrange()
+        return switch result {
+        case let .restored(row, at)?: Outcome(event: .restored(row, at: layout.index(of: row.id) ?? at), focus: .row(row.id))
         case let .alreadyOnHome(row)?: Outcome(event: nil, focus: .row(row.id))
         case nil: Outcome(event: nil, focus: restorable.first.map { .hidden($0.id) } ?? entryFocus(row: nil))
         }
@@ -212,6 +218,7 @@ public struct HomeManager: Sendable {
     public mutating func step(up: Bool) -> Bool {
         guard let m = moving, let before = layout.index(of: m.id) else { return false }
         if up { editor.moveUp() } else { editor.moveDown() }
+        editor.arrange()
         return layout.index(of: m.id) != before
     }
 
@@ -232,12 +239,10 @@ public struct HomeManager: Sendable {
         guard let m = moving, let to = layout.index(of: m.id) else { return endMove() }
         moving = nil
         editor = HomeEditor(layout: current, added: editor.added)
+        editor.arrange()
         hidden = currentHidden
         guard layout.index(of: m.id) != nil else { return Outcome(event: nil, focus: entryFocus(row: nil)) }
-        guard let move = editor.move(m.id, to: to), let at = layout.index(of: m.id) else {
-            return Outcome(event: nil, focus: .row(m.id))
-        }
-        return Outcome(event: .moved(rows[at], move), focus: .row(m.id))
+        return place(m.id) { $0.move(m.id, to: to) }
     }
 
     /// Menu: alte Stelle wiederherstellen.
@@ -262,6 +267,7 @@ public struct HomeManager: Sendable {
             return .removed(existing, at: at)
         }
         let id = editor.insert(content, style: style, hidden: &hidden)
+        editor.arrange()
         let at = layout.index(of: id) ?? (count - 1)
         return .added(rows[at], at: at)
     }

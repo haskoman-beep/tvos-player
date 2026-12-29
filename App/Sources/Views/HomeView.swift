@@ -38,7 +38,7 @@ struct HomeView: View {
         let layout = model.profile.home
         let appearance = model.profile.appearance
         let hero = layout.heroSource(appearance)
-        let rows = layout.rowsBelowHero(appearance)
+        let rows = model.homeRows
         // Task 4.1a (F-A-4): a failed or empty hero source keeps the hero layout (status in the hero frame); switching
         // the whole layout rebuilt every row and lost the focus.
         // Task 5.2: hero style, info and title from the look (`aus` = no hero source, `Profile.themeLook`).
@@ -50,7 +50,7 @@ struct HomeView: View {
         // confirmations are separate steps (same modifiers, same order).
         let page = pageLifecycle(pageContent(rows, showsHero: showsHero, look: look),
                                  showsHero: showsHero, look: look, edge: edge)
-        return pageConfirmations(pageData(page, hero: hero, rows: rows))
+        return pageConfirmations(pageEmptyRows(pageData(page, hero: hero, rows: rows), rows: rows))
     }
 
     /// With hero: the hero page; without: the row list alone.
@@ -167,6 +167,31 @@ struct HomeView: View {
             .onChange(of: manager) { old, new in if old != nil, new == nil { TabBarGuard.shared.check(.popped) } }
     }
 
+    /// Rows that come and go with their first and last title (split from `pageData` for the type checker).
+    private func pageEmptyRows(_ page: some View, rows: [HomeRow]) -> some View {
+        let ids: [UUID] = rows.map(\.id)
+        return page
+            // Rows left out because they are empty ask again whenever a shown row would (watched, marked, new day …).
+            .task(id: emptyRowsKey) { for s in model.hiddenHomeSources { _ = await model.homeRowItems(s) } }
+            // The watchlist changes without a load (title marked or taken off): the row comes or goes with it.
+            .task(id: model.watchlistRevision) {
+                guard model.profile.home.rows.contains(where: { $0.content == .list(.watchlist) }) else { return }
+                _ = await model.homeRowItems(.watchlist)
+            }
+            .onChange(of: ids) { old, new in
+                guard !rowFocus.state.covered, let row = topWatch.barReturn.focusedRow,
+                      let next = HomeLayout.neighbour(of: row, old: old, new: new) else { return }
+                focusTarget.request(.row(next))
+            }
+    }
+
+    private var emptyRowsKey: String {
+        let hidden = model.hiddenHomeSources
+        guard !hidden.isEmpty else { return "" }
+        let progress = model.progress.continueWatching().first.map { "\($0.item.id)\($0.updated.timeIntervalSince1970)" } ?? ""
+        return hidden.map { $0.id + model.catalogStamp(.list($0)) }.joined(separator: ",") + progress
+    }
+
     /// Hide/delete confirmations of the context menu (split from `pageData` for the type checker).
     private func pageConfirmations(_ page: some View) -> some View {
         page
@@ -202,7 +227,8 @@ struct HomeView: View {
                 ScrollView(.vertical) {
                     heroListContent(rows, look: look)
                     .padding(.top, HeroMetrics.listPadding)
-                    .padding(.bottom, 60)
+                    // Stage: with more room the button below pushed the heading of the last row into the info text.
+                    .padding(.bottom, theme.cards.home.stage ? Theme.Space.s : 60)
                     .coordinateSpace(.named(HomeTopEdgeWatch.contentSpace))   // S5: row frames
                     // b8 review 3: frames of rows no longer on the page are dropped.
                     .onChange(of: rows.map(\.id), initial: true) { _, ids in topWatch.keepRows(ids) }
@@ -324,7 +350,7 @@ struct HomeView: View {
     private func rescueFailedMove(up: Bool, from row: UUID) {
         // b7 review 5: the rescue's own scroll wins; the focus scroll target stays as proposed for a moment.
         topWatch.noteRescue()
-        let rows = model.profile.home.rowsBelowHero(model.profile.appearance)
+        let rows = model.homeRows
         let look = model.profile.themeLook.home
         let hasHero = HomeTopEdge.showsHero(look.heroStyle, hasHeroSource: model.profile.home.heroSource(model.profile.appearance) != nil)
         let edge: HomeTopEdge = hasHero ? .heroButtons : .firstRow
@@ -447,9 +473,11 @@ struct HomeView: View {
         let firstRow = (after ?? rows.first)?.id
         let space = HomeTopEdgeWatch.contentSpace
         let watch = topWatch
+        let all = model.homeRows
+        let place: HomeRowPlaces<UUID>.Place = !hero || !theme.cards.home.stage ? .whole : after == nil ? .head : .list
         ForEach(rows) { row in
             HomeRowView(row: row, onActivate: { $0 }, focusTarget: focusTarget, menu: HomeRowMenu(
-                canMoveUp: (layout.index(of: row.id) ?? 0) > 0,
+                canMoveUp: layout.canMoveUp(row.id),
                 edit: { manager = ManagerTarget(row: row.id) },
                 moveToTop: { quick { $0.moveToTop(row.id) } },
                 hide: { hideCandidate = row },
@@ -463,11 +491,11 @@ struct HomeView: View {
                     // Without a hero the first row is the top edge: `TopEdgeScroll` snaps the page to the very top.
                     if inside, hero || row.id != firstRow { showHeading(of: row) }
                     if !inside, headingRow == row.id { headingRow = nil }
-                })
+                }, above: RowItems.sourcesAbove(row.id, rows: all))
             .modifier(BarReturnGate(watch: watch, row: row.id))
             // S5: the row's frame in the list content (the scroll target of `scrollToRow`); changes only with the
             // layout, not per scroll frame, and is stored without a re-render.
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { watch.setRowFrame(row.id, $0) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { watch.setRowFrame(row.id, $0, from: place) }
         }
         if layout.rows.isEmpty, after == nil {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -527,7 +555,7 @@ struct HomeView: View {
         let layout = m.layout, hidden = m.hidden
         model.update { $0.home = layout; $0.hiddenRows = hidden }
         RemoteLog.info("home", e.logText(title: model.homeRowTitle(e.row.content)) + " (Kontextmenü)")
-        let shown = layout.rowsBelowHero(model.profile.appearance).map(\.id)
+        let shown = model.homeRows.map(\.id)
         let target = HomeManager.homeTarget(outcome.focus, rows: layout.rows.map(\.id), shown: shown)
         focusTarget.request(target)
         let name = focusTarget.logName(target) { id in

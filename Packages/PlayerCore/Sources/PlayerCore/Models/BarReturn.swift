@@ -29,6 +29,9 @@ public struct BarReturn<Row: Hashable & Sendable>: Sendable, Equatable {
     /// filler of a focus section first).
     public var returning: Row? { place == .between ? last : nil }
 
+    /// The row that has the focus; nil in the bar, on the buttons and on the way back.
+    public var focusedRow: Row? { place == .page ? last : nil }
+
     /// `order`: the rows of the page from the top. A row that left the page blocks nothing.
     public func isBlocked(row: Row, order: [Row]) -> Bool {
         guard let last, let goal = order.firstIndex(of: last), let i = order.firstIndex(of: row) else { return false }
