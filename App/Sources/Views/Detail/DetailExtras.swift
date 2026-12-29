@@ -48,44 +48,54 @@ struct DetailExtras: View {
             }
     }
 
+    private var sections: [DetailSection] {
+        DetailSection.order(cast: showsCast, studios: !info.studioLogos.isEmpty, series: info.filmSeries != nil && !parts.isEmpty,
+                            similar: !similarTitles.isEmpty, about: !aboutRows.isEmpty)
+    }
+
+    private func title(_ s: DetailSection) -> String {
+        switch s {
+        case .studios: isSeries ? "Sender & Studios" : "Studios"
+        case .cast: "Besetzung"
+        case .series: info.filmSeries?.name ?? ""
+        case .similar: "Ähnliche Titel"
+        case .about: "Über"
+        }
+    }
+
+    @ViewBuilder private func content(_ s: DetailSection) -> some View {
+        switch s {
+        case .studios: studios
+        case .cast: cast
+        case .series: posterRow(parts, key: "series", title: title(.series))
+        case .similar: similar
+        case .about: about
+        }
+    }
+
+    /// Lift room the rows of a section have above and below themselves.
+    private func room(_ s: DetailSection) -> CGFloat {
+        switch s {
+        case .studios, .cast: Theme.Focus.tileRowPadding
+        case .series, .similar: similarPadding
+        case .about: 0
+        }
+    }
+
     private var classicSections: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
-            if showsCast {
-                SectionHeading(title: "Besetzung")
-                cast
-            }
-            if !info.studioLogos.isEmpty {
-                SectionHeading(title: isSeries ? "Sender & Studios" : "Studios")
-                studios
-            }
-            if let series = info.filmSeries, !parts.isEmpty {
-                SectionHeading(title: series.name)
-                posterRow(parts, key: "series", title: series.name)
-            }
-            if !similarTitles.isEmpty {
-                SectionHeading(title: "Ähnliche Titel")
-                similar
-            }
-            if !aboutRows.isEmpty {
-                SectionHeading(title: "Über")
-                about
+            ForEach(sections, id: \.self) { s in
+                SectionHeading(title: title(s))
+                content(s)
             }
         }
     }
 
     /// Stage: a heading stands close to its row and far from the row above it. The rows bring room for the lift of a
-    /// focused card; it counts as part of these gaps. The studios follow the cast: who is in it, who made it.
+    /// focused card; it counts as part of these gaps.
     private var stageSections: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showsCast { stageSection("Besetzung", room: Theme.Focus.tileRowPadding) { cast } }
-            if !info.studioLogos.isEmpty {
-                stageSection(isSeries ? "Sender & Studios" : "Studios", room: Theme.Focus.tileRowPadding) { studios }
-            }
-            if let series = info.filmSeries, !parts.isEmpty {
-                stageSection(series.name, room: similarPadding) { posterRow(parts, key: "series", title: series.name) }
-            }
-            if !similarTitles.isEmpty { stageSection("Ähnliche Titel", room: similarPadding) { similar } }
-            if !aboutRows.isEmpty { stageSection("Über", room: 0) { about } }
+            ForEach(sections, id: \.self) { s in stageSection(title(s), room: room(s)) { content(s) } }
         }
     }
 
