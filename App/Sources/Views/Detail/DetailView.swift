@@ -109,6 +109,8 @@ struct DetailView: View {
     @State private var headEpisode: String?
     /// Stage: top of the scroll area on screen (tab bar or sidebar).
     @State private var scrollAreaTop: CGFloat = 157
+    /// This page in the frame meter.
+    @State private var meterID = UUID()
 
     init(item: MetaPreview) {
         self.item = item
@@ -156,7 +158,11 @@ struct DetailView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
                     if stage, scrollAreaHeight == 0 || headEpisode == nil, abs(y - scrollAreaTop) >= 1 { scrollAreaTop = y }
                 }
-                .onChange(of: focus) { old, f in if stage { followFocus(f, from: old, proxy) } }
+                .onChange(of: focus) { old, f in
+                    FrameMeter.pageMoved(id: meterID)
+                    if stage { followFocus(f, from: old, proxy) }
+                }
+                .onScrollPhaseChange { _, phase in if phase != .idle { FrameMeter.pageMoved(id: meterID) } }
             }
             // W3-4: a series (or a title of open type) waits on the invisible target for its episodes.
             .defaultFocus($focus, stages.needsQuietTarget ? .pending : movieMainFocus)
@@ -169,6 +175,7 @@ struct DetailView: View {
         .onAppear {
             // Return to the page (source list, player): reached stages stay, `.task` loads only what is missing.
             let returning = staged
+            FrameMeter.appeared(.detail, id: meterID)
             if returning, openedPlayback {
                 openedPlayback = false
                 if playbackStamp != openedPlaybackStamp {
@@ -261,6 +268,7 @@ struct DetailView: View {
         // Wave F-n: setting changed while the page is open: build or drop the card.
         .onChange(of: model.profile.player.instantPlay) { if let id = imdb { updateChoice(id) } }
         .onDisappear {
+            FrameMeter.disappeared(id: meterID)
             trailerTask?.cancel()
             if !stages.usable { leftBeforeLoaded = true }
             if !stages.complete { leftBeforeComplete = true }

@@ -136,7 +136,7 @@ private func smooth(_ p: inout FramePacing, from start: TimeInterval, count: Int
 
 @Test func framePacingEventLabelsAreFixed() {
     #expect(FramePacing.Event.allCases.map(\.label)
-            == ["Hintergrund", "Aufklappen", "Poster", "Plaketten", "Quellen", "Vorladen"])
+            == ["Hintergrund", "Aufklappen", "Poster", "Plaketten", "Quellen", "Vorladen", "Kachel-Video", "Seite"])
     #expect(FramePacing.Event.sources.note == "Quellen abgelegt")
     #expect(FramePacing.Event.poster.note == "Poster angekommen")
 }

@@ -27,6 +27,10 @@ public struct FramePacing: Sendable {
         case sources
         /// A source prefetch started (focus rest or visible tiles).
         case prefetch
+        /// The video of a focused tile starts (new player layer over the card).
+        case tileVideo
+        /// A page was opened or uncovered (push or pop of the navigation).
+        case page
 
         /// Fixed name in the log line.
         public var label: String {
@@ -37,6 +41,8 @@ public struct FramePacing: Sendable {
             case .badges: "Plaketten"
             case .sources: "Quellen"
             case .prefetch: "Vorladen"
+            case .tileVideo: "Kachel-Video"
+            case .page: "Seite"
             }
         }
 
@@ -49,6 +55,8 @@ public struct FramePacing: Sendable {
             case .badges: "Plaketten gesetzt"
             case .sources: "Quellen abgelegt"
             case .prefetch: "Vorladen gestartet"
+            case .tileVideo: "Kachel-Video gestartet"
+            case .page: "Seite geöffnet"
             }
         }
 
@@ -56,7 +64,8 @@ public struct FramePacing: Sendable {
         /// (crossfade 0.6 s, expansion 0.25 s, fade 0.2 s) plus about 0.2 s for the commit that starts it.
         public var span: TimeInterval {
             switch self {
-            case .backdrop: 0.8
+            case .backdrop, .page: 0.8
+            case .tileVideo: 0.5
             case .expand: 0.45
             case .poster, .badges, .sources, .prefetch: 0.3
             }
@@ -106,6 +115,28 @@ public struct FramePacing: Sendable {
         }
     }
 
+    /// Focus steps of one window and the missed frames after them. A miss belongs to the latest step only (within
+    /// `moveSpan`), else to „Ruhe“: render-side events overlap, steps do not.
+    public struct MoveTally: Sendable, Equatable {
+        /// Steps into another row.
+        public var rows: Int
+        /// Steps inside a row.
+        public var sides: Int
+        public var missedAfterRow: Int
+        public var missedAfterSide: Int
+        public var missedAtRest: Int
+
+        public init(rows: Int = 0, sides: Int = 0, missedAfterRow: Int = 0, missedAfterSide: Int = 0, missedAtRest: Int = 0) {
+            self.rows = rows; self.sides = sides
+            self.missedAfterRow = missedAfterRow; self.missedAfterSide = missedAfterSide; self.missedAtRest = missedAtRest
+        }
+
+        static func list(_ parts: [(String, Int)]) -> String? {
+            let shown = parts.filter { $0.1 > 0 }.map { "\($0.0) \($0.1)" }
+            return shown.isEmpty ? nil : shown.joined(separator: ", ")
+        }
+    }
+
     /// One line of the log.
     public struct Report: Sendable, Equatable {
         /// Frame intervals counted in the window.
@@ -125,6 +156,12 @@ public struct FramePacing: Sendable {
         public var note: String?
         /// Build 4 follow-up 2 (P3): events of the window and the missed frames near them.
         public var events: EventTally
+        /// Focus steps of the window and the missed frames after them.
+        public var moves = MoveTally()
+        /// Share of the counted time the main thread computed (nil: not measured). It may wait without computing.
+        public var mainPercent: Int?
+        /// Missed frames in which the main thread computed longer than one nominal frame.
+        public var missedBusy = 0
 
         public init(frames: Int, missed: Int, dropped: Int, longestMs: Int, hz: Int, tenths: Int, note: String?,
                     events: EventTally = EventTally()) {
@@ -143,6 +180,8 @@ public struct FramePacing: Sendable {
     /// Measuring after the last focus move, so posters arriving after the press still count.
     public static let defaultKeepAlive: TimeInterval = 2
     public static let missFactor = 1.5
+    /// Seconds after a focus step in which a stalled frame still belongs to it (scroll and lift, about 0.4 s).
+    public static let moveSpan: TimeInterval = 0.6
     public static let pauseGap: TimeInterval = 1
     /// Nominal frame when the display link reports none.
     public static let fallbackFrame: TimeInterval = 1.0 / 60
@@ -164,6 +203,14 @@ public struct FramePacing: Sendable {
     /// Latest time of each event kind (also while not measuring: an event just before the start still counts as near).
     private var lastEventAt = [TimeInterval](repeating: -.infinity, count: Event.all.count)
 
+    private var moves = MoveTally()
+    private var lastRow: String?
+    private var lastMove: (at: TimeInterval, changedRow: Bool)?
+    private var lastBusy: TimeInterval?
+    private var busy: TimeInterval = 0
+    private var busySpan: TimeInterval = 0
+    private var missedBusy = 0
+
     public init(window: TimeInterval = defaultWindow, keepAlive: TimeInterval = defaultKeepAlive) {
         self.window = window; self.keepAlive = keepAlive
     }
@@ -175,7 +222,18 @@ public struct FramePacing: Sendable {
         isRunning = true
         resetWindow()
         lastFrame = nil
+        lastBusy = nil
         return true
+    }
+
+    /// Focus moved to a card of `row` at `now`; result as in `activity`.
+    public mutating func moved(row: String, at now: TimeInterval) -> Bool {
+        let start = activity(at: now)
+        let changed = lastRow != nil && lastRow != row
+        lastRow = row
+        lastMove = (now, changed)
+        if changed { moves.rows += 1 } else { moves.sides += 1 }
+        return start
     }
 
     /// Short event note for the current window; dropped while not measuring.
@@ -193,9 +251,12 @@ public struct FramePacing: Sendable {
         lastNote = kind.note
     }
 
-    /// A display-link frame at `timestamp` with the nominal frame duration `nominal` (≤ 0: 60 Hz).
-    public mutating func frame(at timestamp: TimeInterval, nominal: TimeInterval) -> Tick {
+    /// A display-link frame at `timestamp` with the nominal frame duration `nominal` (≤ 0: 60 Hz). `mainBusy`: CPU time
+    /// the main thread used so far.
+    public mutating func frame(at timestamp: TimeInterval, nominal: TimeInterval, mainBusy: TimeInterval? = nil) -> Tick {
         guard isRunning else { return Tick(report: nil, keepRunning: false) }
+        let worked = lastBusy.flatMap { b in mainBusy.map { max(0, $0 - b) } }
+        lastBusy = mainBusy
         if nominal > 0 { self.nominal = nominal }
         guard let last = lastFrame else {
             lastFrame = timestamp
@@ -208,10 +269,12 @@ public struct FramePacing: Sendable {
         if gap > 0 {
             frames += 1
             lastCounted = timestamp
+            if let worked { busy += worked; busySpan += gap }
             if gap > Self.missFactor * self.nominal {
                 missed += 1
                 dropped += max(1, Int((gap / self.nominal).rounded()) - 1)
                 attributeMiss(stallStart: last)
+                if let worked, worked > self.nominal { missedBusy += 1 }
             }
             if gap > longest { longest = gap }
         }
@@ -228,6 +291,12 @@ public struct FramePacing: Sendable {
             any = true
         }
         if !any { events.missedWithoutEvent() }
+        guard let m = lastMove else { return }   // a page that reports no steps
+        if m.at >= stallStart - Self.moveSpan {
+            if m.changedRow { moves.missedAfterRow += 1 } else { moves.missedAfterSide += 1 }
+        } else {
+            moves.missedAtRest += 1
+        }
     }
 
     /// Ends the current window at its last counted frame (no report without frames) and starts the next one at
@@ -254,14 +323,20 @@ public struct FramePacing: Sendable {
     }
 
     private func report(end: TimeInterval, start: TimeInterval) -> Report {
-        Report(frames: frames, missed: missed, dropped: dropped, longestMs: Int((longest * 1000).rounded()),
-               hz: Int((1 / nominal).rounded()), tenths: max(0, Int(((end - start) * 10).rounded())), note: lastNote,
-               events: events)
+        var r = Report(frames: frames, missed: missed, dropped: dropped, longestMs: Int((longest * 1000).rounded()),
+                       hz: Int((1 / nominal).rounded()), tenths: max(0, Int(((end - start) * 10).rounded())), note: lastNote,
+                       events: events)
+        r.moves = moves
+        r.missedBusy = missedBusy
+        r.mainPercent = busySpan > 0 ? Int((busy / busySpan * 100).rounded()) : nil
+        return r
     }
 
     private mutating func resetWindow() {
         frames = 0; missed = 0; dropped = 0; longest = 0; lastNote = nil
         events = EventTally()
+        moves = MoveTally()
+        busy = 0; busySpan = 0; missedBusy = 0
     }
 
     /// Log text of a report (category `ruckler`). `place`: where it was measured (home page, or „Spur-Panel“ for the
@@ -271,6 +346,17 @@ public struct FramePacing: Sendable {
         s += " · \(r.missed) verpasst · ≈\(r.dropped) Bilder fehlen · längstes \(r.longestMs) ms"
         if let e = r.events.countsText { s += " · Ereignisse: \(e)" }
         if r.missed > 0, let m = r.events.nearText { s += " · verpasst bei: \(m)" }
+        let m = r.moves
+        if let steps = MoveTally.list([("Reihe", m.rows), ("seitlich", m.sides)]) {
+            s += " · Schritte: \(steps)"
+            if let after = MoveTally.list([("Reihe", m.missedAfterRow), ("seitlich", m.missedAfterSide), ("Ruhe", m.missedAtRest)]) {
+                s += " · verpasst nach: \(after)"
+            }
+        }
+        if let p = r.mainPercent {
+            s += " · Haupt-Thread \(p) %"
+            if r.missed > 0 { s += ", unter Last verpasst \(r.missedBusy)" }
+        }
         if let tag, !tag.isEmpty { s += " · \(tag)" }
         if let n = r.note, !n.isEmpty { s += " · zuletzt: \(n)" }
         return s

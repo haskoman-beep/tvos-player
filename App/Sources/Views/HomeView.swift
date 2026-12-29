@@ -8,6 +8,8 @@ import PlayerCore
 struct HomeView: View {
     @Environment(AppModel.self) var model
     @State private var focus = HomeFocus()
+    /// This page in the frame meter.
+    @State private var meterID = UUID()
     /// Verwalter öffnen (Kontextmenü, Knopf unten, leere Startseite).
     @State private var manager: ManagerTarget?
     /// Rückfrage „Ausblenden“ aus dem Kontextmenü.
@@ -120,7 +122,7 @@ struct HomeView: View {
                 topWatch.rowTitle = { id in
                     model.profile.home.rows.first { $0.id == id }.map { model.homeRowTitle($0.content) } ?? "?"
                 }
-                FrameMeter.homeVisible(true)   // S1: frame meter while focus moves on this page
+                FrameMeter.appeared(.home, id: meterID)   // S1: frame meter while focus moves on this page
             }
             .onDisappear {
                 VisiblePage.covered()   // F-A-1: the manager is outside the path; a late hero jump is dropped too
@@ -132,7 +134,7 @@ struct HomeView: View {
                 topWatch.onBarReturn = nil
                 topWatch.onMoveAfterRescue = nil
                 topWatch.rowTitle = nil
-                FrameMeter.homeVisible(false)
+                FrameMeter.disappeared(id: meterID)
                 focusTarget.drop("verworfen, Startseite verlassen")   // review I1
             }
     }

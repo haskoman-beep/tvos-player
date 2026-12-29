@@ -280,6 +280,7 @@ final class FocusVideoPlayer {
         }
         // Plays once the tile's layer is attached (no frames lost before the picture is there).
         let soundText = audible ? "Ton an" : (sound ? "Ton aus, keine Tonspur" : "Ton aus")
+        FrameMeter.event(.tileVideo)
         let logKey = "\(tile)|\(soundText)"
         if loggedStarts[logKey].map({ Date().timeIntervalSince($0) >= 30 }) ?? true {
             loggedStarts[logKey] = Date()

@@ -2,9 +2,9 @@ import Foundation
 import QuartzCore
 import PlayerCore
 
-/// Build 4 follow-up S1: frame meter of the home page. The hitch watchdog only sees the main thread stopping for
+/// Build 4 follow-up S1: frame meter of the home page and the detail page. The hitch watchdog only sees the main thread stopping for
 /// 250 ms; the stutter of the Build 4 device test (fast right presses while posters arrive) lies at 30–100 ms.
-/// While the home page is visible and focus moves, a display link counts frames; every 5 s with activity one
+/// While one of them is visible and focus moves (or the page opens), a display link counts frames; every 5 s with activity one
 /// `ruckler` line goes out (frames, missed frames, dropped frames, longest frame, P3: events of the window and the missed
 /// frames near them, last note; rules in `FramePacing`). Silent when
 /// nothing moves, off during playback and with Settings › System › Diagnose › „Ruckler protokollieren“ off.
@@ -12,24 +12,50 @@ import PlayerCore
 enum FrameMeter {
     private static var pacing = FramePacing()
     private static var link: CADisplayLink?
-    private static var isHomeVisible = false
+    /// The page on screen; `id` tells two detail pages apart (the old one disappears after the new one appeared).
+    private static var page: (place: Place, id: UUID)?
+
+    enum Place: String { case home = "Startseite", detail = "Detailseite" }
     /// W4-1: the home windows say which backdrop rest variant they ran with (`log_stats` splits by it).
     /// W4 task 3: the variant of the diagnosis switch (`HomeFocus.restBase` sets it).
     static var restBase = BackdropRest.baseMilliseconds
-    private static var restTag: String { "ruhe \(restBase)" }
+    private static var restTag: String? { page?.place == .home ? "ruhe \(restBase)" : nil }
 
-    /// Home page appeared / disappeared (`HomeView`). Leaving ends the window with its line.
-    static func homeVisible(_ visible: Bool) {
-        isHomeVisible = visible
-        if !visible { stop() }
+    /// A page appeared: ends the line of the page before and measures the opening itself.
+    static func appeared(_ place: Place, id: UUID) {
+        stop()
+        page = (place, id)
+        event(.page)
+        pageMoved(id: id)
+    }
+
+    /// A page disappeared; nothing when another one took over already.
+    static func disappeared(id: UUID) {
+        guard page?.id == id else { return }
+        stop()
+        page = nil
     }
 
     /// Focus moved to another card of a home row. Starts the display link when it is not running.
-    static func focusMoved() {
-        guard isHomeVisible, !StreamPrefetcher.shared.playerActive, MainThreadWatchdog.isEnabled else { return }
-        guard pacing.activity(at: CACurrentMediaTime()) else { return }
-        start()
+    static func focusMoved(row: String) {
+        guard page?.place == .home, mayMeasure else { return }
+        if pacing.moved(row: row, at: CACurrentMediaTime()) { start() }
     }
+
+    /// Focus or scroll position of the page `id` changed (detail page).
+    static func pageMoved(id: UUID) {
+        guard page?.id == id, mayMeasure else { return }
+        if pacing.activity(at: CACurrentMediaTime()) { start() }
+    }
+
+    private static var mayMeasure: Bool { !StreamPrefetcher.shared.playerActive && MainThreadWatchdog.isEnabled }
+
+    private static func log(_ r: FramePacing.Report) {
+        RemoteLog.info("ruckler", FramePacing.text(r, place: (page?.place ?? .home).rawValue, tag: restTag))
+    }
+
+    /// CPU time of the calling thread (the display link ticks on the main thread).
+    private static var threadTime: TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
 
     /// Short event note for the next line (e.g. „Poster angekommen“, „Quellen abgelegt“); kept only while measuring.
     static func note(_ s: String) {
@@ -55,14 +81,14 @@ enum FrameMeter {
     }
 
     private static func stop() {
-        if let r = pacing.stop() { RemoteLog.info("ruckler", FramePacing.text(r, tag: restTag)) }
+        if let r = pacing.stop() { log(r) }
         link?.invalidate()
         link = nil
     }
 
     fileprivate static func tick(timestamp: CFTimeInterval, target: CFTimeInterval) {
-        let t = pacing.frame(at: timestamp, nominal: target - timestamp)
-        if let r = t.report { RemoteLog.info("ruckler", FramePacing.text(r, tag: restTag)) }
+        let t = pacing.frame(at: timestamp, nominal: target - timestamp, mainBusy: threadTime)
+        if let r = t.report { log(r) }
         if !t.keepRunning {
             link?.invalidate()
             link = nil
