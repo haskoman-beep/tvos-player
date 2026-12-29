@@ -377,6 +377,9 @@ struct PhoneInputView: View {
             }
         }
         .onChange(of: server.confirmation == nil) { _, closed in if closed { backupCode = ""; doneFocused = true } }
+        // Signed in to Nuvio, no profile chosen yet: close by itself. The account page below opens the picker, but only
+        // once it is visible again; before, this page stayed until „Fertig“ and nothing told that a step was missing.
+        .onChange(of: NuvioHolder.shared.profileRequest) { if section == .nuvio { dismiss() } }
     }
 
 }
