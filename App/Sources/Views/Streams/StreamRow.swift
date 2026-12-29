@@ -12,7 +12,7 @@ import PlayerCore
 /// - `kompakt`: one line: name, cache badge, the first line of the addon text (cut), size and addon right.
 /// - `ausfuehrlich`: „Sofort verfügbar · Name · Größe“ as the head line, the full addon text below (meta, wrapping).
 /// - `karten`: head (name, size right), the badge row and the text kept apart.
-/// In the look „Stille Bühne“ `klassisch` draws `StreamRowStage`: badges and cache state, one line in words, file name.
+/// In the look „Stille Bühne“ `klassisch` draws `StreamRowStage`: the addon text as formatted, with what it leaves out.
 struct StreamRow: View {
     @Environment(AppModel.self) var model
     let addon: String?
@@ -67,8 +67,8 @@ struct SourceSectionTitle: View {
     }
 }
 
-/// Look „Stille Bühne“: resolution, picture and Atmos as badges with the cache state below, then languages, sound and
-/// origin in words with the whole file name, the size right.
+/// Look „Stille Bühne“: the two columns of the addon's formatter as they come (line breaks, emoji); under the name the
+/// badges the text leaves out and the cache state, right the size when the text has none.
 private struct StreamRowStage: View {
     let info: SourceRowInfo
     let addon: String?
@@ -76,8 +76,11 @@ private struct StreamRowStage: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(alignment: .center, spacing: theme.space.m) {
+        HStack(alignment: .top, spacing: theme.space.m) {
             VStack(alignment: .leading, spacing: theme.space.xs) {
+                if !info.text.name.isEmpty {
+                    Text(info.text.name).textRoleInRow(.rowTitleEmphasis).fixedSize(horizontal: false, vertical: true)
+                }
                 if !info.badges.isEmpty {
                     HStack(spacing: theme.space.xs) {
                         ForEach(info.badges) { ThemeBadge($0, size: .detail, surface: surface) }
@@ -86,13 +89,7 @@ private struct StreamRowStage: View {
                 if let cache = info.cache { ThemeBadge(cache, size: .sources, surface: surface) }
             }
             .frame(width: 330, alignment: .leading)
-            VStack(alignment: .leading, spacing: theme.space.xs) {
-                Text(info.line).textRoleInRow(.rowTitleEmphasis).lineLimit(2)
-                if let file = info.file {
-                    Text(file).textRoleInRow(.rowDetail).lineLimit(2).truncationMode(.middle)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            StreamRowBody(text: info.text)
             VStack(alignment: .trailing, spacing: theme.space.xs) {
                 if let size = info.size { Text(size).textRoleInRow(.rowTitleEmphasis).monospacedDigit() }
                 if let addon { Text(addon).textRoleInRow(.rowDetail).lineLimit(1) }

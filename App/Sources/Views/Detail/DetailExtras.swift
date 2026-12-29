@@ -57,21 +57,15 @@ struct DetailExtras: View {
     }
 
     /// Stage: a heading stands close to its row and far from the row above it. The rows bring room for the lift of a
-    /// focused card; it counts as part of these gaps. The studios close the page, under the facts that name them.
+    /// focused card; it counts as part of these gaps. The studios follow the cast: who is in it, who made it.
     private var stageSections: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showsCast { stageSection("Besetzung", room: Theme.Focus.tileRowPadding) { cast } }
-            if !info.recommendations.isEmpty { stageSection("Ähnliche Titel", room: similarPadding) { similar } }
-            if !aboutRows.isEmpty {
-                stageSection("Über", room: 0) {
-                    VStack(alignment: .leading, spacing: StageMetrics.headingGap - Theme.Focus.tileRowPadding) {
-                        about
-                        if !info.studioLogos.isEmpty { studios }
-                    }
-                }
-            } else if !info.studioLogos.isEmpty {
+            if !info.studioLogos.isEmpty {
                 stageSection(isSeries ? "Sender & Studios" : "Studios", room: Theme.Focus.tileRowPadding) { studios }
             }
+            if !info.recommendations.isEmpty { stageSection("Ähnliche Titel", room: similarPadding) { similar } }
+            if !aboutRows.isEmpty { stageSection("Über", room: 0) { about } }
         }
     }
 

@@ -264,6 +264,7 @@ struct HomeRowView: View {
                 Strip(kind: tileKind) {
                     ForEach(folders) { f in
                         card(.folder(f)) { FolderTile(folder: f, logoStyle: row.style == .logoTiles,
+                                                              titleOverImage: c?.showsTitle(over: f) ?? true,
                                                               sound: model.profile.appearance.tileAnimationSound) }
                             .hiddenUnlessWhole()
                     }
@@ -1068,6 +1069,8 @@ struct HeroCard: View {
 struct FolderTile: View {
     let folder: Folder
     let logoStyle: Bool
+    /// Title over the picture (`MediaCollection.showsTitle`).
+    let titleOverImage: Bool
     /// Wave F-o: setting "Ton bei Kachel-Animation" (sound of the focus video, once per focus).
     var sound = false
     @Environment(\.cardScale) private var scale
@@ -1099,7 +1102,6 @@ struct FolderTile: View {
         } else {
             // Welle F-l: Titel über dem Bild wie bei der Quelle der Kachel. Paket-Kacheln mit Bild aus Kit oder Import
             // zeigen keinen zweiten Titel (der Name steht im Bild); die Bedienungshilfe liest ihn weiter vor.
-            let titleOverImage = folder.coverImage == nil || folder.showsTitleOverImage
             // Welle F-l: Paket-Kachel, deren Bild noch lädt (oder nicht lädt): eigener Farbverlauf statt grauer Fläche,
             // mit Titel, solange keiner über dem Bild steht.
             RemoteImage(url: folder.coverImage ?? folder.backdrop,

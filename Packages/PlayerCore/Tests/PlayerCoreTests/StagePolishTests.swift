@@ -15,10 +15,14 @@ import Testing
     #expect(r.blocksButtons(order: [1, 2, 3, 4]))
 }
 
-@Test func nothingIsBlockedWhileTheFocusIsInThePage() {
+/// „Up“ reaches the row above and never jumps over it: the first row stays loaded while the second is dropped once it
+/// is scrolled out, and tvOS then took the first.
+@Test func inThePageOnlyTheRowAboveIsWithinReach() {
     var r = BarReturn<Int>()
     r.focused(row: 3)
-    #expect(!r.isBlocked(row: 1, order: [1, 2, 3]))
+    #expect(r.isBlocked(row: 1, order: [1, 2, 3]))
+    #expect(!r.isBlocked(row: 2, order: [1, 2, 3]))
+    #expect(!r.isBlocked(row: 4, order: [1, 2, 3, 4]))
     #expect(!r.blocksButtons(order: [1, 2, 3]))
     #expect(r.returning == nil)
 }

@@ -1,33 +1,41 @@
 import Foundation
 
-/// What a row of the source list says in the look „Stille Bühne“: badges and cache state, one line in words, the
-/// file name and the size. Built from the parsed traits, not from the addon's formatted text.
+/// What a row of the source list shows in the look „Stille Bühne“: the text exactly as the addon's formatter built it,
+/// plus what that text leaves out: resolution, picture format, Atmos, cache state, file name and size.
 public struct SourceRowInfo: Equatable, Sendable {
-    /// Resolution, best picture format, Atmos.
+    /// Both columns of the formatter and the file name they do not carry.
+    public var text: StreamRowText
+    /// Resolution, best picture format, Atmos; only those the text does not name.
     public var badges: [QualityBadge]
+    /// Always, when known: an addon says it in its own signs.
     public var cache: QualityBadge?
-    /// „Deutsch, Englisch · Dolby Atmos 7.1 · REMUX“; the addon's name when nothing is known.
-    public var line: String
-    public var file: String?
+    /// nil when the text names a size.
     public var size: String?
 
     /// `settings` decides the badge style and the picture and sound badges; resolution and cache state always show.
     public init(_ s: StreamItem, traits t: StreamTraits, settings: BadgeSettings) {
         var shown = settings
         shown.resolution = true; shown.cacheStatus = true
+        text = StreamRowText(s)
+        let words = Self.withoutFileNames(text.name + "\n" + text.body)
+        let named = Set(Self.badges(.parse(StreamItem(name: nil, title: words, url: nil)), settings: shown).map(\.text))
+        badges = Self.badges(t, settings: shown).filter { !named.contains($0.text) }
+        cache = StreamListBadges.cacheBadge(traits: t, settings: shown)
+        size = StreamListBadges.showsSize(words) ? nil : t.sizeBytes.flatMap { $0 > 0 ? Self.size($0) : nil }
+    }
+
+    private static func badges(_ t: StreamTraits, settings: BadgeSettings) -> [QualityBadge] {
         var short = t
         short.hdr = ["DV", "HDR10+", "HDR10", "HDR", "HLG"].first(where: t.hdr.contains).map { [$0] } ?? []
         short.audio = t.audio.filter { $0 == "Atmos" }
-        badges = QualityBadges.forStream(short, settings: shown).filter { [.resolution, .hdr, .audio].contains($0.type) }
-        cache = StreamListBadges.cacheBadge(traits: t, settings: shown)
+        return QualityBadges.forStream(short, settings: settings).filter { [.resolution, .hdr, .audio].contains($0.type) }
+    }
 
-        let languages = t.languages.map { $0 == "multi" ? "Mehrsprachig" : MediaLabels.languageName($0) }.joined(separator: ", ")
-        let sound = [Self.sound(t.audio), t.channels].compactMap { $0 }.joined(separator: " ")
-        let words = DesignText.metaLine([languages, sound, t.source])
-        let text = StreamRowText(s)
-        line = words.isEmpty ? text.name.replacingOccurrences(of: "\n", with: " ") : words
-        file = Self.file(s, body: text.body)
-        size = t.sizeBytes.flatMap { $0 > 0 ? Self.size($0) : nil }
+    /// The text without release names (several parts joined by dots): nobody reads „2160p“ out of those from the sofa.
+    private static func withoutFileNames(_ text: String) -> String {
+        text.components(separatedBy: "\n").map { line in
+            line.split(separator: " ").filter { $0.split(separator: ".").count <= 3 }.joined(separator: " ")
+        }.joined(separator: "\n")
     }
 
     /// The rows with the recommended one first; unchanged when it is not among them.
@@ -36,24 +44,6 @@ public struct SourceRowInfo: Equatable, Sendable {
         var out = rows
         out.insert(out.remove(at: i), at: 0)
         return out
-    }
-
-    private static func sound(_ audio: [String]) -> String? {
-        if audio.contains("Atmos") { return "Dolby Atmos" }
-        return switch audio.first {
-        case "TrueHD": "Dolby TrueHD"
-        case "DD+": "Dolby Digital+"
-        case "DD": "Dolby Digital"
-        case "DTS-HD MA": "DTS-HD"
-        case let a: a
-        }
-    }
-
-    private static func file(_ s: StreamItem, body: String) -> String? {
-        if let f = s.behaviorHints?.filename?.trimmingCharacters(in: .whitespacesAndNewlines), !f.isEmpty { return f }
-        let lines = body.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        // A release name: several parts joined by dots, no blanks.
-        return lines.first { !$0.contains(" ") && $0.split(separator: ".").count > 3 } ?? lines.first
     }
 
     private static func size(_ bytes: Int64) -> String {

@@ -4,6 +4,8 @@ import Foundation
 /// the focus engine then takes whatever lies nearest below the bar, which is a row scrolled out above the visible one.
 /// While the bar holds the focus, and until a row has it again, everything above the row the focus came from is out of
 /// reach, so „down“ leads there (and to the card that row remembers).
+/// With the focus in a row the one above it stays within reach and those further up do not: a lazy list drops a row
+/// that is scrolled out, and „up“ would jump over it to the first row, which is always loaded.
 public struct BarReturn<Row: Hashable & Sendable>: Sendable, Equatable {
     private enum Place: Sendable { case page, bar, between }
 
@@ -29,14 +31,12 @@ public struct BarReturn<Row: Hashable & Sendable>: Sendable, Equatable {
 
     /// `order`: the rows of the page from the top. A row that left the page blocks nothing.
     public func isBlocked(row: Row, order: [Row]) -> Bool {
-        guard let goal = goal(order), let i = order.firstIndex(of: row) else { return false }
-        return i < goal
+        guard let last, let goal = order.firstIndex(of: last), let i = order.firstIndex(of: row) else { return false }
+        return i < (place == .page ? goal - 1 : goal)
     }
 
-    public func blocksButtons(order: [Row]) -> Bool { goal(order) != nil }
-
-    private func goal(_ order: [Row]) -> Int? {
-        guard place != .page, let last else { return nil }
-        return order.firstIndex(of: last)
+    public func blocksButtons(order: [Row]) -> Bool {
+        guard place != .page, let last else { return false }
+        return order.contains(last)
     }
 }

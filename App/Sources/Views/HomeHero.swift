@@ -309,8 +309,8 @@ extension Route {
         switch self {
         case .detail(let m): m
         case .streams(let r): r.item
-        case .folder(let f): MetaPreview(id: "folder:\(f.id)", type: "folder", name: f.title,
-                                         background: f.backdrop ?? f.coverImage, logo: f.logo)
+        case .folder(let f): MetaPreview(id: "folder:\(f.id)", type: "folder", name: f.heroLettering ?? "",
+                                         background: f.heroScene)
         case .collection(let id): MetaPreview(id: "collection:\(id)", type: "folder", name: id)
         case .person(let id, let name): MetaPreview(id: "person:\(id)", type: "person", name: name)
         }

@@ -115,6 +115,11 @@ public struct Folder: Codable, Sendable, Hashable, Identifiable {
 
     /// Titel über dem Kachelbild zeigen: ohne Bild immer, mit Bild nur bei `hideTitle == false`.
     public var showsTitleOverImage: Bool { hideTitle == false }
+    /// Name in the hero while this tile is focused; none for a tile with a picture: picture or animation stand alone.
+    public var heroLettering: String? { coverImage == nil && backdrop == nil ? title : nil }
+    /// Picture behind the page while this tile is focused: a scene of its own, never the tile picture (its lettering
+    /// would stand behind the row a second time).
+    public var heroScene: String? { backdrop == coverImage ? nil : backdrop }
 }
 
 public struct MediaCollection: Codable, Sendable, Hashable, Identifiable {
@@ -128,6 +133,14 @@ public struct MediaCollection: Codable, Sendable, Hashable, Identifiable {
 
     public init(id: String, title: String, folders: [Folder]) {
         self.id = id; self.title = title; self.folders = folders
+    }
+
+    /// Title over the picture of a tile: always without a cover; with one only where the import asks for it and no
+    /// tile of the row plays an animation (its lettering would lie over the moving picture).
+    public func showsTitle(over f: Folder) -> Bool {
+        if f.coverImage == nil { return true }
+        guard f.showsTitleOverImage else { return false }
+        return TileMotion.isStillRow(self) || !folders.contains { TileMotion.of($0) != .still }
     }
 
     enum CodingKeys: String, CodingKey { case id, title, folders }
