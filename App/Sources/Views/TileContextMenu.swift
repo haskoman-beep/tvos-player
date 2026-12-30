@@ -8,6 +8,8 @@ struct TileContextMenu: ViewModifier {
     let item: MetaPreview?
     var inContinueRow = false
     var inWatchlistRow = false
+    /// What pressing the tile plays (cards of „Weiterschauen“).
+    var resume: PlayRequest?
     var row: HomeRowMenu?
     /// Called before an action takes the tile out of its row (the row moves focus to a neighbour).
     var onLeave: (() -> Void)?
@@ -17,7 +19,7 @@ struct TileContextMenu: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if let item {
             content.contextMenu {
-                ForEach(model.tileMenu(for: item, inContinueRow: inContinueRow), id: \.self) { a in
+                ForEach(model.tileMenu(for: item, inContinueRow: inContinueRow, canResume: resume != nil), id: \.self) { a in
                     Button(role: a == .removeFromContinue ? .destructive : nil) { run(a, item) } label: {
                         Label(a.title, systemImage: Self.symbol(a))
                     }
@@ -35,12 +37,20 @@ struct TileContextMenu: ViewModifier {
             navigate(.detail(m))
             return
         }
+        if var r = resume, a == .restart || a == .otherSource {
+            if a == .restart { r.restartedAt = Date() } else { r.resumeLastSource = false }
+            RemoteLog.info("nav", "Kachelmenü: \(a.title) \(r.id)")
+            navigate(.streams(r))
+            return
+        }
         if a.removesTile(inContinueRow: inContinueRow, inWatchlistRow: inWatchlistRow) { onLeave?() }
         Task { await model.perform(a, on: m) }
     }
 
     static func symbol(_ a: TileMenuAction) -> String {
         switch a {
+        case .restart: "arrow.counterclockwise"
+        case .otherSource: "list.bullet"
         case .watchlistAdd: "bookmark"
         case .watchlistRemove: "bookmark.slash"
         case .markWatched: "checkmark.circle"
@@ -54,7 +64,7 @@ struct TileContextMenu: ViewModifier {
 extension View {
     /// Wave L: tile long-press menu (see `TileContextMenu`).
     func tileMenu(_ item: MetaPreview?, inContinueRow: Bool = false, inWatchlistRow: Bool = false,
-                  row: HomeRowMenu? = nil, onLeave: (() -> Void)? = nil) -> some View {
-        modifier(TileContextMenu(item: item, inContinueRow: inContinueRow, inWatchlistRow: inWatchlistRow, row: row, onLeave: onLeave))
+                  resume: PlayRequest? = nil, row: HomeRowMenu? = nil, onLeave: (() -> Void)? = nil) -> some View {
+        modifier(TileContextMenu(item: item, inContinueRow: inContinueRow, inWatchlistRow: inWatchlistRow, resume: resume, row: row, onLeave: onLeave))
     }
 }

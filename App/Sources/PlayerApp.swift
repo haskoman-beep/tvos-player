@@ -48,6 +48,8 @@ struct PlayRequest: Hashable {
     var resumeLastSource = false
     /// Welle G-a: „Sofort abspielen“ – diese Quelle (Beste Wahl der Detailseite) ohne Auswahl starten.
     var bestChoice: LastSource? = nil
+    /// „Von vorn“: progress saved up to this moment does not count (`ProgressBook.resumePosition(for:restartedAt:)`).
+    var restartedAt: Date? = nil
 
     var nextRequest: PlayRequest? {
         guard let s = season, let e = episode, let n = EpisodeRef.next(after: s, e, in: episodes),

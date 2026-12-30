@@ -315,6 +315,20 @@ public struct ProgressBook: Codable, Sendable, Equatable {
         return e.position
     }
 
+    /// „Von vorn“ pressed at `restartedAt`: progress saved until then does not count, what played afterwards does.
+    public func resumePosition(for id: String, restartedAt: Date?) -> Double? {
+        isBefore(restartedAt, id) ? nil : resumePosition(for: id)
+    }
+
+    public func resumeFraction(for id: String, restartedAt: Date?) -> Double? {
+        isBefore(restartedAt, id) ? nil : resumeFraction(for: id)
+    }
+
+    private func isBefore(_ press: Date?, _ id: String) -> Bool {
+        guard let press, let e = entries[id] else { return false }
+        return e.updated <= press
+    }
+
     /// Weiterschauen: angefangene Titel, neueste zuerst, eine Kachel pro Serie.
     /// Phase 0a.1: the entries come out repaired (`WatchProgress.normalized`).
     /// An episode left open stays out once the last one of the series was finished after it (else it would come back

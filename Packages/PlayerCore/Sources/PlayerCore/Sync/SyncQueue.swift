@@ -473,10 +473,12 @@ extension ProgressBook {
 
 /// Wave L: entries of the long-press menu on a poster/tile, in display order.
 public enum TileMenuAction: String, Sendable, CaseIterable {
-    case watchlistAdd, watchlistRemove, markWatched, markUnwatched, removeFromContinue, openDetail
+    case restart, otherSource, watchlistAdd, watchlistRemove, markWatched, markUnwatched, removeFromContinue, openDetail
 
     public var title: String {
         switch self {
+        case .restart: "Von vorn abspielen"
+        case .otherSource: "Andere Quelle wählen"
         case .watchlistAdd: "Auf die Merkliste"
         case .watchlistRemove: "Von der Merkliste entfernen"
         case .markWatched: "Als gesehen markieren"
@@ -487,8 +489,10 @@ public enum TileMenuAction: String, Sendable, CaseIterable {
     }
 
     /// `watchlistAvailable`: a service with a watchlist is connected. `inContinueRow`: the tile sits in that row.
-    public static func menu(watchlistAvailable: Bool, onWatchlist: Bool, watched: Bool, inContinueRow: Bool) -> [TileMenuAction] {
-        var out: [TileMenuAction] = []
+    /// `canResume`: pressing the tile starts playback at once, so the menu offers the other ways to start.
+    public static func menu(watchlistAvailable: Bool, onWatchlist: Bool, watched: Bool, inContinueRow: Bool,
+                            canResume: Bool = false) -> [TileMenuAction] {
+        var out: [TileMenuAction] = canResume ? [.restart, .otherSource] : []
         if watchlistAvailable { out.append(onWatchlist ? .watchlistRemove : .watchlistAdd) }
         out.append(watched ? .markUnwatched : .markWatched)
         if inContinueRow { out.append(.removeFromContinue) }
@@ -521,7 +525,7 @@ public enum TileMenuAction: String, Sendable, CaseIterable {
         case .markWatched: .markWatched
         case .markUnwatched: .markUnwatched
         case .removeFromContinue: .removeFromContinue
-        case .openDetail: nil
+        case .restart, .otherSource, .openDetail: nil
         }
     }
 }

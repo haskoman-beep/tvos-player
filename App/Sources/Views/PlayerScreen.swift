@@ -84,8 +84,8 @@ struct PlayerScreen: View {
     var body: some View {
         Group {
             if let backend { PlayerControls(engine: backend, url: url, title: request.title, profile: model.profile,
-                                                       start: ownProgress != nil ? ownProgress?.start : (isTrailer ? nil : PlayerStartChoice.choose(held: startOverride, resume: model.progress.resumePosition(for: request.id), fraction: nil).start),
-                                                       startFraction: isTrailer || ownProgress != nil || startOverride != nil ? nil : model.progress.resumeFraction(for: request.id),
+                                                       start: ownProgress != nil ? ownProgress?.start : (isTrailer ? nil : PlayerStartChoice.choose(held: startOverride, resume: model.progress.resumePosition(for: request.id, restartedAt: request.restartedAt), fraction: nil).start),
+                                                       startFraction: isTrailer || ownProgress != nil || startOverride != nil ? nil : model.progress.resumeFraction(for: request.id, restartedAt: request.restartedAt),
                                                        runtimeMinutes: expectedRuntime,
                                                        usualEpisodeMinutes: usualEpisodeMinutes,
                                                        heading: PlayerHeading(request),

@@ -58,11 +58,11 @@ extension AppModel {
 
     /// Menu entries for a tile. The watchlist entry needs a title the services can address: an IMDb ID, or a TMDB
     /// ID that resolves to one (addon-only IDs would stay local forever, so they get no watchlist entry).
-    func tileMenu(for m: MetaPreview, inContinueRow: Bool) -> [TileMenuAction] {
+    func tileMenu(for m: MetaPreview, inContinueRow: Bool, canResume: Bool = false) -> [TileMenuAction] {
         let addressable = m.id.hasPrefix("tt") || m.id.hasPrefix("tmdb:") || cachedIMDbID(for: m) != nil
         return TileMenuAction.menu(watchlistAvailable: watchlistAvailable && addressable, onWatchlist: isOnWatchlist(m),
                             watched: progress.isTileWatched(m.id) || cachedIMDbID(for: m).map(progress.isTileWatched) == true,
-                            inContinueRow: inContinueRow)
+                            inContinueRow: inContinueRow, canResume: canResume)
     }
 
     /// Pulled list with the queue applied (watchlist only; other sources pass unchanged).
@@ -320,6 +320,11 @@ extension AppModel {
 
 extension Route {
     /// Wave L: the title a tile stands for (nil for folders, collections, people).
+    /// What pressing a card of „Weiterschauen“ starts, else nil.
+    var resumeRequest: PlayRequest? {
+        if case .streams(let r) = self, r.resumeLastSource { r } else { nil }
+    }
+
     var tileItem: MetaPreview? {
         switch self {
         case .detail(let m): m

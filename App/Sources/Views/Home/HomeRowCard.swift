@@ -59,7 +59,7 @@ struct HomeRowCard<Label: View>: View, Equatable {
         }
         let link = NavigationLinkish(route: route, onActivate: onActivate, label: probed)
             .focused(focus, equals: route)
-            .tileMenu(route.tileItem, inContinueRow: inContinueRow, inWatchlistRow: inWatchlistRow, row: menu,
+            .tileMenu(route.tileItem, inContinueRow: inContinueRow, inWatchlistRow: inWatchlistRow, resume: route.resumeRequest, row: menu,
                       onLeave: onLeave)
             .accessibilityLabel(name)
             .accessibilityValue(accessibilityText)
