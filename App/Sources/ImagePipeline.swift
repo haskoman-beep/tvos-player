@@ -233,16 +233,18 @@ actor ImagePipeline {
     /// Nicht während der Wiedergabe. Eine Ladung je Adresse (weitere Aufrufer warten mit); bricht ab, sobald kein
     /// Aufrufer mehr wartet (Fokus weitergezogen) – auch mitten im Dekodieren. Abbruch zählt nicht als Fehlschlag;
     /// echte Fehlschläge werden wie beim Standbild 5 min gemerkt.
-    func animatedImage(_ url: URL, maxPixels: Int) async -> UIImage? {
+    /// `budget` (bytes, full-screen GIF): the frames shrink until all of them fit, and nothing stays in the cache, so the
+    /// memory is free once the view lets go.
+    func animatedImage(_ url: URL, maxPixels: Int, budget: Int? = nil) async -> UIImage? {
         guard !playback else { return nil }
-        let key = "\(url.absoluteString)#anim\(maxPixels)"
+        let key = "\(url.absoluteString)#anim\(maxPixels)\(budget == nil ? "" : "b")"
         if let img = animated.object(forKey: key as NSString) { return img }
         if isBlocked(key) { return nil }
         let caller = UUID()
         let load: AnimLoad
         if let running = animInFlight[key] { load = running } else {
             let id = UUID()
-            load = AnimLoad(id: id, task: Task { await self.loadAnimated(url, key: key, maxPixels: maxPixels, loadID: id) }, callers: [])
+            load = AnimLoad(id: id, task: Task { await self.loadAnimated(url, key: key, maxPixels: maxPixels, budget: budget, loadID: id) }, callers: [])
         }
         var l = load; l.callers.insert(caller); animInFlight[key] = l
         let img = await withTaskCancellationHandler {
@@ -264,7 +266,7 @@ actor ImagePipeline {
         } else { animInFlight[key] = l }
     }
 
-    private func loadAnimated(_ url: URL, key: String, maxPixels: Int, loadID: UUID) async -> UIImage? {
+    private func loadAnimated(_ url: URL, key: String, maxPixels: Int, budget: Int?, loadID: UUID) async -> UIImage? {
         defer { if animInFlight[key]?.id == loadID { animInFlight[key] = nil } }
         let data: Data
         do {
@@ -283,12 +285,12 @@ actor ImagePipeline {
         guard !Task.isCancelled else { releaseGIF(); return nil }
         let flag = CancelFlag()
         let decoded = await withTaskCancellationHandler {
-            await Task.detached(priority: .utility) { Self.decodeAnimated(data, maxPixels: maxPixels, cancelled: flag) }.value
+            await Task.detached(priority: .utility) { Self.decodeAnimated(data, maxPixels: maxPixels, budget: budget, cancelled: flag) }.value
         } onCancel: { flag.set() }
         releaseGIF()
         guard !Task.isCancelled else { return nil }
         guard let (img, cost) = decoded else { noteFailure(key, .transient); return nil }
-        if !playback { animated.setObject(img, forKey: key as NSString, cost: cost) }
+        if !playback, budget == nil { animated.setObject(img, forKey: key as NSString, cost: cost) }
         return img
     }
 
@@ -304,9 +306,16 @@ actor ImagePipeline {
     /// Alle (bzw. ausgedünnte) Einzelbilder verkleinert; Rückgabe mit Speicherkosten (ein bewegtes UIImage hat kein cgImage).
     /// `UIImage.animatedImage` zeigt jedes Einzelbild gleich lang: unterschiedliche Verzögerungen je Bild gehen verloren.
     /// `cancelled` wird vor jedem Einzelbild geprüft (Fokus weg → sofort aufhören).
-    nonisolated static func decodeAnimated(_ data: Data, maxPixels: Int, cancelled: CancelFlag = CancelFlag()) -> (UIImage, Int)? {
+    nonisolated static func decodeAnimated(_ data: Data, maxPixels limit: Int, budget: Int? = nil, cancelled: CancelFlag = CancelFlag()) -> (UIImage, Int)? {
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let n = CGImageSourceGetCount(src)
+        var maxPixels = limit
+        if let budget {
+            let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+            maxPixels = GIFFramePlan.pixels(width: (p?[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0,
+                                            height: (p?[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0,
+                                            frameCount: n, budget: budget, limit: limit)
+        }
         guard n > 1 else { return downsample(src, maxPixels: maxPixels).map { ($0, cost($0)) } }
         var delays: [Double?] = []
         for i in 0..<n {

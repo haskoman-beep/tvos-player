@@ -101,8 +101,9 @@ struct HomeView: View {
             // the button row reports `start.usable` (`LaunchFocus`).
             .onChange(of: showsHero, initial: true) { _, hero in if !hero { RemoteLog.startUsable("ohneHero") } }
             // Task 5.2: the hero variant in use (once per change) and whether the backdrop follows the focus.
-            .onChange(of: HeroStyleKey(look), initial: true) { _, k in
+            .onChange(of: HeroStyleKey(look, stage: theme.stage), initial: true) { _, k in
                 focus.followsBackdrop = k.follows
+                focus.playsGIF = k.stage && k.follows && k.style == .vollbild
                 RemoteLog.info("hero", k.line)
             }
             // W4 task 3: the backdrop rest variant of the diagnosis switch (logged by `HomeFocus.restBase`).
@@ -752,8 +753,10 @@ private struct HeroStyleKey: Equatable {
     let info: LookHeroInfo
     let title: LookHeroTitle
     let follows: Bool
+    let stage: Bool
 
-    init(_ h: LookHome) {
+    init(_ h: LookHome, stage: Bool) {
+        self.stage = stage
         style = h.heroStyle; info = h.heroInfo; title = h.heroTitle; follows = h.backdropFollowsFocus
     }
 

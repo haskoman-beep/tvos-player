@@ -213,6 +213,7 @@ struct HomeRowView: View {
             handoverTarget = nil
             if r == h { onFocusInside?(true) }
         }
+        if case .folder(let f)? = old, r != old { homeFocus?.dropGIF(of: f.id) }
         guard let r, focusMemory?.state.covered != true else { return }   // verdeckte Startseite: nichts merken
         focusMemory?.state.record(row: row.id.uuidString, item: r.heroPreview.id)
         MainThreadWatchdog.note("Fokus \(r.heroPreview.id)")
@@ -221,11 +222,19 @@ struct HomeRowView: View {
         if focusMemory != nil { HomePosterPrefetcher.shared.focused(r.heroPreview, in: row, items: displayed, model: model) }
         if let homeFocus {
             homeFocus.set(r.heroPreview) { StreamPrefetcher.shared.request(r, model: model) }
+            homeFocus.showGIF(backdropGIF(r))
         } else {
             // Wave F-p: folder pages and Library rows have no hero, so nothing fetched the sources of a resting
             // tile there; the detail page then waited 2–4 s for its tech badges (build 214 log).
             StreamPrefetcher.shared.requestAfterRest(r, model: model)
         }
+    }
+
+    /// GIF of a folder of this row that plays behind the home page (nil: none, or it plays in its tile).
+    private func backdropGIF(_ r: Route) -> BackdropGIF? {
+        guard case .folder(let f) = r, case .collection(let id) = row.content else { return nil }
+        return BackdropGIF.of(f, playsInBackdrop: homeFocus?.playsGIF == true,
+                              stillRow: model.collection(id).map(TileMotion.isStillRow) ?? false, reduceMotion: theme.system.reduceMotion)
     }
 
     private var emptyText: String {
@@ -281,7 +290,8 @@ struct HomeRowView: View {
                     ForEach(folders) { f in
                         card(.folder(f)) { FolderTile(folder: f, logoStyle: row.style == .logoTiles,
                                                               titleOverImage: c?.showsTitle(over: f) ?? true,
-                                                              sound: model.profile.appearance.tileAnimationSound) }
+                                                              sound: model.profile.appearance.tileAnimationSound,
+                                                              motionBehindPage: backdropGIF(.folder(f)) != nil) }
                             .hiddenUnlessWhole()
                     }
                 }
@@ -1096,6 +1106,8 @@ struct FolderTile: View {
     let titleOverImage: Bool
     /// Wave F-o: setting "Ton bei Kachel-Animation" (sound of the focus video, once per focus).
     var sound = false
+    /// Its GIF plays full screen behind the page, the tile keeps its still.
+    var motionBehindPage = false
     @Environment(\.cardScale) private var scale
     /// Fokus der umgebenden Karte (Fokus-GIF, Welle F-g).
     @Environment(\.isFocused) private var focused
@@ -1141,7 +1153,9 @@ struct FolderTile: View {
     }
 
     /// Wave F-o: what the focused tile plays over its still (video, else GIF, else nothing).
-    private var motion: some View { TileMotionOverlay(folder: folder, focused: focused, sound: sound) }
+    @ViewBuilder private var motion: some View {
+        if !motionBehindPage { TileMotionOverlay(folder: folder, focused: focused, sound: sound) }
+    }
 
     private func packageTile(_ style: PackageTileStyle, kind: TileKind, title: Bool = true) -> some View {
         ZStack {
@@ -1227,7 +1241,7 @@ private struct WatchedDim: View {
 
     var body: some View {
         Color.black.opacity(focused ? 0 : WatchedDimming.opacity)
-            .animation(theme.motion.focusAnimation, value: focused)
+            .animation(theme.motion.focusChange(focused), value: focused)
             .allowsHitTesting(false)
     }
 }

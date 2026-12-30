@@ -27,6 +27,17 @@ final class HomeFocus {
     @ObservationIgnored var followsBackdrop = false
     /// Task 5.2: at most one backdrop request per rest (PlayerCore `HeroBackdropFollow`).
     @ObservationIgnored private var follow = HeroBackdropFollow()
+    /// Full-screen hero of „Stille Bühne“ that follows the focus: a folder's GIF plays behind the page, its tile stays
+    /// still. Set by `HomeView`.
+    var playsGIF = false
+    /// GIF of the focused folder; `HeroBackdropGIF` waits, loads and plays it.
+    private(set) var gif: BackdropGIF?
+
+    func showGIF(_ new: BackdropGIF?) { if new != gif { gif = new } }
+
+    /// The folder lost the focus (perhaps to a tile that never calls `set`).
+    func dropGIF(of folderID: String) { if gif?.folderID == folderID { gif = nil } }
+
     /// Build 5 device test 1 (item 2): up from the first row was dropped; „Abspielen“ takes the focus (observed only
     /// by `HeroButtons`). the request also reaches a button row the lazy list builds again (within a second).
     private(set) var heroFocusRequest = 0
@@ -183,6 +194,7 @@ final class HomeFocus {
         HeroBackdropPreloader.focusMoved(to: nil)
         follow.leave()
         rest.reset()
+        showGIF(nil)
         if inRows { inRows = false }
         syncItem()
     }
@@ -303,13 +315,18 @@ enum HeroMetrics {
     static let backdropFadeMilliseconds: Int = BackdropRest.fadeMilliseconds
 }
 
+extension Folder {
+    /// Id of the hero entry that stands for a folder.
+    static func heroID(_ id: String) -> String { "folder:\(id)" }
+}
+
 extension Route {
     /// Anzeige-Eintrag für die Hero-Info, wenn diese Kachel fokussiert ist.
     var heroPreview: MetaPreview {
         switch self {
         case .detail(let m): m
         case .streams(let r): r.item
-        case .folder(let f): MetaPreview(id: "folder:\(f.id)", type: "folder", name: f.heroLettering ?? "",
+        case .folder(let f): MetaPreview(id: Folder.heroID(f.id), type: "folder", name: f.heroLettering ?? "",
                                          background: f.heroScene)
         case .collection(let id): MetaPreview(id: "collection:\(id)", type: "folder", name: id)
         case .person(let id, let name): MetaPreview(id: "person:\(id)", type: "person", name: name)
@@ -325,10 +342,57 @@ struct HeroBackdrop: View {
     var body: some View {
         ZStack {
             HeroPicture(url: url, fallback: fallback)
+            HeroBackdropGIF()
             HeroScrim(fullscreen: true)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
+    }
+}
+
+/// GIF of the focused folder over the still picture, below the shade. Loads after a short rest, plays once the hero names
+/// the folder (never under another title) and gives its frames back when the focus leaves or a page covers the home page.
+private struct HeroBackdropGIF: View {
+    @Environment(HomeFocus.self) private var focus: HomeFocus?
+    @Environment(\.theme) private var theme
+    @State private var loaded: Loaded?
+
+    private struct Loaded { let gif: BackdropGIF; let image: UIImage }
+
+    private var target: BackdropGIF? { HomeCover.shared.covered ? nil : focus?.gif }
+
+    var body: some View {
+        let target = target
+        let shown = loaded.flatMap { l in
+            l.gif == target && focus?.item?.id == Folder.heroID(l.gif.folderID) ? l.image : nil
+        }
+        ZStack {
+            if let shown {
+                AnimatedImageView(image: shown).ignoresSafeArea()
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            }
+        }
+        .animation(theme.motion.gated(.easeOut(duration: 0.38)), value: shown != nil)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: target) { await load(target) }
+        .onDisappear { loaded = nil }
+    }
+
+    private func load(_ gif: BackdropGIF?) async {
+        loaded = nil
+        guard let gif, let u = URL(string: gif.url) else { return }
+        try? await Task.sleep(for: .milliseconds(BackdropGIF.restMilliseconds))
+        guard !Task.isCancelled else { return }
+        let image = await ImagePipeline.shared.animatedImage(u, maxPixels: GIFFramePlan.backdropMaxPixels, budget: GIFFramePlan.backdropBytes)
+        guard !Task.isCancelled else { return }
+        guard let image else {
+            RemoteLog.info("bilder", "Vollbild-GIF nicht geladen (\(u.host ?? "?") \(u.lastPathComponent))")
+            return
+        }
+        let px = image.images?.first?.size ?? image.size
+        RemoteLog.info("bilder", "Vollbild-GIF spielt (\(image.images?.count ?? 1) Bilder, \(Int(px.width))×\(Int(px.height)), \(u.lastPathComponent))")
+        loaded = Loaded(gif: gif, image: image)
     }
 }
 
@@ -510,6 +574,9 @@ struct HeroPicture: View {
     var logs = true
     @Environment(\.theme) private var theme
     @State private var shown: Shown?
+    /// „Stille Bühne“: the previous picture stays below while the new one fades in. SwiftUI takes the old one away at
+    /// once, so without it the page flashes black between two titles.
+    @State private var under: Shown?
     /// Preload fix, fix round 1: the address `load()` works on, claimed before its await (it may join a running
     /// preload, which must not be discarded under it).
     @State private var loading: String?
@@ -524,20 +591,14 @@ struct HeroPicture: View {
     }
 
     private var fade: Animation? {
-        let d: Double = min(theme.motion.backdrop, HeroMetrics.backdropFade)
-        return d > 0 ? Animation.easeInOut(duration: d) : nil
+        theme.motion.heroPicture(limit: HeroMetrics.backdropFade)
     }
 
     var body: some View {
         ZStack {
             Color.black
-            if let shown {
-                Color.clear
-                    .overlay { Image(uiImage: shown.image).resizable().aspectRatio(contentMode: .fill) }
-                    .clipped()
-                    .id(shown.url)
-                    .transition(.opacity)
-            }
+            if let under { picture(under).transition(.identity) }
+            if let shown { picture(shown).id(shown.url).transition(.opacity) }
         }
         .allowsHitTesting(false)
         .task(id: LoadKey(url: url, fallback: fallback, retry: retry)) { await load() }
@@ -551,9 +612,23 @@ struct HeroPicture: View {
         .onDisappear { show(nil); claimLoading(nil) }
     }
 
+    private func picture(_ p: Shown) -> some View {
+        Color.clear
+            .overlay { Image(uiImage: p.image).resizable().aspectRatio(contentMode: .fill) }
+            .clipped()
+    }
+
+    /// Crossfade to `new`; on the stage the old bitmap is let go once the new one covers it.
+    private func crossfade(to new: Shown) {
+        guard theme.stage, let fade else { withAnimation(fade) { show(new) }; return }
+        under = shown
+        withAnimation(fade) { show(new) } completion: { if shown == new { under = nil } }
+    }
+
     /// Preload fix P2: every change of the shown picture goes through here, so the preloader never discards it.
     private func show(_ new: Shown?) {
         HeroBackdropPreloader.claim(new?.url, instead: shown?.url)
+        if new == nil { under = nil }
         shown = new
     }
 
@@ -603,7 +678,7 @@ struct HeroPicture: View {
         let waited = Metric.ms(started.duration(to: ContinuousClock.now))
         if logs { PictureArrivalLog.backdrop.note(img, fromMemory: inMemory, waitMs: waited, fades: true) }
         if logs { logBackdropSwap(s) }
-        withAnimation(fade) { show(Shown(url: s, image: img)) }
+        crossfade(to: Shown(url: s, image: img))
         return true
     }
 }
