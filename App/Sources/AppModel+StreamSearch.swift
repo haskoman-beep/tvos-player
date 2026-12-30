@@ -160,10 +160,19 @@ extension View {
 
 extension StreamListView {
     /// Weiterschauen mit der gemerkten Quelle, aber nie mit einer kürzlich fehlgeschlagenen (Rückgabe: Quelle, Hinweis).
+    /// A series goes on with the most similar release when its own is gone (rules in `LastSource.resume`); the note says so.
     static func resumeCandidate(_ last: LastSource, in streams: [(addon: String, stream: StreamItem)],
-                                title: String) -> (stream: StreamItem?, note: String?) {
+                                title: String, series: Bool) async -> (stream: StreamItem?, note: String?) {
         let stability = PlaybackStability.shared
-        if let s = last.match(in: stability.autoCandidates(streams, title: title)) { return (s, nil) }
+        let open = stability.autoCandidates(streams, title: title)
+        // Off the main actor: a list can have 1000 rows, and each one is parsed.
+        if let r = await Task.detached(priority: .userInitiated, operation: { last.resume(in: open, title: title, series: series) }).value {
+            if r.usual { return (r.stream, nil) }
+            let t = StreamTraits.parse(r.stream)
+            let traits = [t.resolution == "2160p" ? "4K" : t.resolution, t.hdr.first].compactMap { $0 }.joined(separator: " · ")
+            RemoteLog.info("player", "Gewohnte Quelle fehlt → ähnlichste: \(r.stream.name ?? "") \(r.stream.label.prefix(60))")
+            return (r.stream, "Gewohnte Quelle fehlt, ähnlichste gewählt" + (traits.isEmpty ? "" : ": \(traits)"))
+        }
         if let s = last.match(in: streams), stability.isRecentlyFailed(s, title: title) {
             RemoteLog.info("player", "Letzte Quelle zuletzt fehlgeschlagen → nicht automatisch starten")
             return (nil, "Letzte Quelle ist zuletzt fehlgeschlagen – bitte wählen.")

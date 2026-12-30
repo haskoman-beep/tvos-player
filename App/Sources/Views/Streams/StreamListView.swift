@@ -67,6 +67,8 @@ struct StreamListView: View {
     private var visibleIDs: [String] { visibleStreams(filterOptions).map(\.stream.id) }
     /// Wave P-b: source chosen in the player's side panel and the held position it starts at (cleared on close).
     @State private var sideStart: (id: String, at: Double)?
+    /// Shown over the player when a similar source stands in for the usual one.
+    @State private var startNote: (id: String, text: String)?
 
     var body: some View {
         // Welle E-b: Addon-Name nur, wenn die Liste mehrere Addons mischt (sonst steht er schon im Text des Addons).
@@ -241,11 +243,13 @@ struct StreamListView: View {
             if autostartNow { autostartDone = true; StreamListAutostarts.shared.started.insert(request.id) }
             if autostartNow, request.resumeLastSource, playing == nil, let last = model.progress.lastSource(for: request.id) {
                 // nie eine zuletzt fehlgeschlagene; Welle E-b: Wahl immer in kluger Ordnung, egal wie die Liste sortiert ist
-                let pick = Self.resumeCandidate(last, in: model.autoOrderedStreams(untried), title: request.id)
+                let pick = await Self.resumeCandidate(last, in: model.autoOrderedStreams(untried), title: request.id,
+                                                      series: request.type == "series")
                 if let s = pick.stream {
                     RemoteLog.info("player", "Weiterschauen mit letzter Quelle: \(s.name ?? "") \(s.label.prefix(60))")
                     if await autostartAfterPush(since: appeared) {
                         entryFocusDone = true   // Review F-c M3: Rückkehr regelt focusAfterPlayer, nicht der Eintritt
+                        startNote = pick.note.map { (s.id, $0) }
                         playing = s
                     }
                 } else {
@@ -297,7 +301,7 @@ struct StreamListView: View {
         }
         .onChange(of: shownIDs) { old, new in keepFocusPosition(old: old, new: new) }
         .onChange(of: playing) { old, s in
-            if s == nil, let old { closedPlayer = old; sideStart = nil }
+            if s == nil, let old { closedPlayer = old; sideStart = nil; startNote = nil }
             guard let s else { return }
             // Addon aus der Liste, sonst das bei der nächsten Folge gemerkte (sonst „Addon nicht installiert“ beim Neuauflösen).
             model.rememberSource(current ?? request, stream: s,
@@ -312,7 +316,8 @@ struct StreamListView: View {
                                                                              onSourceVerdict: { [id = (current ?? request).id] in PlaybackStability.shared.apply($0, stream: s, title: id) },
                                                                              releaseName: s.behaviorHints?.filename,
                                                                              sideLinks: sidePanelLinks(for: s),
-                                                                             startOverride: sideStart?.id == s.id ? sideStart?.at : nil).environment(model) }   // Wave P-b
+                                                                             startOverride: sideStart?.id == s.id ? sideStart?.at : nil).environment(model)
+                .overlay(alignment: .top) { PlayerStartNote(text: startNote?.id == s.id ? startNote?.text : nil) } }   // Wave P-b
         }
         .onDisappear { if modeHeldForSwitch, playing == nil { modeHeldForSwitch = false; AetherBackend.releaseKeptDisplayMode() } }   // left meanwhile
         .modifier(StillWatchingAlert(state: $autoNext, note: $nextNote) { startNext($0.next, after: $0.stream, auto: false) })

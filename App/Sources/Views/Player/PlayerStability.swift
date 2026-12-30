@@ -139,3 +139,28 @@ struct PlayerNetworkBanner: View {
         }
     }
 }
+
+/// Says for a few seconds that a similar source runs instead of the usual one.
+struct PlayerStartNote: View {
+    let text: String?
+    @State private var over = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ZStack {
+            if let text, !over {
+                Label(text, systemImage: "arrow.triangle.swap")
+                    .font(.headline).lineLimit(1)
+                    .padding(.horizontal, 30).padding(.vertical, 18)
+                    .overlayCard()
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, 60)
+        .allowsHitTesting(false)
+        .task {
+            try? await Task.sleep(for: .seconds(8))
+            withAnimation(theme.motion.gated(.easeOut(duration: 0.3))) { over = true }
+        }
+    }
+}

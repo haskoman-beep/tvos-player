@@ -587,6 +587,38 @@ public struct LastSource: Codable, Sendable, Hashable {
 }
 
 extension LastSource {
+    /// The most similar source when the remembered one is gone (`match` found nothing): same group, pattern or
+    /// resolution, every known language of the old one, not surely uncached. nil: the user chooses.
+    public func similar(in streams: [(addon: String, stream: StreamItem)]) -> StreamItem? {
+        var hints = StreamBehaviorHints()
+        hints.filename = fingerprint
+        let ref = ReleaseProfile(stream: StreamItem(name: name, behaviorHints: hints), addon: addon)
+        var best: (score: Int, stream: StreamItem)?
+        for e in streams where e.stream.url != nil {
+            let t = StreamTraits.parse(e.stream)
+            guard t.cached != false, ref.coversLanguages(t) else { continue }
+            let m = ref.match(e.stream, addon: e.addon)
+            if m.anchored, m.score > (best?.score ?? -1) { best = (m.score, e.stream) }
+        }
+        return best?.stream
+    }
+
+    /// Source to go on with for `title`. `usual`: the remembered file or release (nothing to tell the user).
+    /// A series stays with its release: for another episode the same group beats the first row that only carries the same
+    /// name, and a missing release gets the most similar one. A film gets no substitute.
+    public func resume(in streams: [(addon: String, stream: StreamItem)], title: String, series: Bool) -> (stream: StreamItem, usual: Bool)? {
+        let same = match(in: streams)
+        guard series else { return same.map { ($0, true) } }
+        if let same, Self.fileKey(same) == fingerprint || bingeGroup != nil && same.behaviorHints?.bingeGroup == bingeGroup { return (same, true) }
+        guard let close = similar(in: streams) else { return same.map { ($0, true) } }
+        let old = ReleaseName.group(fingerprint), oldPattern = ReleaseName.pattern(fingerprint)
+        let name = ReleaseName.releaseName(close)
+        let sameRelease = old != nil && name.flatMap(ReleaseName.group) == old
+            || oldPattern != nil && name.flatMap(ReleaseName.pattern) == oldPattern
+        if sameRelease { return (close, true) }
+        return same.map { ($0, true) } ?? (close, false)
+    }
+
     /// Same keys as the synthesized form (decoding stays synthesized).
     private enum EncodeKeys: String, CodingKey { case addon, name, fingerprint, bingeGroup, contentID, savedAt }
 
