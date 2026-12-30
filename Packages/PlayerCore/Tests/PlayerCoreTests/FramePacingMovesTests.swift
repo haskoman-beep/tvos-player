@@ -86,3 +86,18 @@ private let frame = 1.0 / 64   // binary-exact nominal frame (15.625 ms)
             + " · Schritte: Reihe 6, seitlich 3 · verpasst nach: Reihe 2, seitlich 1, Ruhe 1"
             + " · Haupt-Thread 34 %, unter Last verpasst 3 · ruhe 800")
 }
+
+/// The detail page knows both cards of a step; the row remembered from the home page must not turn its first side step into a row change.
+@Test func framePacingCountsStepsOfAPageThatKnowsBothCards() {
+    var p = FramePacing()
+    _ = p.moved(row: "Startseite", at: 0)
+    _ = p.stop()
+    let started = p.stepped(changedRow: false, at: 10)
+    #expect(started)
+    _ = p.frame(at: 10, nominal: 1.0 / 60)
+    _ = p.frame(at: 10.1, nominal: 1.0 / 60)
+    _ = p.stepped(changedRow: true, at: 10.2)
+    _ = p.frame(at: 10.3, nominal: 1.0 / 60)
+    let r = p.stop()
+    #expect(r?.moves == FramePacing.MoveTally(rows: 1, sides: 1, missedAfterRow: 1, missedAfterSide: 1, missedAtRest: 0))
+}

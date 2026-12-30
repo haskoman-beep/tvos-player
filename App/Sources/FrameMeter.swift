@@ -1,5 +1,6 @@
 import Foundation
 import QuartzCore
+import UIKit
 import PlayerCore
 
 /// Build 4 follow-up S1: frame meter of the home page and the detail page. The hitch watchdog only sees the main thread stopping for
@@ -25,6 +26,7 @@ enum FrameMeter {
     static func appeared(_ place: Place, id: UUID) {
         stop()
         page = (place, id)
+        observeFocus()
         guard mayMeasure else { return }
         if pacing.opened(at: CACurrentMediaTime()) { start() }
     }
@@ -46,6 +48,23 @@ enum FrameMeter {
     static func pageMoved(id: UUID) {
         guard page?.id == id, mayMeasure else { return }
         if pacing.activity(at: CACurrentMediaTime()) { start() }
+    }
+
+    /// Counts the focus steps of the detail page. From UIKit, not from `@FocusState`: with a held key SwiftUI reports
+    /// only about 3 of 60 steps, and cards without a tag none.
+    private static var focusObserver: NSObjectProtocol?
+
+    private static func observeFocus() {
+        guard focusObserver == nil else { return }
+        focusObserver = NotificationCenter.default.addObserver(forName: UIFocusSystem.didUpdateNotification, object: nil, queue: nil) { n in
+            let context = n.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+            MainActor.assumeIsolated {
+                guard let context, page?.place == .detail, mayMeasure else { return }
+                let vertical = context.focusHeading.contains(.up) || context.focusHeading.contains(.down)
+                guard vertical || context.focusHeading.contains(.left) || context.focusHeading.contains(.right) else { return }   // set by the app
+                if pacing.stepped(changedRow: vertical, at: CACurrentMediaTime()) { start() }
+            }
+        }
     }
 
     private static var mayMeasure: Bool { !StreamPrefetcher.shared.playerActive && MainThreadWatchdog.isEnabled }

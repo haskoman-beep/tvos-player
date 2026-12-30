@@ -245,9 +245,14 @@ public struct FramePacing: Sendable {
 
     /// Focus moved to a card of `row` at `now`; result as in `activity`.
     public mutating func moved(row: String, at now: TimeInterval) -> Bool {
-        let start = activity(at: now)
         let changed = lastRow != nil && lastRow != row
         lastRow = row
+        return stepped(changedRow: changed, at: now)
+    }
+
+    /// A focus step at `now` whose kind the page knows itself (detail page); result as in `activity`.
+    public mutating func stepped(changedRow changed: Bool, at now: TimeInterval) -> Bool {
+        let start = activity(at: now)
         lastMove = (now, changed)
         if changed { moves.rows += 1 } else { moves.sides += 1 }
         return start
