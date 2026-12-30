@@ -62,6 +62,24 @@ private func sse(_ json: String) -> String { "event: message\nid: X_0\ndata: \(j
     #expect(!UpdateState.sameCommit("", "") && !UpdateState.sameCommit("abc", "abcdef0"))
 }
 
+/// CI builds from run 385 on are numbered 1000 higher than their run, so they stand above the locally built test builds
+/// (up to 400). The same three examples are checked for the CI in tools/tests/build_number_test.sh.
+@Test func ciBuildNumbersStandAboveLocalTestBuilds() throws {
+    #expect(GitHubBuilds.buildNumber(run: 382) == 382)
+    #expect(GitHubBuilds.buildNumber(run: 384) == 384)
+    #expect(GitHubBuilds.buildNumber(run: 385) == 1385)
+    let latest = try #require(GitHubBuilds.parseLatestRun(Data(runsJSON(385, sha41).utf8)))
+    #expect(latest.number == 1385)
+    let package = try #require(GitHubBuilds.parseRelease(Data(releaseJSON(1385, sha41).utf8)))
+    #expect(package.number == 1385)
+    let testBuild = AppBuildInfo(version: "0.4.0", build: 400, commit: sha40, branch: "paket")
+    #expect(UpdateState.decide(current: testBuild, latest: latest, release: package) == .available(package, latest: latest))
+    // main build installed, the next run has no package yet: not "newer than main".
+    let next = try #require(GitHubBuilds.parseLatestRun(Data(runsJSON(386, sha40).utf8)))
+    let main1385 = AppBuildInfo(version: "0.4.0", build: 1385, commit: sha41, branch: "main")
+    #expect(UpdateState.decide(current: main1385, latest: next, release: nil) == .notPublished(next))
+}
+
 @Test func newerThanMainInstalled() {
     let latest = CIBuild(number: 41, commit: sha41)
     let rel41 = ReleaseBuild(number: 41, commit: sha41, ipaURL: GitHubBuilds.ipaURL)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adds CI builds to the version history afterwards: one GitHub release build-<run number> per run, on the
+# Adds CI builds to the version history afterwards: one GitHub release build-<build number> per run, on the
 # run's commit, with the original CI artifact Player.ipa and the same notes as the CI job "history"
 # (tools/release_notes.sh). integ runs become prereleases, main runs releases.
 #
@@ -33,6 +33,7 @@ for id in $sorted; do
   IFS=$'\t' read -r num sha branch created event concl < <(gh run view "$id" \
     --json number,headSha,headBranch,createdAt,event,conclusion \
     --jq '[.number, .headSha, .headBranch, .createdAt, .event, .conclusion] | @tsv')
+  num=$(bash "$here/build_number.sh" "$num")
   tag="build-$num"
   echo "== $tag (run $id, $branch, ${sha:0:7}, $concl)"
   if [ "$concl" != success ]; then echo "   run did not succeed, skipped"; continue; fi

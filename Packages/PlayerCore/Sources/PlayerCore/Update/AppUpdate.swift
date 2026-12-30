@@ -15,10 +15,10 @@ import FoundationNetworking
 
 // MARK: - Eigener Build
 
-/// Build-Stand dieser App aus der Info.plist. Die CI setzt CFBundleVersion = Laufnummer, dazu Commit und Branch.
+/// Build-Stand dieser App aus der Info.plist. Die CI setzt CFBundleVersion = Build-Nummer, dazu Commit und Branch.
 public struct AppBuildInfo: Sendable, Equatable {
     public var version: String
-    /// CI-Laufnummer (`github.run_number`); bei lokalem Build ohne CI der Standardwert 1.
+    /// Build-Nummer der CI (`GitHubBuilds.buildNumber(run:)`); bei lokalem Build ohne CI der Standardwert 1.
     public var build: Int?
     /// Voller Commit (klein geschrieben); leer = Build ohne CI-Angaben.
     public var commit: String
@@ -91,6 +91,10 @@ public enum GitHubBuilds {
     public static var ipaURL: URL { URL(string: "https://github.com/\(repo)/releases/download/\(releaseTag)/\(ipaName)")! }
     public static let headers = ["Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Player-tvOS"]
 
+    /// Build number of a CI run (`CFBundleVersion`, release text). Runs from 385 on are numbered 1000 higher, so CI builds
+    /// stand above the locally numbered test builds. Same rule as `tools/build_number.sh`; change both together.
+    public static func buildNumber(run: Int) -> Int { run >= 385 ? run + 1000 : run }
+
     private struct Runs: Decodable {
         struct Run: Decodable {
             let run_number: Int
@@ -115,7 +119,7 @@ public enum GitHubBuilds {
         guard let runs = try? JSONDecoder().decode(Runs.self, from: data) else { return nil }
         guard let r = runs.workflow_runs.first(where: { ($0.conclusion ?? "success") == "success" && ($0.head_branch ?? branch) == branch }),
               !r.head_sha.isEmpty else { return nil }
-        return CIBuild(number: r.run_number, commit: r.head_sha, date: r.created_at.flatMap(parseDate))
+        return CIBuild(number: buildNumber(run: r.run_number), commit: r.head_sha, date: r.created_at.flatMap(parseDate))
     }
 
     /// Release `app-main` mit dem Asset `Player.ipa`; nil, wenn das Asset fehlt oder nicht genau unter `ipaURL` liegt.

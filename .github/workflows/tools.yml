@@ -4,7 +4,7 @@ name: tools
 on:
   push:
     branches: ['**']
-    paths: ['tools/**', '.github/workflows/tools.yml']
+    paths: ['tools/**', '.github/workflows/tools.yml', '.github/workflows/build.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,8 @@ jobs:
           node-version: 24
       - name: Log tools (Python)
         run: python3 -m unittest discover -s tools/tests -v
+      - name: Build numbers
+        run: bash tools/tests/build_number_test.sh
       - name: Installer, offline checks
         run: bash tools/tests/atv_install_check.sh
       - name: Installer against a fake server

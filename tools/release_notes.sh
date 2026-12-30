@@ -4,7 +4,7 @@
 # so every release in the version history has the same format.
 #
 # Usage: tools/release_notes.sh BUILD BRANCH SHA RUN_ID DATE [PREV_REF [PREV_LABEL]]
-#   BUILD      build number = CI run number (github.run_number), also CFBundleVersion in the app
+#   BUILD      build number (tools/build_number.sh of the CI run number), also CFBundleVersion in the app
 #   BRANCH     integ (prerelease) or main (release); anything else is shown as-is
 #   SHA        full commit SHA of the build
 #   RUN_ID     GitHub Actions run id (github.run_id) for the run link
@@ -19,13 +19,14 @@
 # the automatic lookup also needs the gh CLI (read access to releases).
 #
 # "What's new" comes from the "## [Unreleased]" section of CHANGELOG.md as it is in SHA. The build number
-# is the CI run number and is only known once the run starts, so entries cannot be written under a
+# comes from the CI run number and is only known once the run starts, so entries cannot be written under a
 # per-build heading in advance; [Unreleased] is filled while the work happens and renamed to
 # "[Build N]" after the release (see README, "Releases / Version history"). If [Unreleased] is empty, or
 # unchanged since the previous release, the notes say so instead of repeating old entries.
 set -euo pipefail
 
 build=$1 branch=$2 sha=$3 run_id=$4 date=$5 prev=${6:-} prev_label=${7:-}
+run=$(bash "$(dirname "$0")/build_number.sh" --run "$build")
 repo=${GH_REPO:-haskoman-beep/tvos-player}
 event=${EVENT:-push}
 url="https://github.com/$repo"
@@ -55,7 +56,7 @@ if [ -z "$prev" ]; then
   if [ -z "$prev" ]; then
     pnum="" psha=""
     if pr=$(gh run list -R "$repo" -b "$branch" -w build.yml -s success -L 100 --json number,headSha \
-          --jq "[.[] | select(.number < $build)] | max_by(.number) | \"\(.number) \(.headSha)\"" 2>/dev/null); then
+          --jq "[.[] | select(.number < $run)] | max_by(.number) | \"\(.number) \(.headSha)\"" 2>/dev/null); then
       read -r pnum psha <<< "$pr" || true
     else
       echo "release_notes: gh run list failed, commit list falls back to recent commits" >&2
@@ -113,7 +114,7 @@ echo "### Build details"
 echo
 echo "| | |"
 echo "| --- | --- |"
-echo "| Build | $build (CI run number, shown in the app under Settings › System (Einstellungen › System)) |"
+echo "| Build | $build (shown in the app under Settings › System (Einstellungen › System)) |"
 [ -n "$version" ] && echo "| Version | $version |"
 echo "| Branch | \`$branch\` |"
 echo "| Commit | [\`${sha:0:7}\`]($url/commit/$sha) |"
@@ -123,7 +124,7 @@ case "$event" in
   *) how="$event on \`$branch\`" ;;
 esac
 echo "| Started by | $how |"
-echo "| CI run | [#$build]($url/actions/runs/$run_id) |"
+echo "| CI run | [#$run]($url/actions/runs/$run_id) |"
 echo "| Date | $day |"
 echo
 if [ "${NO_IPA:-0}" = 1 ]; then

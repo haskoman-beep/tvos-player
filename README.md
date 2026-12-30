@@ -153,7 +153,9 @@ Every build that reaches `integ` or `main` is published on the
 [Releases page](https://github.com/haskoman-beep/tvos-player/releases), so you can see which build came
 from which commit and branch, and download each one.
 
-- **Build numbers:** the build number is the CI run number (`github.run_number`). CI writes it into the app as
+- **Build numbers:** the build number comes from the CI run number (`github.run_number`): from run 385 on it is the
+  run number plus 1000 (`tools/build_number.sh`), so CI builds stand above locally built test builds; older builds
+  have the plain run number. CI writes it into the app as
   `CFBundleVersion`, and the app shows it under Settings › System (Einstellungen › System), for example
   "Build 162 · integ · 6600880". The numbers count every CI run, feature branches included, so released
   builds have gaps. The marketing version (`CFBundleShortVersionString`, currently 0.4.0) is set by hand in
@@ -178,7 +180,7 @@ afterwards.
 ### Writing "What's new"
 
 The "What's new" section of a release is the `## [Unreleased]` section of `CHANGELOG.md` in the commit
-that was built. A section per build cannot be written in advance, because the build number is the CI run
+that was built. A section per build cannot be written in advance, because the build number comes from the CI run
 number and is only known once the run has started. So:
 
 1. With every user-facing change, add a short English entry under `## [Unreleased]` (`### Added`,

@@ -3,8 +3,8 @@
 All notable changes to Player are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-Sections are ordered by stage, newest first. "Build" is the CI run number, which the app shows as its build
-number. A section marked **integ** is on the `integ` testing branch and only moves to `main` after device
+Sections are ordered by stage, newest first. "Build" is the build number the app shows (from run 385 on: CI run
+number plus 1000). A section marked **integ** is on the `integ` testing branch and only moves to `main` after device
 testing. The app itself is in German; German labels are quoted with an English gloss, for example
 „Abspielen“ (play).
 

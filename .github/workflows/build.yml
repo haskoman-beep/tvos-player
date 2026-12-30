@@ -3,7 +3,7 @@ on:
   push:
     # Branches only: tags (build-N, also from the backfill) do not start a run; paths does not apply to tag pushes.
     branches: ['**']
-    paths: ['App/**', 'Packages/**', '.github/workflows/**', 'tools/release_notes.sh', 'tools/check_ipa.sh', 'tools/check_tokens.sh', 'tools/token_allowlist.txt', 'tools/xray_model/**']
+    paths: ['App/**', 'Packages/**', '.github/workflows/**', 'tools/release_notes.sh', 'tools/build_number.sh', 'tools/check_ipa.sh', 'tools/check_tokens.sh', 'tools/token_allowlist.txt', 'tools/xray_model/**']
   workflow_dispatch:
     inputs:
       release_dry_run:
@@ -183,10 +183,11 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          # Build number = run number; commit and branch for "update app" (App aktualisieren) in the settings.
+          number=$(bash tools/build_number.sh "$GITHUB_RUN_NUMBER")
+          # Build number from the run number (tools/build_number.sh); commit and branch for "update app" (App aktualisieren) in the settings.
           cd App && xcodebuild -project Player.xcodeproj -scheme Player -configuration Release \
             -sdk appletvos -destination 'generic/platform=tvOS' -derivedDataPath build -onlyUsePackageVersionsFromResolvedFile \
-            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" PLAYER_BUILD_COMMIT="$GITHUB_SHA" PLAYER_BUILD_BRANCH="$GITHUB_REF_NAME" \
+            CURRENT_PROJECT_VERSION="$number" PLAYER_BUILD_COMMIT="$GITHUB_SHA" PLAYER_BUILD_BRANCH="$GITHUB_REF_NAME" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || { grep -E 'error:|BUILD FAILED' build.log | head -80; exit 1; }
           tail -5 build.log
           /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' -c 'Print :PlayerBuildCommit' -c 'Print :PlayerBuildBranch' build/Build/Products/Release-appletvos/Player.app/Info.plist
@@ -311,6 +312,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BUILD_NUMBER: ${{ needs.history.outputs.number }}
         run: |
           ls -la Player.ipa
           # SHA-256 of exactly the file uploaded below; the app shows it before installing (it cannot check it,
@@ -318,12 +320,12 @@ jobs:
           sha256=$(sha256sum Player.ipa | cut -d' ' -f1)
           [ "${#sha256}" -eq 64 ] || { echo "::error::SHA-256 of Player.ipa missing"; exit 1; }
           # The first line keeps the format the app reads (build/commit/hash); the license line comes after it.
-          notes="Build $GITHUB_RUN_NUMBER · Commit $GITHUB_SHA · Branch main · SHA256 $sha256"
+          notes="Build $BUILD_NUMBER · Commit $GITHUB_SHA · Branch main · SHA256 $sha256"
           notes="$notes"$'\n\n'"Licenses and sources of the bundled components (AetherEngine, FFmpeg, libdovi, Anime4K and others): https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/THIRD_PARTY_NOTICES.md"
-          title="Player Build $GITHUB_RUN_NUMBER"
+          title="Player Build $BUILD_NUMBER"
           if old=$(gh release view app-main --json body --jq .body 2>/dev/null); then
             prev=$(printf '%s\n' "$old" | sed -n 's/.*Build \([0-9][0-9]*\).*/\1/p' | head -1)
-            if [ -n "$prev" ] && [ "$prev" -ge "$GITHUB_RUN_NUMBER" ]; then
+            if [ -n "$prev" ] && [ "$prev" -ge "$BUILD_NUMBER" ]; then
               echo "Release already has build $prev - nothing to do"
               exit 0
             fi
@@ -355,6 +357,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
+      number: ${{ steps.notes.outputs.number }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -387,15 +390,18 @@ jobs:
         if: github.ref_name != 'integ' && github.ref_name != 'main'
         run: bash tools/check_ipa.sh Player.ipa
       - name: Release notes
+        id: notes
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           MODE: ${{ steps.mode.outputs.mode }}
         run: |
-          bash tools/release_notes.sh "$GITHUB_RUN_NUMBER" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
+          number=$(bash tools/build_number.sh "$GITHUB_RUN_NUMBER")
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          bash tools/release_notes.sh "$number" "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
             "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > notes.md
-          { echo "## Version history: build-$GITHUB_RUN_NUMBER ($MODE)"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Version history: build-$number ($MODE)"; echo; cat notes.md; } >> "$GITHUB_STEP_SUMMARY"
           cat notes.md
       - name: Upload release notes
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -406,7 +412,7 @@ jobs:
           retention-days: 3
   publish:
     name: Publish build-N
-    # Version history, part 2: release build-<run number> (= CFBundleVersion) with Player.ipa, only after the
+    # Version history, part 2: release build-<build number> (= CFBundleVersion) with Player.ipa, only after the
     # IPA check. integ → prerelease, main → release ("Latest"). Write access only here.
     needs: [build, history]
     if: needs.history.outputs.mode == 'publish' && (github.ref == 'refs/heads/integ' || github.ref == 'refs/heads/main')
@@ -430,8 +436,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BUILD_NUMBER: ${{ needs.history.outputs.number }}
         run: |
-          tag="build-$GITHUB_RUN_NUMBER"
+          tag="build-$BUILD_NUMBER"
           # Repeated run (same run number): the release is already there, nothing to do. A leftover
           # draft (aborted upload) counts as missing: delete it and create it again.
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
@@ -440,9 +447,9 @@ jobs:
             gh release delete "$tag" --yes
           fi
           if [ "$GITHUB_REF_NAME" = main ]; then
-            flags=(--latest); title="Player build $GITHUB_RUN_NUMBER"
+            flags=(--latest); title="Player build $BUILD_NUMBER"
           else
-            flags=(--prerelease --latest=false); title="Player build $GITHUB_RUN_NUMBER (integ)"
+            flags=(--prerelease --latest=false); title="Player build $BUILD_NUMBER (integ)"
           fi
           if ! gh release create "$tag" Player.ipa --target "$GITHUB_SHA" --title "$title" --notes-file notes.md "${flags[@]}"; then
             # GITHUB_TOKEN may not create some refs (for example when the run changed the workflow itself).
