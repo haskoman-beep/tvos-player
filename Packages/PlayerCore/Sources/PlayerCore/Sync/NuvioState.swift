@@ -415,9 +415,13 @@ public struct NuvioState: Codable, Equatable, Sendable, CustomStringConvertible,
             // Both ids of a title (finding 2): a row under `tmdb:N` meets a tombstone under its linked `tt…`.
             let series = e.season != nil || ContentKind.isEpisodic(type: e.item.type)
             let other = localID(remote: e.item.id, series: series)
-            guard let t = byItem[e.item.id] ?? byItem[e.id] ?? other.flatMap({ byItem[$0] }) else { return true }
-            if e.updated > t.at { cleared.insert(t.itemID); return true }
-            return t.kind == .removedFromContinue && Self.isFinished(e)
+            let episode = other.flatMap { o in e.season.flatMap { s in e.episode.map { "\(o):\(s):\($0)" } } }
+            // The title and one of its episodes can both be marked: each has its say.
+            let marks = [byItem[e.item.id] ?? other.flatMap { byItem[$0] }, byItem[e.id] ?? episode.flatMap { byItem[$0] }]
+            return marks.compactMap { $0 }.allSatisfy { t in
+                if e.updated > t.at { cleared.insert(t.itemID); return true }
+                return t.kind == .removedFromContinue && Self.isFinished(e)
+            }
         }
         if !cleared.isEmpty { tombstones.removeAll { cleared.contains($0.itemID) } }
         return out

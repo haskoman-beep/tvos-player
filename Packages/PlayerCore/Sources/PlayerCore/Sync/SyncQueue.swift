@@ -32,6 +32,10 @@ public enum SyncAction: Codable, Sendable, Equatable {
     case scrobbleStop(id: String, progress: Double, at: Date)
     /// A tile action on a "tmdb:" tile made while the IMDb ID could not be looked up; it waits for the lookup.
     case resolveThen(tmdbID: String, type: String, action: SyncChangeKind)
+    /// Episodes marked watched by hand ("tt…:season:episode"), sent as one history request.
+    case episodesWatched(ids: [String], at: Date)
+    /// One episode marked unwatched by hand.
+    case episodeUnwatched(id: String, at: Date)
     /// A tile change that was given up (only in `deadLetters`).
     case change(SyncChange)
 }
@@ -242,6 +246,16 @@ public struct SyncQueue: Codable, Sendable, Equatable {
             actions.removeAll { e in
                 guard case .scrobbleStop(let id, _, let at) = e.action, at <= now else { return false }
                 return c.matches(ProgressBook.sourceKey(id)) || c.matches(id)
+            }
+        }
+        // A mark of the whole title settles its waiting episode marks.
+        if kind == .markWatched || kind == .markUnwatched {
+            actions.removeAll { e in
+                switch e.action {
+                case .episodesWatched(let ids, _): ids.contains { c.matches(ProgressBook.sourceKey($0)) }
+                case .episodeUnwatched(let id, _): c.matches(ProgressBook.sourceKey(id))
+                default: false
+                }
             }
         }
         return c
@@ -473,7 +487,7 @@ extension ProgressBook {
 
 /// Wave L: entries of the long-press menu on a poster/tile, in display order.
 public enum TileMenuAction: String, Sendable, CaseIterable {
-    case restart, otherSource, watchlistAdd, watchlistRemove, markWatched, markUnwatched, removeFromContinue, openDetail
+    case restart, otherSource, watchlistAdd, watchlistRemove, markEpisodeWatched, markWatched, markUnwatched, removeFromContinue, openDetail
 
     public var title: String {
         switch self {
@@ -481,6 +495,7 @@ public enum TileMenuAction: String, Sendable, CaseIterable {
         case .otherSource: "Andere Quelle wählen"
         case .watchlistAdd: "Auf die Merkliste"
         case .watchlistRemove: "Von der Merkliste entfernen"
+        case .markEpisodeWatched: "Folge als gesehen markieren"
         case .markWatched: "Als gesehen markieren"
         case .markUnwatched: "Als ungesehen markieren"
         case .removeFromContinue: "Aus „Weiterschauen“ entfernen"
@@ -488,12 +503,23 @@ public enum TileMenuAction: String, Sendable, CaseIterable {
         }
     }
 
+    /// On a series the marks name what they cover.
+    public func title(series: Bool) -> String {
+        switch self {
+        case .markWatched where series: "Ganze Serie als gesehen markieren"
+        case .markUnwatched where series: "Ganze Serie als ungesehen markieren"
+        default: title
+        }
+    }
+
     /// `watchlistAvailable`: a service with a watchlist is connected. `inContinueRow`: the tile sits in that row.
     /// `canResume`: pressing the tile starts playback at once, so the menu offers the other ways to start.
+    /// `episode`: the card stands for one episode of a series, which can be marked on its own.
     public static func menu(watchlistAvailable: Bool, onWatchlist: Bool, watched: Bool, inContinueRow: Bool,
-                            canResume: Bool = false) -> [TileMenuAction] {
+                            canResume: Bool = false, episode: Bool = false) -> [TileMenuAction] {
         var out: [TileMenuAction] = canResume ? [.restart, .otherSource] : []
         if watchlistAvailable { out.append(onWatchlist ? .watchlistRemove : .watchlistAdd) }
+        if episode { out.append(.markEpisodeWatched) }
         out.append(watched ? .markUnwatched : .markWatched)
         if inContinueRow { out.append(.removeFromContinue) }
         out.append(.openDetail)
@@ -525,7 +551,7 @@ public enum TileMenuAction: String, Sendable, CaseIterable {
         case .markWatched: .markWatched
         case .markUnwatched: .markUnwatched
         case .removeFromContinue: .removeFromContinue
-        case .restart, .otherSource, .openDetail: nil
+        case .restart, .otherSource, .markEpisodeWatched, .openDetail: nil
         }
     }
 }

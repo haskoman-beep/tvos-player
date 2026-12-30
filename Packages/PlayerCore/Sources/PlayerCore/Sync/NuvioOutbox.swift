@@ -257,6 +257,13 @@ public struct NuvioOutbox: Codable, Equatable, Sendable {
         tidy()
     }
 
+    /// Drops the entries of these progress keys.
+    public mutating func remove(keys: Set<String>) {
+        playbackEntries = playbackEntries.filter { !keys.contains($0.key) }
+        bulkEntries = bulkEntries.filter { !keys.contains($0.key) }
+        tidy()
+    }
+
     /// Drops every entry of these content ids (all episodes of a series). Returns how many went.
     @discardableResult
     public mutating func remove(contentIDs: Set<String>) -> Int {

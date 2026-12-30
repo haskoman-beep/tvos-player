@@ -21,7 +21,7 @@ struct TileContextMenu: ViewModifier {
             content.contextMenu {
                 ForEach(model.tileMenu(for: item, inContinueRow: inContinueRow, canResume: resume != nil), id: \.self) { a in
                     Button(role: a == .removeFromContinue ? .destructive : nil) { run(a, item) } label: {
-                        Label(a.title, systemImage: a.symbol)
+                        Label(a.title(series: ContentKind.isEpisodic(type: item.type)), systemImage: a.symbol)
                     }
                 }
                 if let row { HomeRowMenuItems(menu: row) }
@@ -41,6 +41,10 @@ struct TileContextMenu: ViewModifier {
             if a == .restart { r.restartedAt = Date() } else { r.resumeLastSource = false }
             RemoteLog.info("nav", "Kachelmenü: \(a.title) \(r.id)")
             navigate(.streams(r))
+            return
+        }
+        if a == .markEpisodeWatched {
+            Task { await model.markContinueEpisode(m, onLeave: onLeave) }
             return
         }
         if a.removesTile(inContinueRow: inContinueRow, inWatchlistRow: inWatchlistRow) { onLeave?() }

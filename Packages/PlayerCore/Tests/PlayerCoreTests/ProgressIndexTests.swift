@@ -3,13 +3,16 @@ import Testing
 @testable import PlayerCore
 
 // Build 4 follow-up S4: `ProgressBook.latest(forItem:)` answers from a per-item index instead of filtering all
-// entries (up to ~1500, three calls per new card). Results must equal the old full scan, ties included.
+// entries (up to ~1500, three calls per new card). Results must equal a full scan. On equal dates the later episode wins (the
+// dictionary's order used to decide, so „Weiterschauen“ named the finished episode or the next one by chance).
 
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
-/// The rule before S4, kept here as the reference: filter all entries, the first maximum in iteration order wins.
+/// The rule as a plain scan: the latest date, then the later episode.
 private func scanLatest(_ b: ProgressBook, _ itemID: String) -> WatchProgress? {
-    b.entries.values.filter { $0.item.id == itemID }.max { $0.updated < $1.updated }
+    b.entries.values.filter { $0.item.id == itemID }.max {
+        ($0.updated, $0.season ?? 0, $0.episode ?? 0) < ($1.updated, $1.season ?? 0, $1.episode ?? 0)
+    }
 }
 
 private func expectSameAsScan(_ b: ProgressBook, items: [String], sourceLocation: SourceLocation = #_sourceLocation) {
@@ -79,8 +82,8 @@ private struct LCG: RandomNumberGenerator {
     #expect(built.latest(forItem: "tt2")?.episode == 2)
 }
 
-@Test func latestKeepsTheScanTieBreakingForEqualDates() {
-    // Many entries of one series with the same date: the old scan kept the first maximum in dictionary order.
+@Test func latestTakesTheLaterEpisodeOnEqualDates() {
+    // Many entries of one series with the same date: the later episode wins.
     var b = ProgressBook()
     let show = MetaPreview(id: "tt3", type: "series", name: "S")
     for e in 1...60 {
@@ -88,7 +91,8 @@ private struct LCG: RandomNumberGenerator {
                                                 position: 600, duration: 2400, updated: e % 3 == 0 ? t0.addingTimeInterval(5) : t0)
     }
     expectSameAsScan(b, items: ["tt3", "tt-none"])
-    b.entries["tt3:1:3"] = nil
+    #expect(b.latest(forItem: "tt3")?.episode == 60)
+    b.entries["tt3:1:60"] = nil
     expectSameAsScan(b, items: ["tt3"])
 }
 

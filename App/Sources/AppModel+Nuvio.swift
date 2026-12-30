@@ -668,6 +668,27 @@ extension AppModel {
         return true
     }
 
+    /// Episodes marked watched by hand, for the account (`NuvioState.noteEpisodesWatched`). Logs counts only.
+    func nuvioNoteEpisodes(_ refs: [EpisodeRef], item: MetaPreview, meta: MetaDetail?, markedAt: Date) {
+        let owner = profile.id
+        var st = nuvioState(for: owner)
+        let before = st
+        let queued = nuvioSession == nil ? 0 : st.noteEpisodesWatched(item: item, episodes: refs, meta: meta, markedAt: markedAt, now: Date())
+        if nuvioSession != nil, queued < refs.count { RemoteLog.info("sync", "nuvio: gesehen, \(refs.count - queued) Folgen ohne Laufzeit oder Datum · übersprungen") }
+        guard st != before else { return }
+        saveNuvioState(st, for: owner)
+        guard queued > 0 else { return }
+        Task { await syncNuvio(.pushOnly(force: true), reason: "gesehen") }
+    }
+
+    /// Episodes marked unwatched by hand: later pulls do not bring them back.
+    func nuvioForgetEpisodes(_ refs: [EpisodeRef], itemID: String) {
+        let owner = profile.id
+        var st = nuvioState(for: owner)
+        let noted = refs.filter { st.noteEpisodeRemoval(itemID: itemID, episode: $0, now: Date()) }
+        if !noted.isEmpty { saveNuvioState(st, for: owner) }
+    }
+
     /// T9: a local removal the next pulls must not undo (`perform` in AppModel+SyncQueue). Recorded whenever the
     /// profile has a chosen Nuvio profile, with or without a session (review 3, finding 9b).
     func nuvioTombstone(_ itemIDs: [String], kind: NuvioTombstone.Kind) {

@@ -37,6 +37,24 @@ enum SyncWriteBody {
                            "seasons": [["number": season, "episodes": [["number": episode, "watched_at": at]]]]]]]
     }
 
+    /// `shows` body for several episodes in one request, seasons and episodes in the order given; `extra` goes into
+    /// every episode (`watched_at`).
+    static func episodes(_ ids: [String], extra: [String: Any] = [:]) -> [String: Any] {
+        var shows: [(imdb: String, seasons: [(number: Int, episodes: [Int])])] = []
+        for id in ids {
+            guard case (let imdb, let season?, let episode?) = splitID(id) else { continue }
+            let i = shows.firstIndex { $0.imdb == imdb } ?? { shows.append((imdb, [])); return shows.count - 1 }()
+            let j = shows[i].seasons.firstIndex { $0.number == season }
+                ?? { shows[i].seasons.append((season, [])); return shows[i].seasons.count - 1 }()
+            shows[i].seasons[j].episodes.append(episode)
+        }
+        return ["shows": shows.map { show -> [String: Any] in
+            ["ids": ["imdb": show.imdb], "seasons": show.seasons.map { s -> [String: Any] in
+                ["number": s.number, "episodes": s.episodes.map { n in extra.merging(["number": n]) { a, _ in a } }]
+            }]
+        }]
+    }
+
     /// Does a `GET /sync/history/{movies|episodes}?start_at…` answer hold this entry (same IMDb ID, same episode,
     /// watched within the window)? `imdb` is the movie's or the show's ID.
     static func historyContains(_ data: Data, imdb: String, season: Int?, episode: Int?, at: Date,
@@ -100,17 +118,27 @@ extension TraktClient {
         } catch { return SyncWriteResult.failure(error) }
     }
 
-    /// Sends a queued action (a failed scrobble stop becomes a history entry). Never throws.
+    /// Sends a queued action (a failed scrobble stop becomes a history entry; episodes marked by hand). Never throws.
     /// `.resolveThen` is handled by the app (lookup) and `.change` is never due.
     public func apply(_ e: SyncQueue.Entry, token: SyncToken) async -> SyncWriteResult {
-        guard case .scrobbleStop(let id, _, let at) = e.action else { return .skipped("nichts zu senden") }
+        let id: String, at: Date, body: [String: Any]
+        switch e.action {
+        case .scrobbleStop(let one, _, let time): (id, at, body) = (one, time, SyncWriteBody.history(id: one, watchedAt: time))
+        case .episodesWatched(let ids, let time):
+            guard let first = ids.first else { return .confirmed }
+            (id, at, body) = (first, time, SyncWriteBody.episodes(ids, extra: ["watched_at": SyncWriteBody.iso(time)]))
+        case .episodeUnwatched(let one, _):
+            do { return try await post("/sync/history/remove", SyncWriteBody.episodes([one]), token) }
+            catch { return SyncWriteResult.failure(error) }
+        case .resolveThen, .change: return .skipped("nichts zu senden")
+        }
         let (imdb, season, episode) = SyncWriteBody.splitID(id)
         do {
             // Always a resend: the stop scrobble itself may have reached the service without its answer.
             if try await inHistory(imdb: imdb, series: season != nil, season: season, episode: episode, at: at, token: token) {
                 return .confirmed
             }
-            return try await post("/sync/history", SyncWriteBody.history(id: id, watchedAt: at), token)
+            return try await post("/sync/history", body, token)
         } catch { return SyncWriteResult.failure(error) }
     }
 
@@ -186,12 +214,20 @@ extension SimklClient {
         } catch { return SyncWriteResult.failure(error) }
     }
 
-    /// Sends a queued action (a failed scrobble stop becomes a history entry). Never throws.
+    /// Sends a queued action (a failed scrobble stop becomes a history entry; episodes marked by hand). Never throws.
     /// Simkl keeps one watched state per title or episode, so a resend cannot double it: no history check.
     public func apply(_ e: SyncQueue.Entry, token: SyncToken) async -> SyncWriteResult {
-        guard case .scrobbleStop(let id, _, let at) = e.action else { return .skipped("nichts zu senden") }
-        do { return try await post("/sync/history", SyncWriteBody.history(id: id, watchedAt: at), token) }
-        catch { return SyncWriteResult.failure(error) }
+        do {
+            switch e.action {
+            case .scrobbleStop(let id, _, let at):
+                return try await post("/sync/history", SyncWriteBody.history(id: id, watchedAt: at), token)
+            case .episodesWatched(let ids, let at):
+                return try await post("/sync/history", SyncWriteBody.episodes(ids, extra: ["watched_at": SyncWriteBody.iso(at)]), token)
+            case .episodeUnwatched(let id, _):
+                return try await post("/sync/history/remove", SyncWriteBody.episodes([id]), token)
+            case .resolveThen, .change: return .skipped("nichts zu senden")
+            }
+        } catch { return SyncWriteResult.failure(error) }
     }
 
     private func post(_ path: String, _ body: [String: Any], _ token: SyncToken) async throws -> SyncWriteResult {

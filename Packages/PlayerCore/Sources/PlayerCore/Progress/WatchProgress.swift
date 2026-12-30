@@ -375,7 +375,7 @@ public struct ProgressBook: Codable, Sendable, Equatable {
 
     /// Neuester Eintrag einer Serie (für die Staffelauswahl auf der Detailseite).
     /// Build 4 follow-up S4: answered from the per-item index (three calls per new card on the home page used to
-    /// filter all entries each). Same result as the former scan, ties included (see `LatestIndex.build`).
+    /// filter all entries each). Same result as the former scan, ties aside (see `LatestIndex.build`).
     public func latest(forItem itemID: String) -> WatchProgress? {
         latestIndex.latest(forItem: itemID, in: entries)?.normalized()   // Phase 0a.1: repaired, like every way out
     }
@@ -415,6 +415,9 @@ public struct ProgressBook: Codable, Sendable, Equatable {
             if let l = entries[r.id], ProgressNumbers.date(l.updated) >= r.updated { continue }
             // Wave L: an episode paused before the series was marked as watched stays out.
             if r.id != r.item.id, let m = entries[r.item.id], m.season == nil, m.finished, ProgressNumbers.date(m.updated) >= r.updated { continue }
+            // An episode marked unwatched: its old playback position on the service does not bring it back.
+            if r.id != r.item.id, entries[r.id] == nil, let back = dismissals?[r.id]?.unwatched,
+               r.updated <= back.addingTimeInterval(SyncQueue.clockTolerance) { continue }
             let dur = ProgressNumbers.storedDuration(entries[r.id]?.duration ?? 0)
             let done = r.fraction >= Self.finishedAt
             // Task 2.1 fix round 1 (W-B-1 via sync): the same rules as `record`. A short remote session
@@ -480,13 +483,16 @@ final class LatestIndex: @unchecked Sendable {
         return built[itemID]
     }
 
-    /// The former rule in one pass: per item, the entry with the latest `updated`; on equal dates the first one in
-    /// the dictionary's iteration order stays (like `max(by:)`, which replaces only on a strictly later date).
+    /// In one pass: per item, the entry with the latest `updated`; on equal dates the later episode (a finished episode
+    /// and the next one noted with it share their date; the dictionary's order used to decide), like `continueWatching`.
     static func build(_ entries: [String: WatchProgress]) -> [String: WatchProgress] {
         var out: [String: WatchProgress] = [:]
         out.reserveCapacity(entries.count)
         for e in entries.values {
-            if let have = out[e.item.id], !(have.updated < e.updated) { continue }
+            if let have = out[e.item.id] {
+                if have.updated > e.updated { continue }
+                if have.updated == e.updated, ProgressBook.episodeOrder(have) >= ProgressBook.episodeOrder(e) { continue }
+            }
             out[e.item.id] = e
         }
         return out

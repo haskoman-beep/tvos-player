@@ -5,6 +5,8 @@ public enum ActionSymbol {
     public static let otherSource = "square.stack"
     public static let markUnwatched = "arrow.uturn.backward"
     public static let remove = "xmark"
+    public static let episodeSeen = "checkmark.rectangle"
+    public static let seenUpTo = "checkmark.rectangle.stack"
     public static let detail = "info"
     public static let editRow = "pencil"
     public static let hide = "rectangle.slash"
@@ -24,6 +26,7 @@ extension TileMenuAction {
         case .watchlistAdd: ActionSymbol.watchlist(on: false)
         case .watchlistRemove: "bookmark.slash"
         case .markWatched: ActionSymbol.seen(false)
+        case .markEpisodeWatched: ActionSymbol.episodeSeen
         case .markUnwatched: ActionSymbol.markUnwatched
         case .removeFromContinue: ActionSymbol.remove
         case .openDetail: ActionSymbol.detail

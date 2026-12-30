@@ -62,7 +62,58 @@ extension AppModel {
         let addressable = m.id.hasPrefix("tt") || m.id.hasPrefix("tmdb:") || cachedIMDbID(for: m) != nil
         return TileMenuAction.menu(watchlistAvailable: watchlistAvailable && addressable, onWatchlist: isOnWatchlist(m),
                             watched: progress.isTileWatched(m.id) || cachedIMDbID(for: m).map(progress.isTileWatched) == true,
-                            inContinueRow: inContinueRow, canResume: canResume)
+                            inContinueRow: inContinueRow, canResume: canResume,
+                            episode: inContinueRow && continueEpisode(m) != nil)
+    }
+
+    /// The episode a card of „Weiterschauen“ stands for; nil for a film.
+    private func continueEpisode(_ m: MetaPreview) -> WatchProgress? {
+        guard ContentKind.isEpisodic(type: m.type) else { return nil }
+        let e = progress.latest(forItem: m.id).flatMap { $0.finished ? nil : $0 }
+            ?? progress.continueWatching(limit: .max).first { $0.item.id == m.id }
+        return e?.season != nil && e?.episode != nil ? e : nil
+    }
+
+    /// „Folge als gesehen markieren“ on a card of „Weiterschauen“: the card goes on with the next episode; `onLeave`
+    /// runs first when there is none and the card leaves the row.
+    func markContinueEpisode(_ m: MetaPreview, onLeave: (() -> Void)?) async {
+        guard let e = continueEpisode(m), let s = e.season, let n = e.episode else { return }
+        let owner = profile.id
+        var meta: MetaDetail?
+        if let imdb = await imdbID(for: e.item) { meta = await self.meta(type: "series", imdb: imdb) }
+        // Judged again: played on or marked meanwhile.
+        guard profile.id == owner, progress.isWatched(e.id) == false else { return }
+        let ref = EpisodeRef(season: s, episode: n), videos = meta?.videos ?? []
+        var after = progress
+        after.markWatched(item: e.item, episodes: [ref], all: EpisodeRef.list(from: videos, includeSpecials: s == 0))
+        if !after.continueWatching(limit: .max).contains(where: { $0.item.id == e.item.id }) { onLeave?() }
+        await markEpisodes([ref], watched: true, item: e.item, meta: meta)
+    }
+
+    /// Marks episodes of `item` (its ID as in the progress book) watched, or one of them unwatched: book, Trakt/Simkl
+    /// queue and Nuvio.
+    func markEpisodes(_ refs: [EpisodeRef], watched: Bool, item: MetaPreview, meta: MetaDetail?) async {
+        guard !refs.isEmpty else { return }
+        let now = Date(), videos = meta?.videos ?? []
+        let ids = refs.map { "\(item.id):\($0.season):\($0.episode)" }
+        let services = item.id.hasPrefix("tt") ? Set(Self.syncServices.filter(isConnected)) : []
+        var q = syncQueue
+        if watched {
+            let all = EpisodeRef.list(from: videos, now: now, includeSpecials: refs.contains { $0.season == 0 })
+            editProgress { $0.markWatched(item: item, episodes: refs, all: all, now: now) }
+            q.recordEpisodesWatched(ids, services: services, now: now)
+            nuvioNoteEpisodes(refs, item: item, meta: meta, markedAt: now)
+        } else {
+            for r in refs { editProgress { $0.markUnwatched(item: item, episode: r, videos: videos, now: now) } }
+            for id in ids { q.recordEpisodeUnwatched(id, services: services, now: now) }
+            nuvioForgetEpisodes(refs, itemID: item.id)
+        }
+        syncQueue = q
+        saveSyncQueue()
+        catalogRevisions[CatalogSource.continueWatching.id, default: 0] += 1
+        RemoteLog.info("sync", "\(refs.count == 1 ? ids[0] : "\(refs.count) Folgen bis \(ids[ids.count - 1])") als \(watched ? "gesehen" : "ungesehen") markiert"
+                       + (services.isEmpty ? " · nur lokal" : " · ausstehend: \(services.sorted().joined(separator: ", "))"))
+        await processSyncQueue()
     }
 
     /// Pulled list with the queue applied (watchlist only; other sources pass unchanged).
@@ -215,9 +266,14 @@ extension AppModel {
         if s == "simkl" ? now == t : now != t { noteLoginRefused(s, token: now, owner: owner) }
     }
 
-    /// Build 2 (2.5): queued actions besides tile changes (failed watched stops), oldest first.
+    /// Build 2 (2.5): queued actions besides tile changes (failed watched stops, marked episodes), oldest first.
     private func processActions(service s: String, profileID: UUID) async {
-        let due = syncQueue.dueActions(for: s).filter { if case .scrobbleStop = $0.action { true } else { false } }
+        let due = syncQueue.dueActions(for: s).filter {
+            switch $0.action {
+            case .scrobbleStop, .episodesWatched, .episodeUnwatched: true
+            case .resolveThen, .change: false
+            }
+        }
         guard !due.isEmpty, let t = await token(s, owner: profileID) else { return }
         // Wave 2, task 4 (BUG-02): token and clients of `profileID`, checked right after the await.
         guard profile.id == profileID, let p = stored.profiles.first(where: { $0.id == profileID }) else { return }
