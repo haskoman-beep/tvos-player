@@ -649,10 +649,20 @@ extension ProgressBook {
     /// Verlauf (Spec §7a.5): gesehene Einträge, neueste zuerst, eine Kachel pro Titel.
     public func history(limit: Int = 50) -> [WatchProgress] {
         var seen = Set<String>()
-        return entries.values.map { $0.normalized() }   // Phase 0a.1: repaired, sorted by sane dates
-            .filter { $0.finished }
-            .sorted { $0.updated > $1.updated }
-            .filter { seen.insert($0.item.id).inserted }
-            .prefix(limit).map { $0 }
+        // Phase 0a.1: repaired, sorted by sane dates. Typed steps for the compiler, as in `continueWatching`.
+        let repaired: [WatchProgress] = entries.values.map { (e: WatchProgress) -> WatchProgress in e.normalized() }
+        let done: [WatchProgress] = repaired.filter { (e: WatchProgress) -> Bool in e.finished }
+        // Same time (a season marked as seen at once): the entry that keeps the poster on disk, as when saving.
+        let finished: [WatchProgress] = done.sorted { (a: WatchProgress, b: WatchProgress) -> Bool in
+            a.updated == b.updated ? a.id > b.id : a.updated > b.updated
+        }
+        var posters: [String: String] = [:]
+        for e in finished where posters[e.item.id] == nil { posters[e.item.id] = e.item.poster }
+        let onePerItem: [WatchProgress] = finished.filter { (e: WatchProgress) -> Bool in seen.insert(e.item.id).inserted }
+        return onePerItem.prefix(limit).map { (entry: WatchProgress) -> WatchProgress in
+            var e = entry
+            if e.item.poster == nil { e.item.poster = posters[e.item.id] }
+            return e
+        }
     }
 }
