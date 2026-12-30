@@ -20,6 +20,9 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
 <!-- Build 1 of the improvement plan (maintainers): CI runs the PlayerCore tests before every build; profile decoding never fails on a single value; fixed measuring points for the remote log. -->
 
 ### Added
+- Hold an episode: mark it watched or unwatched, or „Alle bis hier als gesehen markieren“ (everything up to here) when
+  an earlier one is still open. In „Weiterschauen“ (continue watching) the menu offers the episode and the whole series
+  separately; after the episode the card goes on with the next one. Trakt, Simkl and Nuvio follow.
 - Settings › Aussehen › „Seitenlook“ (page look): „Klassisch“ (as before, default) or „Stille Bühne“ (quiet stage).
   The stage has one family of capsule and round buttons in the whole app (white always means focus), a large title
   logo low on the page, „Weiterschauen“ as wide cards with name, episode and time left in the picture, six posters in
@@ -52,6 +55,13 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   build; see `docs/rollback.md`.
 
 ### Changed
+- After resuming a title without an error, Back in the player leads straight to where you came from. The source list
+  stays when a source failed, when you picked the source yourself, or when nothing played.
+- The player bar has a low dark shade behind the timeline and times in every layout, also in „Minimal“.
+- Settings: the test switches have their own page (System › „Testschalter“), one row „Collections importieren“ covers
+  phone and link, doubled rows are gone, and the profile list stands below the accounts.
+- Detail page: sources are parsed in the background, and the next episode is worked out once per state instead of on
+  every focus step.
 - Trakt/Simkl: progress is also pulled when you come back to the app (at most every 5 minutes, never during
   playback), and changes still waiting go out as soon as the service answers again. A failed send counts as an
   attempt at most once per hour, so a short outage no longer uses up all attempts.
@@ -75,6 +85,10 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   Dolby Digital Plus 5.1 by default, and MDBList lists cannot be imported.
 
 ### Fixed
+- If the episodes cannot be loaded, the page says so and offers „Erneut versuchen“ (try again) instead of claiming there
+  are none. Trying again really asks the addon again, not its remembered failure.
+- A card in „Weiterschauen“ could name the finished episode instead of the next one by chance.
+- The frame meter in the log missed a standstill right after a page opened and did not count page changes.
 - The system setting "reduce transparency" now also makes settings rows, buttons and cast tiles opaque, and
   „Bewegung: Aus“ (motion: off) and "reduce motion" also stop the fades that kept a fixed length.
 - Device check, „Was spielt wie“ (what plays how): the sound rows follow your sound settings (receiver, always stereo,
