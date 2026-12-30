@@ -1,5 +1,17 @@
 import Foundation
 
+/// Hits of one search.
+public struct SearchAnswer: Sendable, Equatable {
+    public var titles: [MetaPreview]
+    public var people: [CastMember]
+    /// The best hit is a person: the people stand above the titles.
+    public var peopleFirst: Bool
+
+    public init(titles: [MetaPreview] = [], people: [CastMember] = [], peopleFirst: Bool = false) {
+        self.titles = titles; self.people = people; self.peopleFirst = peopleFirst
+    }
+}
+
 /// What the search page shows. Every search gets a token; only the newest one may set the result, so a slow answer to
 /// an older text never replaces newer hits.
 public struct SearchState: Sendable {
@@ -11,6 +23,8 @@ public struct SearchState: Sendable {
     public private(set) var phase: Phase = .idle
     /// Hits on screen; those of the previous text stay while the next search runs.
     public private(set) var items: [MetaPreview] = []
+    public private(set) var people: [CastMember] = []
+    public private(set) var peopleFirst = false
     /// Text of the newest search (trimmed).
     public private(set) var text = ""
     private var context = ""
@@ -36,15 +50,23 @@ public struct SearchState: Sendable {
 
     /// The answer to `token`; nil hits: the search failed. Ignored when a newer search or `clear` came in between.
     public mutating func finish(_ token: Int, hits: [MetaPreview]?) {
+        finish(token, answer: hits.map { SearchAnswer(titles: $0) })
+    }
+
+    public mutating func finish(_ token: Int, answer: SearchAnswer?) {
         guard token == serial, phase == .searching else { return }
-        items = hits ?? []
-        phase = hits == nil ? .failed : items.isEmpty ? .empty : .shown
+        take(answer ?? SearchAnswer())
+        phase = answer == nil ? .failed : items.isEmpty && people.isEmpty ? .empty : .shown
+    }
+
+    private mutating func take(_ a: SearchAnswer) {
+        items = a.titles; people = a.people; peopleFirst = a.peopleFirst
     }
 
     public mutating func clear() {
         serial += 1
         text = ""
-        items = []
+        take(SearchAnswer())
         phase = .idle
     }
 }

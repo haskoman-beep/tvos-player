@@ -10,6 +10,9 @@ import PlayerCore
 struct CastRow: View {
     let cast: [CastMember]
     let style: LookCast
+    /// Search: the best hit comes first, so the row is entered there and not on the portrait below the wide field.
+    var entersAtStart = false
+    @FocusState private var person: Int?
     @Environment(\.navigate) private var navigate
     @Environment(\.theme) private var theme
 
@@ -41,12 +44,22 @@ struct CastRow: View {
                     if stage { StagePortrait(member: c) } else { CastPortrait(member: c, circle: circles) }
                 }
                 if stage {
-                    portrait.buttonStyle(StagePortraitStyle()).wholeCard()
+                    portrait.buttonStyle(StagePortraitStyle()).focused($person, equals: c.id).wholeCard()
                 } else {
-                    portrait.buttonStyle(ThemeTileButtonStyle()).wholeCard()
+                    portrait.buttonStyle(ThemeTileButtonStyle()).focused($person, equals: c.id).wholeCard()
                 }
             }
         }
+        .modifier(EntersAt(focus: $person, id: entersAtStart ? cast.first?.id : nil))
+    }
+}
+
+private struct EntersAt: ViewModifier {
+    let focus: FocusState<Int?>.Binding
+    let id: Int?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let id { content.defaultFocus(focus, id, priority: .userInitiated) } else { content }
     }
 }
 

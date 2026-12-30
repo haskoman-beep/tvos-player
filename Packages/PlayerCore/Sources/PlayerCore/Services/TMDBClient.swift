@@ -87,6 +87,29 @@ public struct TMDBClient: Sendable {
                                  defaultType: .movie, skipPeople: true)
     }
 
+    /// Titles and people of one search (`/search/multi` answers both at once).
+    public func searchAll(_ query: String) async throws -> SearchAnswer {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return SearchAnswer() }
+        let data = try await http.data(from: url("/search/multi", ["query": q, "page": "1", "include_adult": "false"]))
+        let list = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["results"] as? [[String: Any]] ?? []
+        var out = SearchAnswer()
+        for r in list {
+            switch r["media_type"] as? String {
+            case "person":
+                // Namesakes without a single known title open an empty page.
+                guard let id = r["id"] as? Int, let name = r["name"] as? String,
+                      (r["known_for"] as? [Any])?.isEmpty == false else { continue }
+                if out.titles.isEmpty, out.people.isEmpty { out.peopleFirst = true }
+                out.people.append(CastMember(id: id, name: name, role: nil, photo: (r["profile_path"] as? String).map { Self.profileBase + $0 }))
+            case "movie", "tv", nil:
+                if let m = Self.preview(r, defaultType: .movie) { out.titles.append(m) }
+            default: continue
+            }
+        }
+        return out
+    }
+
     /// Popular films and series of this week (start view of the search page; people are left out).
     public func trending() async throws -> [MetaPreview] {
         try await results(url("/trending/all/week"), defaultType: .movie, skipPeople: true)

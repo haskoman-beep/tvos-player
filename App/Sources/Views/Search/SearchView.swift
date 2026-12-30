@@ -2,7 +2,7 @@ import SwiftUI
 import Combine
 import PlayerCore
 
-/// Suche über TMDB (Filme + Serien). Before the input: `SearchStart`.
+/// Suche über TMDB (Filme, Serien, Personen). Before the input: `SearchStart`.
 struct SearchView: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) private var theme
@@ -31,7 +31,7 @@ struct SearchView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: Theme.Space.xl) {
-                TextField("Film oder Serie suchen", text: $query)
+                TextField("Film, Serie oder Person suchen", text: $query)
                     .onSubmit { submits += 1 }
                     // Without the focus the system field is darker than the ground: a light plate keeps it visible.
                     .background(theme.color.row, in: Capsule())
@@ -51,18 +51,9 @@ struct SearchView: View {
                                 onClear: { store(SearchHistory()) })
                 case .shown: EmptyView()
                 }
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(240), spacing: Theme.Space.l), count: 6), alignment: .leading, spacing: 50) {
-                    ForEach(search.items) { m in
-                        NavigationLinkish(route: .detail(m), onActivate: { remember(search.text); return $0 }, label: PosterCard(item: m))
-                            .focused($hit, equals: m.id)
-                            .tileMenu(m)   // Wave L
-                    }
-                }
-                .padding(.horizontal, Theme.Space.edge)
-                .focusSection()
-                .defaultFocus($hit, search.items.first { $0.id == lastHit }?.id ?? search.items.first?.id, priority: .userInitiated)
-                .onChange(of: hit) { _, id in if let id { lastHit = id } }
-                .onChange(of: search.items.map(\.id)) { lastHit = nil }
+                if search.peopleFirst { people }
+                hits
+                if !search.peopleFirst { people }
             }
             .padding(.vertical, 40)
         }
@@ -97,6 +88,32 @@ struct SearchView: View {
         }
     }
 
+    private var hits: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(240), spacing: Theme.Space.l), count: 6), alignment: .leading, spacing: 50) {
+            ForEach(search.items) { m in
+                NavigationLinkish(route: .detail(m), onActivate: { remember(search.text); return $0 }, label: PosterCard(item: m))
+                    .focused($hit, equals: m.id)
+                    .tileMenu(m)   // Wave L
+            }
+        }
+        .padding(.horizontal, Theme.Space.edge)
+        .focusSection()
+        .defaultFocus($hit, search.items.first { $0.id == lastHit }?.id ?? search.items.first?.id, priority: .userInitiated)
+        .onChange(of: hit) { _, id in if let id { lastHit = id } }
+        .onChange(of: search.items.map(\.id)) { lastHit = nil }
+    }
+
+    @ViewBuilder private var people: some View {
+        if !search.people.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.s) {
+                SectionHeading(title: "Personen")
+                CastRow(cast: search.people, style: .kreise, entersAtStart: true)
+            }
+            .padding(.horizontal, Theme.Space.edge)
+            .focusSection()
+        }
+    }
+
     private func remember(_ text: String) {
         var h = history
         h.add(text)
@@ -111,8 +128,8 @@ struct SearchView: View {
     private func run() async {
         guard let tmdb = model.tmdb else { search.clear(); return }
         guard let token = search.begin(text: query, context: "\(model.profile.id)|\(tmdb.language)") else { return }
-        let hits = try? await tmdb.search(search.text)
+        let answer = try? await tmdb.searchAll(search.text)
         guard !Task.isCancelled else { return }
-        search.finish(token, hits: hits)
+        search.finish(token, answer: answer)
     }
 }
