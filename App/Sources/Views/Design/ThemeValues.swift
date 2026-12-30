@@ -62,6 +62,8 @@ struct ThemeValues: Equatable {
         var primaryOnFocus: Color
         var secondaryOnFocus: Color
         var badgeFill: Color
+        /// Rating tiles keep the common row surface in „Stille Bühne“ too; nil = `row`.
+        var ratingTile: Color? = nil
         var accent: Color
         var onAccent: Color
 
@@ -271,11 +273,11 @@ struct ThemeValues: Equatable {
                               backdrop: m.backdrop, expand: m.expand)
         }
         if t.stage {
+            t.color.ratingTile = t.color.row
             t.color.row = t.plate(.row)
             t.color.overlayCard = t.plate(.overlay)
             t.color.primaryOnFocus = Theme.Stage.ink
             t.radius.row = Theme.Stage.radius
-            t.radius.badge = Theme.Stage.badgeRadius
         }
         return t
     }

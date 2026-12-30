@@ -30,10 +30,11 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   trailer, watched and „Mehr“ (more) beside the main button; on a series the main button continues with the next
   episode, and the head shows what the focused episode is about. Home: only with the hero style „Vollbild“, detail
   page: only with the layout „Links“ and the title as a logo.
-  Its surfaces are one deep graphite that stays readable on bright pictures: buttons, seasons, badges and ratings,
-  menu bar and clock, dialogs, side panel, source and settings rows. A focused card has a white edge with a black line
-  inside it, so it stands out on a white poster too. In the player the hints are a plain line with symbols, the marked
-  parts of the timeline are muted, and „Intro überspringen“ (skip intro) looks like every other button.
+  Its surfaces are one deep graphite that stays readable on bright pictures: buttons, seasons, menu bar and clock,
+  dialogs, side panel, source and settings rows. A focused card has a white edge with a black line inside it, so it
+  stands out on a white poster too. In the player the hints are a plain line with symbols, the marked parts of the
+  timeline are muted, and „Intro überspringen“ (skip intro) looks like every other button. Quality badges and ratings
+  look the same in both page looks.
 - One line family for the symbols of buttons and menus in both page looks, filled only when a state is on.
 - Settings: „Einstellung suchen“ (find a setting) above the categories. It finds rows by title and by other words
   („Receiver“, „OLED“), forgives a typo, shows where the row is, and opens its page with the focus on the row.

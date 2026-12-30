@@ -19,25 +19,6 @@ enum RatingColors {
         default: Theme.Palette.primary
         }
     }
-
-    /// The small dot of „Stille Bühne“: also for the sources that have no coloured name.
-    static func dot(_ source: String) -> Color {
-        switch source {
-        case "tomatoes": ThemeValues.rgb(0xE5533D)
-        case "popcorn": ThemeValues.rgb(0xE0A93B)
-        case "metacritic": ThemeValues.rgb(0x6FB04F)
-        case "myanimelist": ThemeValues.rgb(0x5B82D6)
-        default: brand(source)
-        }
-    }
-
-    static func shortName(_ r: RatingBadge) -> String {
-        switch r.source {
-        case "tomatoes": "RT"
-        case "popcorn": "RT Publikum"
-        default: r.spokenSource
-        }
-    }
 }
 
 /// Task 5.3 (`detail.ratingStyle`): the ratings of a title in one of three forms.
@@ -60,7 +41,7 @@ struct RatingRow: View {
     }
 
     private var symbols: some View {
-        HStack(spacing: theme.stage ? theme.space.xs : theme.space.m) {
+        HStack(spacing: theme.space.m) {
             ForEach(ratings) { ThemeBadge(rating: $0, brandColor: RatingColors.brand($0.source)) }
         }
     }
@@ -68,7 +49,6 @@ struct RatingRow: View {
     @ViewBuilder private var line: some View {
         if let text = DetailLook.ratingLine(ratings) {
             Text(text)
-                .modifier(StageLineColor())
                 .textRole(.rowDetail)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -106,19 +86,10 @@ private struct RatingTile: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 16)
         .frame(minWidth: Self.minWidth, alignment: .leading)
-        .background(theme.color.row, in: RoundedRectangle(cornerRadius: theme.radius.row, style: .continuous))
-        .stageEdge(RoundedRectangle(cornerRadius: theme.radius.row, style: .continuous))
+        .background(theme.color.ratingTile ?? theme.color.row,
+                    in: RoundedRectangle(cornerRadius: theme.stage ? Theme.Radius.row : theme.radius.row, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(DesignText.accessibilityLabel([rating.spokenSource,
                                                            rating.displayValue.replacingOccurrences(of: "\u{00A0}", with: " ")]))
-    }
-}
-
-/// „Stille Bühne“: ratings as text stand on the picture, so they are white, not grey.
-private struct StageLineColor: ViewModifier {
-    @Environment(\.theme) private var theme
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if theme.stage { content.foregroundStyle(.white) } else { content }
     }
 }

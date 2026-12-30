@@ -235,10 +235,8 @@ enum Theme {
         case control
         /// Round buttons.
         case round
-        /// Marks and capsules on pictures (tick, „noch 42 Min.“).
-        case mark, status
-        /// Badges and ratings.
-        case badge
+        /// Marks on pictures (tick).
+        case mark
         /// Seasons and switches, resting and chosen.
         case tab, tabChosen
         /// Menu bar, clock.
@@ -255,8 +253,7 @@ enum Theme {
             switch self {
             case .control: Color(red: 0.145, green: 0.152, blue: 0.172)    // #25272C
             case .round: Color(red: 0.133, green: 0.141, blue: 0.165)      // #22242A
-            case .mark, .status: Color(red: 0.063, green: 0.071, blue: 0.090)   // #101217
-            case .badge: Color(red: 0.098, green: 0.110, blue: 0.133)      // #191C22
+            case .mark: Color(red: 0.063, green: 0.071, blue: 0.090)   // #101217
             case .tab: Color(red: 0.122, green: 0.129, blue: 0.153)        // #1F2127
             case .tabChosen: Color(red: 0.220, green: 0.239, blue: 0.278)  // #383D47
             case .bar, .row: Color(red: 0.094, green: 0.102, blue: 0.125)  // #181A20
@@ -268,8 +265,7 @@ enum Theme {
 
         var opacity: Double {
             switch self {
-            case .control, .round, .mark, .badge, .bar, .row: 0.92
-            case .status: 0.88
+            case .control, .round, .mark, .bar, .row: 0.92
             case .tab: 0.86
             case .tabChosen, .overlay: 0.95
             case .caption: 0.90
@@ -288,7 +284,6 @@ enum Theme {
         static let secondary = Color.white.opacity(0.84)
         static let radius: CGFloat = 18
         static let posterRadius: CGFloat = 16
-        static let badgeRadius: CGFloat = 9
         static let iconTile: CGFloat = 52
         static let iconRadius: CGFloat = 13
         /// Rows of the player's side panel.
