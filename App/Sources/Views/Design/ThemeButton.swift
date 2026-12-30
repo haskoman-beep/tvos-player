@@ -77,8 +77,8 @@ private struct ThemeButtonBody: View {
             .scaleEffect(scale)
             .shadow(color: .black.opacity(focused ? shadow.opacity : 0),
                     radius: focused ? shadow.radius : 0, y: focused ? shadow.y : 0)
-            .animation(theme.motion.focusAnimation, value: focused)
-            .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+            .animation(theme.motion.focusChange(focused), value: focused)
+            .animation(theme.motion.pressChange(configuration.isPressed), value: configuration.isPressed)
     }
 }
 

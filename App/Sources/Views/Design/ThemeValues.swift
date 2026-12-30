@@ -198,10 +198,35 @@ struct ThemeValues: Equatable {
         var fade: Double
         var backdrop: Double
         var expand: Double
+        /// „Stille Bühne“: its own times, all on one curve; nil in „Klassisch“.
+        var stage: StageMotion? = nil
 
         /// Animation of a focus change (`nil` when motion is off).
-        var focusAnimation: Animation? { focus > 0 ? .easeOut(duration: focus) : nil }
-        var pressAnimation: Animation? { press > 0 ? .easeOut(duration: press) : nil }
+        var focusAnimation: Animation? { focusChange(true) }
+        /// By direction: on the stage the focus leaves a card faster than it arrives.
+        func focusChange(_ focused: Bool) -> Animation? {
+            if let stage { return Self.curve(focused ? stage.focusIn : stage.focusOut) }
+            return focus > 0 ? .easeOut(duration: focus) : nil
+        }
+        func pressChange(_ pressed: Bool) -> Animation? {
+            if let stage { return Self.curve(pressed ? stage.press : stage.release) }
+            return press > 0 ? .easeOut(duration: press) : nil
+        }
+        /// Crossfade of the hero picture, at most `limit` in „Klassisch“.
+        func heroPicture(limit: Double) -> Animation? {
+            if let stage { return Self.curve(stage.hero) }
+            let d = min(backdrop, limit)
+            return d > 0 ? .easeInOut(duration: d) : nil
+        }
+        /// Title and facts of the hero; on the stage a moment after the picture.
+        var heroText: Animation? {
+            if let stage { return Self.curve(stage.hero)?.delay(stage.heroTextDelay) }
+            return gated(.easeInOut(duration: 0.3))   // motion-ok: gated
+        }
+        private static func curve(_ seconds: Double) -> Animation? {
+            let c = StageMotion.curve
+            return seconds > 0 ? .timingCurve(c.0, c.1, c.2, c.3, duration: seconds) : nil
+        }
         /// Off for „Bewegung: Aus“ and the system's "reduce motion".
         var isOn: Bool { fade > 0 }
         /// A view's own animation, `nil` when motion is off. Every fixed duration goes through this
@@ -278,6 +303,8 @@ struct ThemeValues: Equatable {
             t.color.overlayCard = t.plate(.overlay)
             t.color.primaryOnFocus = Theme.Stage.ink
             t.radius.row = Theme.Stage.radius
+            t.focus.pressedScale = Theme.Stage.pressedScale
+            t.motion.stage = StageMotion.of(values.global.motion, reduceMotion: reduceMotion)
         }
         return t
     }

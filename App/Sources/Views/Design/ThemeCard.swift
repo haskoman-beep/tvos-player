@@ -138,7 +138,7 @@ private struct ThemeCardBody<Label: View>: View {
                     radius: style.shadow?.radius ?? 0, y: style.shadow?.y ?? 0)
             .scaleEffect(scale)
             .animation(style.focusDuration > 0 ? .easeOut(duration: style.focusDuration) : nil, value: focused)
-            .animation(theme.motion.pressAnimation, value: pressed)
+            .animation(theme.motion.pressChange(pressed), value: pressed)
     }
 
     @ViewBuilder private var border: some View {
@@ -186,7 +186,8 @@ private struct StageCardBody<Label: View>: View {
 
     private var scale: CGFloat {
         if theme.still { return 1 }
-        return (focused ? FocusHeadroom.stageLift(theme.cards.home).scale : 1) * (pressed ? 0.97 : 1)
+        if pressed { return Theme.Stage.pressedScale }
+        return focused ? FocusHeadroom.stageLift(theme.cards.home).scale : 1
     }
 
     var body: some View {
@@ -201,7 +202,7 @@ private struct StageCardBody<Label: View>: View {
                         if home.focusGlow {
                             shape.fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .center))
                         }
-                        if pressed { shape.fill(.black.opacity(0.18)) }
+                        if pressed { shape.fill(.black.opacity(0.14)) }
                         shape.strokeBorder(.black.opacity(0.92), lineWidth: FocusHeadroom.stageChannel)
                         shape.inset(by: -FocusHeadroom.stageEdge)
                             .strokeBorder(!home.focusGlow && home.focusBorder == .akzent ? theme.color.accent : .white,
@@ -218,8 +219,8 @@ private struct StageCardBody<Label: View>: View {
                 }
             }
             .scaleEffect(scale)
-            .animation(theme.motion.focusAnimation, value: focused)
-            .animation(theme.motion.pressAnimation, value: pressed)
+            .animation(theme.motion.focusChange(focused), value: focused)
+            .animation(theme.motion.pressChange(pressed), value: pressed)
     }
 }
 

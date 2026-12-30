@@ -277,9 +277,11 @@ enum Theme {
         /// Text and symbols on the white focus surface.
         static let ink = Color(white: 0.06)
         /// Pressed (white surface): a little darker; without motion this is the whole feedback.
-        static let pressed = Color(white: 0.93)
+        static let pressed = Color(red: 0.894, green: 0.902, blue: 0.922)   // #E4E6EB
         static let pressedStill = Color(white: 0.86)
-        static let pressedScale: CGFloat = 0.95
+        static let pressedScale: CGFloat = 0.965
+        /// Cards and rows that are still loading.
+        static let skeleton = Color(red: 0.14, green: 0.15, blue: 0.18)
         static let disabledText = Color.white.opacity(0.38)
         /// Second line on graphite or a shaded picture.
         static let secondary = Color.white.opacity(0.84)
@@ -492,8 +494,8 @@ struct ThemeRowButtonStyle: ButtonStyle {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if maxFocusGrowth != nil { height = $0 } }
                 .scaleEffect(theme.still ? 1 : configuration.isPressed ? theme.focus.pressedScale : (focused ? focusScale : 1))
-                .animation(theme.motion.focusAnimation, value: focused)
-                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+                .animation(theme.motion.focusChange(focused), value: focused)
+                .animation(theme.motion.pressChange(configuration.isPressed), value: configuration.isPressed)
         }
 
         @ViewBuilder private var classic: some View {
@@ -508,8 +510,8 @@ struct ThemeRowButtonStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed ? theme.focus.pressedScale : (focused ? focusScale : 1))
                 .shadow(color: .black.opacity(focused ? shadow.opacity : 0),
                         radius: focused ? shadow.radius : 0, y: focused ? shadow.y : 0)
-                .animation(theme.motion.focusAnimation, value: focused)
-                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+                .animation(theme.motion.focusChange(focused), value: focused)
+                .animation(theme.motion.pressChange(configuration.isPressed), value: configuration.isPressed)
         }
     }
 }
@@ -560,8 +562,8 @@ struct ThemeActionButtonStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed ? theme.focus.pressedScale : (focused ? theme.focus.tileScale : 1))
                 .shadow(color: .black.opacity(focused ? shadow.opacity : 0),
                         radius: focused ? shadow.radius : 0, y: focused ? shadow.y : 0)
-                .animation(theme.motion.focusAnimation, value: focused)
-                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+                .animation(theme.motion.focusChange(focused), value: focused)
+                .animation(theme.motion.pressChange(configuration.isPressed), value: configuration.isPressed)
         }
     }
 }
@@ -589,8 +591,8 @@ struct ThemeTileButtonStyle: ButtonStyle {
                                rest: theme.color.row, focused: focused, pressed: configuration.isPressed)
                 }
                 .scaleEffect(theme.still ? 1 : configuration.isPressed ? Theme.Stage.pressedScale : (focused ? 1.05 : 1))
-                .animation(theme.motion.focusAnimation, value: focused)
-                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+                .animation(theme.motion.focusChange(focused), value: focused)
+                .animation(theme.motion.pressChange(configuration.isPressed), value: configuration.isPressed)
         }
 
         @ViewBuilder private var classic: some View {
@@ -603,8 +605,8 @@ struct ThemeTileButtonStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed ? theme.focus.pressedScale : (focused ? theme.focus.tileScale : 1))
                 .shadow(color: .black.opacity(focused ? shadow.opacity : 0),
                         radius: focused ? shadow.radius : 0, y: focused ? shadow.y : 0)
-                .animation(theme.motion.focusAnimation, value: focused)
-                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+                .animation(theme.motion.focusChange(focused), value: focused)
+                .animation(theme.motion.pressChange(configuration.isPressed), value: configuration.isPressed)
         }
     }
 }

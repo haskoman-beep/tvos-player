@@ -85,8 +85,8 @@ struct StageSurface<Label: View>: View {
             .background { background }
             .scaleEffect(scale)
             .overlay(alignment: .bottom) { caption }
-            .animation(theme.motion.gated(.easeOut(duration: focused ? 0.12 : 0.2)), value: focused)
-            .animation(theme.motion.pressAnimation, value: pressed)
+            .animation(theme.motion.focusChange(focused), value: focused)
+            .animation(theme.motion.pressChange(pressed), value: pressed)
     }
 
     @ViewBuilder private var sized: some View {
@@ -176,11 +176,12 @@ extension ThemeValues.TypeScale {
 struct StageTabStyle: ButtonStyle {
     let selected: Bool
 
-    func makeBody(configuration: Configuration) -> some View { TabBody(label: configuration.label, selected: selected) }
+    func makeBody(configuration: Configuration) -> some View { TabBody(label: configuration.label, selected: selected, pressed: configuration.isPressed) }
 
     private struct TabBody<Label: View>: View {
         let label: Label
         let selected: Bool
+        let pressed: Bool
         @Environment(\.isFocused) private var focused
         @Environment(\.theme) private var theme
 
@@ -195,12 +196,13 @@ struct StageTabStyle: ButtonStyle {
                 // Reaches past the line, which keeps its height (the episodes below keep their place).
                 .background {
                     StagePlate(shape: Capsule(), rest: theme.plate(selected ? .tabChosen : .tab), focused: focused,
-                               edge: !selected, edgeTop: 0.16, edgeBottom: 0.16)
+                               pressed: pressed, edge: !selected, edgeTop: 0.16, edgeBottom: 0.16)
                         .overlay { if selected, !focused { Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 1.5) } }
                         .padding(.vertical, -5)
                 }
-                .scaleEffect(focused && !theme.still ? 1.05 : 1)
-                .animation(theme.motion.gated(.easeOut(duration: 0.12)), value: focused)
+                .scaleEffect(theme.still ? 1 : pressed ? Theme.Stage.pressedScale : focused ? 1.05 : 1)
+                .animation(theme.motion.focusChange(focused), value: focused)
+                .animation(theme.motion.pressChange(pressed), value: pressed)
         }
 
         private var classic: some View {
@@ -251,17 +253,20 @@ struct SeasonChipLabel: View {
 
 /// A free picture of the stage without the system card (portraits): grows a little, white edge and shadow.
 struct StagePortraitStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { PortraitBody(label: configuration.label) }
+    func makeBody(configuration: Configuration) -> some View { PortraitBody(label: configuration.label, pressed: configuration.isPressed) }
 
     private struct PortraitBody<Label: View>: View {
         let label: Label
+        let pressed: Bool
         @Environment(\.isFocused) private var focused
         @Environment(\.theme) private var theme
 
         var body: some View {
             label
-                .scaleEffect(focused && !theme.system.reduceMotion && theme.motion.isOn ? 1.08 : 1, anchor: .center)
-                .animation(theme.motion.focusAnimation, value: focused)
+                .brightness(pressed ? -0.1 : 0)
+                .scaleEffect(theme.still ? 1 : pressed ? Theme.Stage.pressedScale : focused ? 1.08 : 1, anchor: .center)
+                .animation(theme.motion.pressChange(pressed), value: pressed)
+                .animation(theme.motion.focusChange(focused), value: focused)
         }
     }
 }

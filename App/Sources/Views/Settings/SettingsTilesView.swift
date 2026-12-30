@@ -119,15 +119,15 @@ private struct SettingsTileButtonStyle: ButtonStyle {
 
         var body: some View {
             let shadow = theme.elevation.focus
-            let scale: CGFloat = configuration.isPressed ? theme.focus.pressedScale : (focused ? theme.focus.scale : 1)
+            let scale: CGFloat = theme.stage && theme.still ? 1 : configuration.isPressed ? theme.focus.pressedScale : (focused ? theme.focus.scale : 1)
             configuration.label
-                .background(focused ? theme.color.rowFocused : theme.color.raised,
+                .background(!focused ? theme.color.raised : theme.stage && configuration.isPressed ? Theme.Stage.pressed : theme.color.rowFocused,
                             in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .scaleEffect(scale)
                 .shadow(color: .black.opacity(focused ? shadow.opacity : 0),
                         radius: focused ? shadow.radius : 0, y: focused ? shadow.y : 0)
-                .animation(theme.motion.focusAnimation, value: focused)
-                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+                .animation(theme.motion.focusChange(focused), value: focused)
+                .animation(theme.motion.pressChange(configuration.isPressed), value: configuration.isPressed)
         }
     }
 }
