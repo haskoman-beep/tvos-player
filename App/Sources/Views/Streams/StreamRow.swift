@@ -155,8 +155,13 @@ private struct StreamRowBody: View {
             Text(text.body).textRoleInRow(.rowDetail)
                 .fixedSize(horizontal: false, vertical: true)
             if let file = text.fileName {
-                Text(file).textRoleInRow(.rowDetail).opacity(0.75)
-                    .fixedSize(horizontal: false, vertical: true)
+                if theme.stage {
+                    // One line, cut in the middle: season, episode and the release group at the end stay readable.
+                    Text(file).textRoleInRow(.rowDetail).lineLimit(1).truncationMode(.middle)
+                } else {
+                    Text(file).textRoleInRow(.rowDetail).opacity(0.75)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

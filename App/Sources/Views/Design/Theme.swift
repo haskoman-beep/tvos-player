@@ -228,6 +228,77 @@ enum Theme {
         }
     }
 
+    /// Surfaces of „Stille Bühne“: deep neutral graphite. Read them through `ThemeValues.plate(_:)`, which makes them
+    /// opaque for "reduce transparency". White is never a resting surface: it always means focus.
+    enum Stage: CaseIterable {
+        /// Main and other capsule buttons.
+        case control
+        /// Round buttons.
+        case round
+        /// Marks and capsules on pictures (tick, „noch 42 Min.“).
+        case mark, status
+        /// Badges and ratings.
+        case badge
+        /// Seasons and switches, resting and chosen.
+        case tab, tabChosen
+        /// Menu bar, clock.
+        case bar
+        /// Rows of lists.
+        case row
+        /// Dialogs, notices, side panel.
+        case overlay
+        /// Name below a round button.
+        case caption
+        case disabled
+
+        var color: Color {
+            switch self {
+            case .control: Color(red: 0.145, green: 0.152, blue: 0.172)    // #25272C
+            case .round: Color(red: 0.133, green: 0.141, blue: 0.165)      // #22242A
+            case .mark, .status: Color(red: 0.063, green: 0.071, blue: 0.090)   // #101217
+            case .badge: Color(red: 0.098, green: 0.110, blue: 0.133)      // #191C22
+            case .tab: Color(red: 0.122, green: 0.129, blue: 0.153)        // #1F2127
+            case .tabChosen: Color(red: 0.220, green: 0.239, blue: 0.278)  // #383D47
+            case .bar, .row: Color(red: 0.094, green: 0.102, blue: 0.125)  // #181A20
+            case .overlay: Color(red: 0.072, green: 0.082, blue: 0.105)    // #12151B
+            case .caption: Color(red: 0.07, green: 0.08, blue: 0.10)
+            case .disabled: Color(white: 0.18)
+            }
+        }
+
+        var opacity: Double {
+            switch self {
+            case .control, .round, .mark, .badge, .bar, .row: 0.92
+            case .status: 0.88
+            case .tab: 0.86
+            case .tabChosen, .overlay: 0.95
+            case .caption: 0.90
+            case .disabled: 0.65
+            }
+        }
+
+        /// Text and symbols on the white focus surface.
+        static let ink = Color(white: 0.06)
+        /// Pressed (white surface): a little darker; without motion this is the whole feedback.
+        static let pressed = Color(white: 0.93)
+        static let pressedStill = Color(white: 0.86)
+        static let pressedScale: CGFloat = 0.95
+        static let disabledText = Color.white.opacity(0.38)
+        /// Second line on graphite or a shaded picture.
+        static let secondary = Color.white.opacity(0.84)
+        static let radius: CGFloat = 18
+        static let posterRadius: CGFloat = 16
+        static let badgeRadius: CGFloat = 9
+        static let iconTile: CGFloat = 52
+        static let iconRadius: CGFloat = 13
+        /// Rows of the player's side panel.
+        static let panelRow: CGFloat = 68
+        /// Marked parts of the player's timeline: muted sand (intro, recap), slate (credits), a lighter slate (preview).
+        static let sand = Color(red: 0.78, green: 0.67, blue: 0.45)
+        static let slate = Color(red: 0.45, green: 0.56, blue: 0.70)
+        static let slateLight = Color(red: 0.60, green: 0.64, blue: 0.74)
+    }
+
     /// Zustandsfarben. Rot, Grün und Orange tragen nur Zustände, nie Dekoration; Farbe ist nie der einzige
     /// Träger (A5), deshalb hat jeder Zustand auch ein Symbol und einen Namen für VoiceOver.
     /// Token `state.*`. Name `Tone` statt `State`, damit es nicht mit SwiftUIs `@State` kollidiert.
@@ -254,6 +325,15 @@ enum Theme {
             switch self {
             case .ok, .warn: color
             case .error: Color(red: 1, green: 0.45, blue: 0.42)
+            }
+        }
+
+        /// The state's name on a white (focused) row: at least 4.5:1.
+        var onFocusColor: Color {
+            switch self {
+            case .ok: Color(red: 0.05, green: 0.40, blue: 0.17)
+            case .warn: Color(red: 0.58, green: 0.30, blue: 0)
+            case .error: Self.errorOnFocus
             }
         }
 
@@ -373,10 +453,12 @@ struct ThemeRowButtonStyle: ButtonStyle {
     var restFill: Color? = nil
     /// Innenrand oben/unten (Standard `Space.s`); einzeilige Listenzeilen nehmen `Space.xs`.
     var verticalPadding: CGFloat = Theme.Space.s
+    /// Lowest height on „Stille Bühne“ (rows of the player's side panel).
+    var stageMinHeight: CGFloat = 0
 
     func makeBody(configuration: Configuration) -> some View {
         RowBody(configuration: configuration, minHeight: minHeight, maxWidth: maxWidth, maxFocusGrowth: maxFocusGrowth,
-                restFill: restFill, verticalPadding: verticalPadding)
+                restFill: restFill, verticalPadding: verticalPadding, stageMinHeight: stageMinHeight)
     }
 
     private struct RowBody: View {
@@ -386,6 +468,7 @@ struct ThemeRowButtonStyle: ButtonStyle {
         let maxFocusGrowth: CGFloat?
         let restFill: Color?
         let verticalPadding: CGFloat
+        let stageMinHeight: CGFloat
         @Environment(\.isFocused) private var focused
         /// Task 4.4: surfaces, focus, shadow and timing from the runtime theme (`standard` = the `Theme` constants).
         @Environment(\.theme) private var theme
@@ -398,6 +481,26 @@ struct ThemeRowButtonStyle: ButtonStyle {
         }
 
         var body: some View {
+            if theme.stage { stage } else { classic }
+        }
+
+        private var stage: some View {
+            configuration.label
+                .padding(.horizontal, theme.space.m)
+                .padding(.vertical, verticalPadding)
+                .frame(maxWidth: maxWidth, minHeight: max(minHeight, stageMinHeight), alignment: .leading)
+                .background {
+                    StagePlate(shape: RoundedRectangle(cornerRadius: theme.radius.row, style: .continuous),
+                               rest: restFill ?? theme.color.row, focused: focused, pressed: configuration.isPressed,
+                               edge: restFill == nil)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if maxFocusGrowth != nil { height = $0 } }
+                .scaleEffect(theme.still ? 1 : configuration.isPressed ? theme.focus.pressedScale : (focused ? focusScale : 1))
+                .animation(theme.motion.focusAnimation, value: focused)
+                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+        }
+
+        @ViewBuilder private var classic: some View {
             let shadow = theme.elevation.focus
             configuration.label
                 .padding(.horizontal, theme.space.m)
@@ -442,7 +545,7 @@ struct ThemeActionButtonStyle: ButtonStyle {
 
         var body: some View {
             if theme.stage {
-                StageSurface(kind: .capsule, name: nil, strong: selected, pressed: configuration.isPressed,
+                StageSurface(kind: .capsule, name: nil, chosen: selected, pressed: configuration.isPressed,
                              text: destructive ? text : nil) { configuration.label }
             } else {
                 classic
@@ -478,6 +581,23 @@ struct ThemeTileButtonStyle: ButtonStyle {
         @Environment(\.theme) private var theme
 
         var body: some View {
+            if theme.stage { stage } else { classic }
+        }
+
+        private var stage: some View {
+            configuration.label
+                .foregroundStyle(focused ? theme.color.primaryOnFocus : theme.color.primary)
+                .padding(Theme.Space.s)
+                .background {
+                    StagePlate(shape: RoundedRectangle(cornerRadius: theme.radius.row, style: .continuous),
+                               rest: theme.color.row, focused: focused, pressed: configuration.isPressed)
+                }
+                .scaleEffect(theme.still ? 1 : configuration.isPressed ? Theme.Stage.pressedScale : (focused ? 1.05 : 1))
+                .animation(theme.motion.focusAnimation, value: focused)
+                .animation(theme.motion.pressAnimation, value: configuration.isPressed)
+        }
+
+        @ViewBuilder private var classic: some View {
             let shadow = theme.elevation.focus
             configuration.label
                 .foregroundStyle(focused ? theme.color.primaryOnFocus : theme.color.primary)
@@ -499,11 +619,30 @@ struct ThemeTileButtonStyle: ButtonStyle {
 struct IconTile: View {
     let symbol: String
     let color: Color
+    /// Side on „Stille Bühne“ (low rows keep today's 48).
+    var stageSide: CGFloat = Theme.Stage.iconTile
     @Environment(\.theme) private var theme
+    @Environment(\.isFocused) private var focused
 
     private var isNeutral: Bool { Theme.CategoryTint.isNeutral(color) }
 
     var body: some View {
+        if theme.stage { stage } else { classic }
+    }
+
+    private var stage: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Stage.iconRadius, style: .continuous)
+        return Image(systemName: symbol)
+            .font(.system(size: 28, weight: .medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(focused ? Theme.Stage.ink : .white)
+            .frame(width: stageSide, height: stageSide)
+            .background(focused ? Color.black.opacity(0.08) : isNeutral ? theme.plate(.control) : color, in: shape)
+            .overlay { if focused { shape.strokeBorder(.black.opacity(0.12), lineWidth: 1) } else { StageEdge(shape: shape) } }
+            .accessibilityHidden(true)
+    }
+
+    private var classic: some View {
         Image(systemName: symbol)
             .symbolVariant(.fill)
             .font(.system(size: Theme.Layout.iconSize, weight: .semibold))

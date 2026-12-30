@@ -68,7 +68,9 @@ struct StatusCard: View {
         }
         .padding(Theme.Space.m)
         .frame(maxWidth: Theme.Layout.contentMaxWidth, alignment: .leading)
-        .background(theme.color.row, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .background(theme.stage ? theme.plate(.overlay) : theme.color.row,
+                    in: RoundedRectangle(cornerRadius: theme.stage ? Theme.Stage.radius : Theme.Radius.row, style: .continuous))
+        .stageEdge(RoundedRectangle(cornerRadius: Theme.Stage.radius, style: .continuous))
     }
 
     @ViewBuilder private var leadingMark: some View {

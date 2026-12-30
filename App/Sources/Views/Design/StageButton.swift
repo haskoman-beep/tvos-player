@@ -4,7 +4,7 @@ import PlayerCore
 /// Buttons of „Stille Bühne“ (`theme.stage`): one wide main capsule, round symbol buttons and smaller capsules beside
 /// it. White filling always means focus. No blur behind them: they stand over the moving backdrop.
 enum StageButtonKind {
-    /// „Abspielen“, „Weiter · S1 F8“: 340 wide at least, a little lighter than the others.
+    /// „Abspielen“, „Weiter · S1 F8“: 340 wide at least.
     case main
     /// One symbol; its name appears below while it has the focus.
     case circle
@@ -18,8 +18,10 @@ enum StageMetrics {
     static let height: CGFloat = 84
     static let mainWidth: CGFloat = 340
     static let gap: CGFloat = 24
-    /// Between two choices of `StageTabStyle` (text to text; the focus capsule takes 24 on each side).
+    /// Between two choices of `StageTabStyle` in „Klassisch“ (text to text; the focus capsule takes 24 on each side).
     static let tabGap: CGFloat = 60
+    /// Between two capsules of `StageTabStyle` on the stage.
+    static let capsuleGap: CGFloat = 16
     /// Room below a button row for the name of the focused round button.
     static let nameRoom: CGFloat = 46
     /// Heading of a section to its row, and the row to the next heading.
@@ -35,9 +37,11 @@ struct StageButtonStyle: ButtonStyle {
     let kind: StageButtonKind
     /// Name of a round button.
     var name: String? = nil
+    /// Its state is on („Gemerkt“, „Gesehen“): inner ring and a heavier symbol.
+    var active = false
 
     func makeBody(configuration: Configuration) -> some View {
-        StageSurface(kind: kind, name: name, strong: kind == .main, pressed: configuration.isPressed) { configuration.label }
+        StageSurface(kind: kind, name: name, active: active, pressed: configuration.isPressed) { configuration.label }
     }
 }
 
@@ -45,28 +49,33 @@ struct StageButtonStyle: ButtonStyle {
 struct StageSurface<Label: View>: View {
     let kind: StageButtonKind
     let name: String?
-    let strong: Bool
+    /// One of several choices, the chosen one.
+    var chosen = false
+    var active = false
     let pressed: Bool
     /// Text colour other than white, black in focus (destructive buttons).
     var text: Color? = nil
     @ViewBuilder let label: Label
     @Environment(\.isFocused) private var focused
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.theme) private var theme
 
-    private static var plate: Color { Color(red: 0.227, green: 0.227, blue: 0.235) }        // #3A3A3C
-    private static var strongPlate: Color { Color(red: 0.353, green: 0.353, blue: 0.369) }  // #5A5A5E
-
-    private var still: Bool { theme.system.reduceMotion || !theme.motion.isOn }
-
     private var scale: CGFloat {
-        if still { return 1 }
-        if pressed { return theme.focus.pressedScale }
-        return focused ? (kind == .circle ? 1.08 : 1.06) : 1
+        if theme.still { return 1 }
+        if pressed { return Theme.Stage.pressedScale }
+        return focused ? (kind == .circle ? 1.08 : 1.045) : 1
+    }
+
+    private var foreground: Color {
+        if !enabled, !focused { return Theme.Stage.disabledText }
+        return text ?? (focused ? Theme.Stage.ink : .white)
     }
 
     var body: some View {
         sized
-            .foregroundStyle(text ?? (focused ? Color.black : Color.white))
+            .foregroundStyle(foreground)
+            .symbolRenderingMode(.monochrome)
+            .monospacedDigit()
             .background { background }
             .scaleEffect(scale)
             .overlay(alignment: .bottom) { caption }
@@ -77,16 +86,16 @@ struct StageSurface<Label: View>: View {
     @ViewBuilder private var sized: some View {
         switch kind {
         case .main:
-            label.font(theme.type.stage(34, .semibold)).lineLimit(1).padding(.horizontal, 40)
+            label.font(theme.type.stage(30, .semibold)).lineLimit(1).padding(.horizontal, 40)
                 .frame(minWidth: StageMetrics.mainWidth, minHeight: StageMetrics.height)
         case .circle:
-            label.font(theme.type.stage(34, .semibold)).labelStyle(.iconOnly)
+            label.font(theme.type.stage(34, active ? .semibold : .medium)).labelStyle(.iconOnly)
                 .frame(width: StageMetrics.height, height: StageMetrics.height)
         case .tall:
-            label.font(theme.type.stage(32, .semibold)).lineLimit(1).padding(.horizontal, 32)
+            label.font(theme.type.stage(30, .semibold)).lineLimit(1).padding(.horizontal, 32)
                 .frame(minHeight: StageMetrics.height)
         case .capsule:
-            label.font(theme.type.stage(31, .semibold)).padding(.horizontal, 34).padding(.vertical, Theme.Space.s)
+            label.font(theme.type.stage(30, .semibold)).padding(.horizontal, 34).padding(.vertical, Theme.Space.s)
                 .frame(minHeight: Theme.Layout.rowMinHeight)
         }
     }
@@ -94,24 +103,48 @@ struct StageSurface<Label: View>: View {
     private var background: some View {
         // A label of two lines („Sofort abspielen“) keeps the corner of one line.
         let shape = RoundedRectangle(cornerRadius: StageMetrics.height / 2, style: .continuous)
-        let rest = (strong ? Self.strongPlate : Self.plate).opacity(theme.system.reduceTransparency ? 1 : 0.88)
-        return shape.fill(focused ? Color.white : rest)
+        let rest: Theme.Stage = !enabled ? .disabled : chosen ? .tabChosen : kind == .circle ? .round : .control
+        return StagePlate(shape: shape, rest: theme.plate(rest), focused: focused, pressed: pressed, edgeWidth: 1.2,
+                          edgeTop: 0.30, edgeBottom: 0.10)
             .overlay {
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.34), .white.opacity(0.1)],
-                                                  startPoint: .top, endPoint: .bottom), lineWidth: 1.5)
-                    .opacity(focused ? 0 : 1)
+                if active {
+                    shape.strokeBorder(focused ? Theme.Stage.ink : .white.opacity(0.9), lineWidth: 2.5)
+                        .padding(focused ? 5 : 0)
+                } else if chosen, !focused {
+                    shape.strokeBorder(.white.opacity(0.72), lineWidth: 1.8)
+                }
             }
-            .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: focused ? 24 : 0, y: focused ? 10 : 0)
     }
 
     @ViewBuilder private var caption: some View {
         if let name {
-            Text(name).font(theme.type.stage(29, .regular)).foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 6)
+            Text(name).font(theme.type.stage(27, .semibold)).foregroundStyle(.white)
                 .fixedSize()
-                .offset(y: StageMetrics.nameRoom)
+                .padding(.horizontal, 18).padding(.vertical, 4)
+                .background(theme.plate(.caption), in: Capsule())
+                .overlay { StageEdge(shape: Capsule()) }
+                .offset(y: StageMetrics.nameRoom + 4)
                 .opacity(focused ? 1 : 0)
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Text of a main or tall button with its symbol, the symbol sized to the text. The triangle of „play“ carries its weight
+/// on the left, so it stands a little to the right of its geometric centre.
+struct StageLabel: View {
+    let symbol: String
+    let text: String
+    @Environment(\.theme) private var theme
+
+    init(_ text: String, symbol: String) { self.text = text; self.symbol = symbol }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).font(theme.type.stage(26, .semibold))
+                .offset(x: symbol == "play.fill" ? 1.5 : 0)
+                .accessibilityHidden(true)
+            Text(text)
         }
     }
 }
@@ -129,7 +162,8 @@ extension ThemeValues.TypeScale {
     }
 }
 
-/// A choice among few (seasons of the stage, `ChoiceBar`): text on the picture, the chosen one underlined; the focus draws the white capsule.
+/// A choice among few (seasons, `ChoiceBar`). „Klassisch“: text, the chosen one underlined, the focus draws the white
+/// capsule. „Stille Bühne“: a graphite capsule each, so no text lies bare on a bright picture.
 struct StageTabStyle: ButtonStyle {
     let selected: Bool
 
@@ -142,6 +176,25 @@ struct StageTabStyle: ButtonStyle {
         @Environment(\.theme) private var theme
 
         var body: some View {
+            if theme.stage { capsule } else { classic }
+        }
+
+        private var capsule: some View {
+            label.font(theme.type.stage(30, selected ? .semibold : .medium)).monospacedDigit().lineLimit(1)
+                .foregroundStyle(focused ? Theme.Stage.ink : .white)
+                .padding(.horizontal, 26).padding(.vertical, 8)
+                // Reaches past the line, which keeps its height (the episodes below keep their place).
+                .background {
+                    StagePlate(shape: Capsule(), rest: theme.plate(selected ? .tabChosen : .tab), focused: focused,
+                               edge: !selected, edgeTop: 0.18, edgeBottom: 0.18)
+                        .overlay { if selected, !focused { Capsule().strokeBorder(.white.opacity(0.72), lineWidth: 1.8) } }
+                        .padding(.vertical, -5)
+                }
+                .scaleEffect(focused && !theme.still ? 1.05 : 1)
+                .animation(theme.motion.gated(.easeOut(duration: 0.12)), value: focused)
+        }
+
+        private var classic: some View {
             label.font(theme.type.stage(31, .semibold)).lineLimit(1)
                 .foregroundStyle(focused ? Color.black : Color.white.opacity(selected ? 1 : 0.65))
                 .padding(.vertical, 8)
@@ -172,27 +225,34 @@ struct StagePortraitStyle: ButtonStyle {
     }
 }
 
-/// Soft shade under two lines of text and a bar in a picture.
+/// Soft shade under two lines of text and a bar in a picture. It is steep where the first line begins (58 %): white
+/// text keeps 4.5:1 there even on snow.
 struct StageCardShade: View {
+    var tone: Color = .black
+    /// A title of two lines starts higher.
+    var tall = false
+
     var body: some View {
-        LinearGradient(stops: [.init(color: .clear, location: 0.2), .init(color: .black.opacity(0.55), location: 0.55),
-                               .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(stops: [.init(color: tone.opacity(0), location: tall ? 0.14 : 0.38), .init(color: tone.opacity(0.24), location: tall ? 0.28 : 0.46),
+                               .init(color: tone.opacity(0.68), location: tall ? 0.44 : 0.58), .init(color: tone.opacity(0.9), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
-/// White progress bar, 6 pt.
+/// White progress bar, 5 pt, on a dark track with a hairline: readable on bright and dark pictures.
 struct StageBar: View {
     let fraction: Double
 
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.3))
+                Capsule().fill(Color.black.opacity(0.55))
                 Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(min(1, max(0, fraction))))
+                Capsule().strokeBorder(Color.white.opacity(0.4), lineWidth: 0.5)
             }
         }
-        .frame(height: 6)
+        .frame(height: 5)
         .accessibilityHidden(true)
     }
 }

@@ -160,7 +160,7 @@ struct DetailExtras: View {
             }
             .font(.callout).padding(36).frame(maxWidth: 1400, alignment: .leading)
         }
-        .buttonStyle(.card)
+        .modifier(CardButtonStyleModifier(plate: true))
     }
 
     private var aboutRows: [(String, String)] {

@@ -290,6 +290,7 @@ struct SettingsConfirmationView: View {
     /// Both buttons equally wide for the usual verbs; a longer one grows.
     private static let buttonTextWidth: CGFloat = 220
     @FocusState private var focus: Choice?
+    @Environment(\.theme) private var theme
 
     var body: some View {
         ZStack {
@@ -309,9 +310,9 @@ struct SettingsConfirmationView: View {
                 }
                 .padding(.top, Theme.Space.s)
             }
-            .padding(Theme.Space.l)
+            .padding(theme.stage ? OverlayCardMetrics.padding : Theme.Space.l)
             .frame(maxWidth: Theme.Layout.confirmationWidth)
-            .background(Theme.Palette.overlayCard, in: RoundedRectangle(cornerRadius: Theme.Radius.overlayCard))
+            .modifier(ConfirmationSurface())
             .focusSection()
         }
         .environment(\.settingsPane, nil)
@@ -328,6 +329,18 @@ struct SettingsConfirmationView: View {
     private func confirm() {
         RemoteLog.info("einstellung", "Rückfrage „\(title)“: \(verb)")
         onConfirm()
+    }
+}
+
+private struct ConfirmationSurface: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if theme.stage {
+            content.overlayCard()
+        } else {
+            content.background(Theme.Palette.overlayCard, in: RoundedRectangle(cornerRadius: Theme.Radius.overlayCard))
+        }
     }
 }
 

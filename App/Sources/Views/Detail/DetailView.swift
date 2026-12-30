@@ -1416,12 +1416,9 @@ struct DetailView: View {
                     openEpisode(next, imdb: imdb, resumeLastSource: started && !isWatched(next, imdb))
                 } else { pressPlay() }
             } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "play.fill").imageScale(.small)
-                    Text(next.map { v in StagePage.seriesLabel(season: v.season ?? 1, episode: v.episode ?? 0, started: started,
-                                                               watched: imdb.map { isWatched(v, $0) } ?? false) }
-                         ?? (resume == nil ? "Abspielen" : "Weiter"))
-                }
+                StageLabel(next.map { v in StagePage.seriesLabel(season: v.season ?? 1, episode: v.episode ?? 0, started: started,
+                                                                 watched: imdb.map { isWatched(v, $0) } ?? false) }
+                           ?? (resume == nil ? "Abspielen" : "Weiter"), symbol: "play.fill")
             }
             .buttonStyle(StageButtonStyle(kind: .main))
             .focused($focus, equals: .play)
@@ -1459,7 +1456,7 @@ struct DetailView: View {
                 let seen = model.tileMenu(for: item, inContinueRow: false).contains(.markUnwatched)
                 Button { Task { await model.perform(seen ? .markUnwatched : .markWatched, on: item) } } label: {
                     Label(seen ? "Ganze Serie als ungesehen markieren" : "Ganze Serie als gesehen markieren",
-                          systemImage: seen ? ActionSymbol.markUnwatched : ActionSymbol.seen(false))
+                          systemImage: seen ? ActionSymbol.markUnwatched : ActionSymbol.seriesSeen(false))
                 }
             }
         } label: {
@@ -1488,7 +1485,7 @@ struct DetailView: View {
         let seen = eps.filter { isWatched($0, imdb) }.count
         return VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal) {
-                HStack(spacing: StageMetrics.tabGap) {
+                HStack(spacing: StageMetrics.capsuleGap) {
                     if StagePage.seasonsAsMenu(seasons.count) {
                         seasonMenu
                     } else {
@@ -1500,8 +1497,12 @@ struct DetailView: View {
                                 .hiddenOutsideRow()
                         }
                     }
+                    // A soft shade without an edge: readable on any picture, and no button.
                     Text("\(seen) von \(eps.count) gesehen").font(theme.type.stage(29, .regular)).monospacedDigit()
-                        .foregroundStyle(.white).hiddenOutsideRow()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18).padding(.vertical, 4)
+                        .background(Theme.Stage.caption.color.opacity(0.65), in: Capsule())
+                        .hiddenOutsideRow()
                 }
                 .padding(.top, 22).padding(.bottom, 4)
             }
@@ -1516,7 +1517,7 @@ struct DetailView: View {
                             let data = episodeData(v, imdb: imdb)
                             VStack(alignment: .leading, spacing: 16) {
                                 Button { openEpisode(v, imdb: imdb) } label: { StageEpisodeStill(data: data) }
-                                    .buttonStyle(.card)
+                                    .modifier(CardButtonStyleModifier())
                                     .focused($focus, equals: .episode(v.id))
                                     .accessibilityLabel(data.heading)
                                     .accessibilityValue(data.watched ? "Gesehen" : "")

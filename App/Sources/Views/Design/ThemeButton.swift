@@ -59,7 +59,7 @@ private struct ThemeButtonBody: View {
 
     var body: some View {
         if theme.stage {
-            StageSurface(kind: .capsule, name: nil, strong: selected, pressed: configuration.isPressed) { configuration.label }
+            StageSurface(kind: .capsule, name: nil, chosen: selected, pressed: configuration.isPressed) { configuration.label }
         } else {
             classic
         }

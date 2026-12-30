@@ -22,6 +22,10 @@ struct ImageScrim: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
+        if theme.stage { StageCardShade(tone: theme.color.base, tall: true) } else { classic }
+    }
+
+    private var classic: some View {
         LinearGradient(colors: [theme.color.base.opacity(strength.opacity), .clear], startPoint: .bottom,
                        endPoint: .center)
             .allowsHitTesting(false)

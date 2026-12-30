@@ -51,7 +51,9 @@ struct EpisodeCardLabel: View {
     }
 
     @ViewBuilder private var watchedMark: some View {
-        if data.watched {
+        if data.watched, theme.stage {
+            WatchedMark().accessibilityHidden(false).accessibilityLabel("Gesehen")
+        } else if data.watched {
             Image(systemName: "checkmark.circle.fill")
                 .font(theme.type.font(.sectionTitle))
                 .foregroundStyle(Theme.Tone.ok.color)
@@ -63,7 +65,9 @@ struct EpisodeCardLabel: View {
     }
 
     @ViewBuilder private var progressBar: some View {
-        if let p = data.progress {
+        if let p = data.progress, theme.stage {
+            ThemeProgressBar(fraction: p)
+        } else if let p = data.progress {
             ProgressView(value: p)
                 .tint(theme.color.primary)
                 .padding(.horizontal, theme.space.s)
@@ -83,7 +87,7 @@ struct StageEpisodeStill: View {
             .clipped()
             .spoilerMark(data.spoiler)
             .overlay { if data.watched { WatchedMark() } }
-            .overlay(alignment: .bottom) { if let p = data.progress { StageBar(fraction: p).padding(16) } }
+            .overlay { if let p = data.progress { ThemeProgressBar(fraction: p) } }
     }
 }
 
@@ -98,7 +102,8 @@ struct StageEpisodeCaption: View {
         let line = DesignText.metaLine(detail)
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(theme.type.stage(29, .semibold)).foregroundStyle(.white).lineLimit(1)
-            Text(line.isEmpty ? " " : line).font(theme.type.stage(29, .regular)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            Text(line.isEmpty ? " " : line).font(theme.type.stage(29, .regular)).monospacedDigit()
+                .foregroundStyle(Theme.Stage.secondary).lineLimit(1)
         }
         .offset(y: lowered ? 14 : 0)
         .animation(theme.motion.focusAnimation, value: lowered)

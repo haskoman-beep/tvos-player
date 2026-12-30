@@ -98,6 +98,7 @@ struct RootView: View {
             } else {
                 // Task 5.6: navigation, clock and settings layout read the theme (`theme.chrome`, from the look).
                 styled(tabs(theme.chrome), chrome: theme.chrome)
+                    .modifier(StageTabBar())
                     .overlay(alignment: .topTrailing) { ClockOverlay(overPushedPage: clockOverPushedPage) }
                     // Task 4.5 (D-14): the tint is the look's accent (all eight configurator colours).
                     .tint(theme.color.accent)

@@ -5,8 +5,21 @@ import SwiftUI
 struct ThemeProgressBar: View {
     /// 0…1; values outside are clamped.
     let fraction: Double
+    @Environment(\.theme) private var theme
 
     var body: some View {
+        if theme.stage { stage } else { classic }
+    }
+
+    private var stage: some View {
+        StageBar(fraction: fraction)
+            .padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 34)
+            .background { LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom) }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
+    }
+
+    private var classic: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.3))

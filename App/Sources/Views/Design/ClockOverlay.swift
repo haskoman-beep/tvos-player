@@ -22,7 +22,8 @@ struct ClockOverlay: View {
                     frameLogged = true
                     RemoteLog.info("nav", "Uhr-Rahmen x \(Int(r.minX))–\(Int(r.maxX)), y \(Int(r.minY))–\(Int(r.maxY))")
                 }
-                .padding(.top, LookChrome.clockTop)
+                // „Stille Bühne“: on the centre line of the menu bar.
+                .padding(.top, LookChrome.clockTop + (theme.stage && chrome.navigation == .oben ? 8 : 0))
                 .padding(.trailing, LookChrome.clockTrailing)
                 // Fill the screen first, then leave the safe area: the paddings count from the screen edge.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -72,7 +73,22 @@ struct ClockView: View {
                 .foregroundStyle(.secondary)
         case .look(let size):
             text.font(.system(size: size, weight: ThemeValues.TypeScale.weight(LookChrome.clockWeight)).monospacedDigit())
-                .foregroundStyle(theme.color.primary.opacity(LookChrome.clockOpacity))
+                .foregroundStyle(theme.color.primary.opacity(theme.stage ? 1 : LookChrome.clockOpacity))
+                .modifier(StageClockPlate())
+        }
+    }
+}
+
+/// „Stille Bühne“: the clock on graphite like the menu bar. The plate reaches past the text, which keeps its place.
+private struct StageClockPlate: ViewModifier {
+    @Environment(\.theme) private var theme
+
+    func body(content: Content) -> some View {
+        content.background {
+            if theme.stage {
+                Capsule().fill(theme.plate(.bar)).overlay { StageEdge(shape: Capsule()) }
+                    .padding(.horizontal, -24).padding(.vertical, -17.5)
+            }
         }
     }
 }

@@ -2,16 +2,17 @@ import SwiftUI
 import PlayerCore
 
 /// One choice out of a few, side by side: Filme / Serien of a studio page, the lists of the library.
-/// Text with a line under the chosen one, in both looks, like the seasons of „Stille Bühne“.
+/// „Klassisch“: text with a line under the chosen one. „Stille Bühne“: capsules like its seasons.
 struct ChoiceBar<Value: Hashable>: View {
     let values: [Value]
     let selected: Value
     let title: (Value) -> String
     let focus: FocusState<Value?>.Binding
     let choose: (Value) -> Void
+    @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: StageMetrics.tabGap) {
+        HStack(spacing: theme.stage ? StageMetrics.capsuleGap : StageMetrics.tabGap) {
             ForEach(values, id: \.self) { v in
                 Button(title(v)) { if v != selected { choose(v) } }
                     .buttonStyle(StageTabStyle(selected: v == selected))

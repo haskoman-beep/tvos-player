@@ -44,7 +44,7 @@ struct PostPlayCard: View {
                                 .frame(width: 170, height: 255)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
-                        .buttonStyle(.card)
+                        .modifier(CardButtonStyleModifier())
                         .focused($focus, equals: .rec(m.id))
                         .accessibilityLabel(m.name)
                         Text(m.name).textRole(.rowDetail).lineLimit(1).frame(width: 200, alignment: .leading)

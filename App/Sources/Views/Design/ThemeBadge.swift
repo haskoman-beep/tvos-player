@@ -65,6 +65,9 @@ struct ThemeBadge: View {
     var wordmark = false
     /// Bewertung: Quelle für das Icon aus dem gewählten Icon-Satz (`RatingIconLabel`); ohne Icon der Markenname.
     var iconSource: String? = nil
+    /// Rating on „Stille Bühne“: the source's name in words and the colour of its dot.
+    var plainBrand: String? = nil
+    var dot: Color? = nil
 
     /// Task 5.3: `detail.badgeStyle` from the runtime theme; the player draws `logos` as `gefuellt`.
     @Environment(\.theme) private var theme
@@ -89,6 +92,20 @@ struct ThemeBadge: View {
         switch kind {
         case .tech(let size):
             TechBadgeBody(size: size, style: style, surface: surface, wordmark: wordmark) { label }
+        case .rating(let brand, let brandColor) where theme.stage:
+            HStack(spacing: Theme.Space.xs) {
+                Circle().fill(dot ?? brandColor).frame(width: 8, height: 8)
+                Text(plainBrand ?? brand).fontWeight(.medium)
+                Text(text).fontWeight(.semibold).monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: TechSize.detail.height)
+            .background(theme.plate(.badge), in: Capsule())
+            .overlay { StageEdge(shape: Capsule()) }
+        case .status(let tone, let onImage) where theme.stage:
+            stageStatus(tone, onImage: onImage)
         case .rating(let brand, let brandColor):
             HStack(spacing: Theme.Space.xs) {
                 if let iconSource {
@@ -106,6 +123,26 @@ struct ThemeBadge: View {
                 .padding(.horizontal, Theme.Space.s)
                 .padding(.vertical, Theme.Space.xs / 2)
                 .background(statusFill(tone: tone, onImage: onImage), in: Capsule())
+        }
+    }
+
+    /// On a picture a dark capsule. On a surface a state is a dot and its name, without a coloured block.
+    @ViewBuilder private func stageStatus(_ tone: Theme.Tone?, onImage: Bool) -> some View {
+        if let tone, !onImage {
+            let onFocus = surface == .focusedRow
+            HStack(spacing: Theme.Space.xs) {
+                Circle().fill(onFocus ? tone.onFocusColor : tone.color).frame(width: 9, height: 9)
+                Text(text)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(onFocus ? tone.onFocusColor : Theme.Stage.secondary)
+        } else {
+            label.font(onImage ? .caption2.weight(.semibold) : .caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(surface == .focusedRow ? Theme.Stage.ink : .white)
+                .padding(.horizontal, 14).padding(.vertical, 4)
+                .background(surface == .focusedRow ? .black.opacity(0.08) : theme.plate(onImage ? .status : .badge), in: Capsule())
+                .overlay { if surface != .focusedRow { StageEdge(shape: Capsule()) } }
         }
     }
 
@@ -161,7 +198,8 @@ extension ThemeBadge {
     init(rating: RatingBadge, brandColor: Color) {
         self.init(kind: .rating(brand: rating.label, brandColor: brandColor), text: rating.displayValue,
                   spokenText: rating.displayValue.replacingOccurrences(of: "\u{00A0}", with: " "),
-                  spokenBrand: rating.spokenSource, iconSource: rating.source)
+                  spokenBrand: rating.spokenSource, iconSource: rating.source,
+                  plainBrand: RatingColors.shortName(rating), dot: RatingColors.dot(rating.source))
     }
 }
 
@@ -201,6 +239,7 @@ private let techBadgeLogoInk = Color(white: Double(0x11) / 255.0)
 /// - `umriss`: 2 pt edge white 60 %, text white 90 %.
 /// - `gefuellt`: surface `badgeFill` (on the focused row the focus tint), white text.
 /// - `text`: no surface, white 75 %, weight 600 (semibold).
+/// „Stille Bühne“ draws all but `text` on calm graphite with upright semibold letters; `umriss` keeps its clear edge.
 /// - `logos`: white surface, text `#111111`, radius 5, italic heavy lettering set by the app (no brand images).
 /// On a picture (poster) `ThemeBadge` passes `gefuellt`, drawn with today's dark backing (`badgeOnImage`).
 private struct TechBadgeBody<Label: View>: View {
@@ -252,6 +291,28 @@ private struct TechBadgeBody<Label: View>: View {
     }
 
     var body: some View {
+        if theme.stage { stage } else { classic }
+    }
+
+    @ViewBuilder private var stage: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Stage.badgeRadius, style: .continuous)
+        let bare = style == .text && surface != .image
+        label()
+            .font(size == .poster ? .caption2.weight(.semibold) : .caption.weight(.semibold))
+            .foregroundStyle(onFocus ? Theme.Stage.ink : .white)
+            .padding(.horizontal, bare ? 0 : theme.space.s)
+            .frame(height: size.height)
+            .background(bare ? .clear : onFocus ? .black.opacity(0.08) : theme.plate(.badge), in: shape)
+            .overlay {
+                if style == .umriss, surface != .image {
+                    shape.strokeBorder(onFocus ? .black.opacity(0.5) : .white.opacity(0.6), lineWidth: 2)
+                } else if !bare, !onFocus {
+                    StageEdge(shape: shape)
+                }
+            }
+    }
+
+    @ViewBuilder private var classic: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         label()
             .font(size.font)

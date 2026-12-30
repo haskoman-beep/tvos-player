@@ -642,10 +642,8 @@ struct HeroButtons: View {
     private var stageButtons: some View {
         HStack(spacing: StageMetrics.gap) {
             Button { slides.phase == .failed ? retryHero() : play() } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: slides.phase == .failed ? "arrow.clockwise" : "play.fill").imageScale(.small)
-                    Text(slides.phase == .failed ? "Erneut laden" : starting ? "Wird geladen …" : playLabel)
-                }
+                StageLabel(slides.phase == .failed ? "Erneut laden" : starting ? "Wird geladen …" : playLabel,
+                           symbol: slides.phase == .failed ? "arrow.clockwise" : "play.fill")
             }
             .buttonStyle(StageButtonStyle(kind: .main))
             .focused($field, equals: .play)

@@ -92,7 +92,7 @@ struct SettingsRowLabel: View {
             }
             if accessory.showsChevron {
                 Image(systemName: "chevron.right")
-                    .font(Theme.TextRole.rowDetail.font.weight(.semibold))
+                    .font(Theme.TextRole.rowDetail.font.weight(theme.stage ? .medium : .semibold))
                     .foregroundStyle(Theme.Palette.foreground(secondary: true, focused: focused))
                     .accessibilityHidden(true)
             }

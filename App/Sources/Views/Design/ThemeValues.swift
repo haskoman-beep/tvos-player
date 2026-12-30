@@ -40,6 +40,12 @@ struct ThemeValues: Equatable {
     /// „Seitenlook: Stille Bühne“ (`Profile.detailExtras.pageStyle`): capsule and round buttons, stage pages.
     var stage = false
 
+    /// A surface of „Stille Bühne“; opaque when the system reduces transparency.
+    func plate(_ s: Theme.Stage) -> Color { s.color.opacity(system.reduceTransparency ? 1 : s.opacity) }
+
+    /// Nothing grows or moves: „Bewegung: Aus“ or the system's "reduce motion".
+    var still: Bool { system.reduceMotion || !motion.isOn }
+
     /// Task 5.1: the card and row options of the home page (`LookHome`).
     var cards: Cards = Cards()
 
@@ -263,6 +269,13 @@ struct ThemeValues: Equatable {
             let m = LookTheme.motion(values.global.motion, reduceMotion: reduceMotion)
             t.motion = Motion(focus: m.focus, press: m.focus == 0 ? 0 : t.motion.press, fade: m.fade,
                               backdrop: m.backdrop, expand: m.expand)
+        }
+        if t.stage {
+            t.color.row = t.plate(.row)
+            t.color.overlayCard = t.plate(.overlay)
+            t.color.primaryOnFocus = Theme.Stage.ink
+            t.radius.row = Theme.Stage.radius
+            t.radius.badge = Theme.Stage.badgeRadius
         }
         return t
     }

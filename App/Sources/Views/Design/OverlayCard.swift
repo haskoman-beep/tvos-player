@@ -19,10 +19,25 @@ struct OverlayCardBackground: ViewModifier {
     var lifted = true
     @Environment(\.theme) private var theme
 
-    func body(content: Content) -> some View {
+    @ViewBuilder func body(content: Content) -> some View {
+        if theme.stage { stage(content) } else { classic(content) }
+    }
+
+    /// „Stille Bühne“: one deep graphite for every dialog, notice and panel; no live blur over the video.
+    private func stage(_ content: Content) -> some View {
+        let outline = RoundedRectangle(cornerRadius: shape == .rounded ? theme.radius.panel : 0, style: .continuous)
+        return content.background {
+            outline.fill(theme.plate(.overlay))
+                .overlay { StageEdge(shape: outline) }
+                .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 36 : 0, y: lifted ? 18 : 0)
+                .ignoresSafeArea(.container, edges: bleed)
+        }
+    }
+
+    private func classic(_ content: Content) -> some View {
         let radius: CGFloat = shape == .rounded ? theme.radius.panel : 0
         let shadow = theme.elevation.overlay
-        content.background {
+        return content.background {
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
                 theme.color.scrim

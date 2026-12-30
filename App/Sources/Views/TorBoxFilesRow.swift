@@ -48,7 +48,7 @@ struct TorBoxFilesRow: View {
                                            alignment: .topLeading)
                                     .padding(theme.space.m)
                                 }
-                                .buttonStyle(.card)
+                                .modifier(CardButtonStyleModifier(plate: true))
                                 .contextMenu {
                                     if resume != nil {
                                         Button("Von vorn abspielen") { Task { await play(f, key: key, fromStart: true) } }
@@ -64,7 +64,7 @@ struct TorBoxFilesRow: View {
                                 .frame(width: Theme.Layout.fileRefreshWidth, height: Theme.Layout.fileTileHeight)
                                 .padding(theme.space.m)
                             }
-                            .buttonStyle(.card)
+                            .modifier(CardButtonStyleModifier(plate: true))
                         }
                         .padding(.horizontal, theme.space.edge).padding(.vertical, theme.space.m)
                     }

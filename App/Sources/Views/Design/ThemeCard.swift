@@ -15,6 +15,8 @@ enum CardDiagnostics {
 struct CardStyle: Equatable {
     /// Build 4 cards (switch „alte Karte“, or outside the home rows).
     var legacy = true
+    /// The diagnosis switch itself: system cards also on „Stille Bühne“.
+    var oldCard = false
     /// System card style `.buttonStyle(.card)` (glow, or legacy).
     var glow = true
     var titles: LookCardTitles = .aus
@@ -35,7 +37,7 @@ struct CardStyle: Equatable {
     static let legacyStyle = CardStyle()
 
     static func resolve(_ theme: ThemeValues, oldCard: Bool) -> CardStyle {
-        guard !oldCard else { return .legacyStyle }
+        guard !oldCard else { return CardStyle(oldCard: true) }
         let h = theme.cards.home
         var s = CardStyle()
         s.legacy = false
@@ -91,10 +93,15 @@ enum CardStyleLog {
 /// with scale, border, shadow and radius of the look. The branch only changes when the option changes (on the
 /// settings page), never while the card holds the focus.
 struct CardButtonStyleModifier: ViewModifier {
+    /// Text tiles bring no picture: „Stille Bühne“ puts them on graphite (the system card has its own plate).
+    var plate = false
     @Environment(\.cardStyle) private var style
+    @Environment(\.theme) private var theme
 
     @ViewBuilder func body(content: Content) -> some View {
-        if style.glow {
+        if theme.stage, !style.oldCard {
+            content.buttonStyle(StageCardStyle(plate: plate))
+        } else if style.glow {
             content.buttonStyle(.card)
         } else {
             content.buttonStyle(ThemeCardButtonStyle(style: style))
@@ -142,6 +149,77 @@ private struct ThemeCardBody<Label: View>: View {
                 .stroke(style.border == .akzent ? theme.color.accent : Color.white, lineWidth: width)
                 .padding(-out)
         }
+    }
+}
+
+/// Outline of a card on „Stille Bühne“: 16 for posters, 18 for wide cards, or the look's own corners.
+struct StageCardShape: InsettableShape {
+    var radius: CGFloat?
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let r = radius ?? (rect.width > rect.height ? Theme.Stage.radius : Theme.Stage.posterRadius)
+        return RoundedRectangle(cornerRadius: max(0, r - inset), style: .continuous).path(in: rect.insetBy(dx: inset, dy: inset))
+    }
+
+    func inset(by amount: CGFloat) -> StageCardShape { StageCardShape(radius: radius, inset: inset + amount) }
+}
+
+/// The one card focus of „Stille Bühne“ („Präzise Doppel-Kante“), on every page: a white edge outside the card, a black
+/// channel right inside it (the edge stays sharp on a white poster too), a still sheen, a small lift. The look's
+/// options go on working: no glow = no sheen, then its scale, shadow, corners and an accent-coloured edge count.
+/// Nothing blurs, and only the focused card has a shadow, which does not animate.
+struct StageCardStyle: ButtonStyle {
+    var plate = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        StageCardBody(label: configuration.label, pressed: configuration.isPressed, plate: plate)
+    }
+}
+
+private struct StageCardBody<Label: View>: View {
+    let label: Label
+    let pressed: Bool
+    let plate: Bool
+    @Environment(\.isFocused) private var focused
+    @Environment(\.theme) private var theme
+
+    private var scale: CGFloat {
+        if theme.still { return 1 }
+        return (focused ? FocusHeadroom.stageLift(theme.cards.home).scale : 1) * (pressed ? 0.97 : 1)
+    }
+
+    var body: some View {
+        let home = theme.cards.home
+        let shape = StageCardShape(radius: home.focusGlow ? nil : LookMetrics.cornerRadius(home.corners))
+        label
+            .background { if plate { theme.color.row } }
+            .clipShape(shape)
+            .overlay {
+                ZStack {
+                    if focused {
+                        if home.focusGlow {
+                            shape.fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .topLeading, endPoint: .center))
+                        }
+                        if pressed { shape.fill(.black.opacity(0.18)) }
+                        shape.strokeBorder(.black.opacity(0.92), lineWidth: FocusHeadroom.stageChannel)
+                        shape.inset(by: -FocusHeadroom.stageEdge)
+                            .strokeBorder(!home.focusGlow && home.focusBorder == .akzent ? theme.color.accent : .white,
+                                          lineWidth: FocusHeadroom.stageEdge)
+                    } else {
+                        shape.strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .background {
+                if focused, home.focusGlow || home.focusShadow != .keiner {
+                    shape.fill(.black).shadow(color: .black.opacity(0.5), radius: 18, y: 10).transition(.identity)
+                }
+            }
+            .scaleEffect(scale)
+            .animation(theme.motion.focusAnimation, value: focused)
+            .animation(theme.motion.pressAnimation, value: pressed)
     }
 }
 

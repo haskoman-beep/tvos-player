@@ -1061,7 +1061,7 @@ struct StageContinueCard: View, Equatable {
                 let line = StagePage.cardLine(state)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(item.name).font(theme.type.stage(29, .semibold)).lineLimit(1)
-                    if !line.isEmpty { Text(line).font(theme.type.stage(29, .regular)).monospacedDigit().lineLimit(1) }
+                    if !line.isEmpty { Text(line).font(theme.type.stage(29, .regular)).monospacedDigit().lineLimit(1).foregroundStyle(Theme.Stage.secondary) }
                     StageBar(fraction: state?.fraction ?? 0).opacity((state?.fraction ?? 0) > 0 ? 1 : 0).padding(.top, 8)
                 }
                 .foregroundStyle(.white)

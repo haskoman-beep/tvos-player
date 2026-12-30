@@ -190,7 +190,7 @@ private struct CategoryEntryLabel: View {
                 .fill(active ? Theme.accentMark(focused: focused) : AnyShapeStyle(Color.clear))
                 .frame(width: Theme.Layout.accentMarkWidth, height: Theme.Layout.iconTile - Theme.Space.xs)
                 .accessibilityHidden(true)
-            IconTile(symbol: entry.symbol, color: entry.tint)
+            IconTile(symbol: entry.symbol, color: entry.tint, stageSide: Theme.Layout.iconTile)
             Text(entry.title)
                 .textRoleInRow(.rowTitle)
                 .fontWeight(active ? .semibold : .regular)
