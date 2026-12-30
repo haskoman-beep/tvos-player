@@ -43,26 +43,29 @@ private func book(position: Double, updated: Date) -> ProgressBook {
     #expect(!TileMenuAction.restart.removesTile(inContinueRow: true, inWatchlistRow: false))
 }
 
-/// Symbol set „Linie“ (30.12.2026): plain lines without a circle, one meaning per symbol in the whole app.
-@Test func tileMenuSymbolsAreThePlainLineSet() {
+/// Symbol set „SF Einheitliche Linie“ (30.12.2026): one line family, one meaning per symbol in the whole app.
+@Test func tileMenuSymbolsAreTheLineSet() {
     #expect(TileMenuAction.restart.symbol == "backward.end")
-    #expect(TileMenuAction.otherSource.symbol == "square.stack")
-    #expect(TileMenuAction.markWatched.symbol == "checkmark")
-    #expect(TileMenuAction.removeFromContinue.symbol == "xmark")
-    #expect(TileMenuAction.openDetail.symbol == "info")
+    #expect(TileMenuAction.otherSource.symbol == "slider.horizontal.3")
+    #expect(TileMenuAction.markWatched.symbol == "checkmark.circle")
+    #expect(TileMenuAction.removeFromContinue.symbol == "eye.slash")
+    #expect(TileMenuAction.openDetail.symbol == "info.circle")
 }
 
-@Test func actionSymbolsAreDistinctAndWithoutCircle() {
+@Test func actionSymbolsAreDistinctAndOutlined() {
     let all = TileMenuAction.allCases.map(\.symbol)
-        + [ActionSymbol.editRow, ActionSymbol.hide, ActionSymbol.delete, ActionSymbol.trailer, ActionSymbol.more]
+        + [ActionSymbol.editRow, ActionSymbol.hide, ActionSymbol.delete, ActionSymbol.trailer, ActionSymbol.more,
+           ActionSymbol.close, ActionSymbol.seenUpTo, ActionSymbol.episodes, ActionSymbol.seriesSeen(false)]
     #expect(Set(all).count == all.count)
-    #expect(!all.contains { $0.contains(".circle") })
+    #expect(!all.contains { $0.hasSuffix(".fill") })
 }
 
 /// The round buttons of the detail page show their state: outline = not yet, filled = done.
 @Test func toggleSymbolsShowTheirState() {
     #expect(ActionSymbol.watchlist(on: false) == "bookmark")
     #expect(ActionSymbol.watchlist(on: true) == "bookmark.fill")
-    #expect(ActionSymbol.seen(false) == "checkmark")
+    #expect(ActionSymbol.seen(false) == "checkmark.circle")
     #expect(ActionSymbol.seen(true) == "checkmark.circle.fill")
+    #expect(ActionSymbol.seriesSeen(false) == "checkmark.square")
+    #expect(ActionSymbol.seriesSeen(true) == "checkmark.square.fill")
 }

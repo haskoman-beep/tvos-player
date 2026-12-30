@@ -4,6 +4,9 @@
 public enum ControlBarShade {
     public static let top = 0.55
     public static let bottom = 0.85
+    /// „Stille Bühne“: deeper, so its quiet hint line (white at 72 %) keeps 4.5:1 over snow.
+    public static let stageTop = 0.72
+    public static let stageBottom = 0.92
     /// Height of the fade above the content in points.
     public static let fade = 90.0
 }

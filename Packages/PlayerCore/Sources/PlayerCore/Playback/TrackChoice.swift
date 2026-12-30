@@ -192,7 +192,12 @@ public enum TrackChoice {
 
     /// Zeile der Steuerleiste: „Ton Deutsch 5.1 (E-AC-3) · Untertitel Aus · nach unten wischen: ändern“.
     public static func overlayLine(audio: AudioTrackInfo?, subtitle: AudioTrackInfo?) -> String {
-        "Ton \(audioLabel(audio)) · Untertitel \(subtitleLabel(subtitle)) · nach unten wischen: ändern"
+        choiceLine(audio: audio, subtitle: subtitle) + " · nach unten wischen: ändern"
+    }
+
+    /// „Ton Deutsch 5.1 (E-AC-3) · Untertitel Aus“; „Stille Bühne“ puts the gesture beside it as a symbol.
+    public static func choiceLine(audio: AudioTrackInfo?, subtitle: AudioTrackInfo?) -> String {
+        "Ton \(audioLabel(audio)) · Untertitel \(subtitleLabel(subtitle))"
     }
 
     /// Aktive Spuren aus den Listen der Engine (IDs, die fehlen, zählen als keine Spur).

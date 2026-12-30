@@ -218,3 +218,14 @@ private func list(_ s: CatalogSource, _ style: RowStyle) -> HomeRow { HomeRow(co
     #expect(LookTheme.expandsPosters(h, reduceMotion: false))
     #expect(!LookTheme.expandsPosters(h, reduceMotion: true))
 }
+
+/// „Stille Bühne“: the focused card (scale plus white edge) stays inside half the gap to its neighbour, and never
+/// needs more room than the rows already keep for the glow of the same look.
+@Test func stageFocusFitsTheGap() {
+    var home = LookPreset.baseline.home
+    home.focusGlow = true
+    let lift = FocusHeadroom.stageLift(home), old = FocusHeadroom.lift(home)
+    #expect(lift.scale == 1.05)
+    #expect(396 * (lift.scale - 1) / 2 + lift.side < 32 / 2)
+    #expect(lift.scale <= old.scale && lift.reach <= old.reach && lift.side <= old.side)
+}

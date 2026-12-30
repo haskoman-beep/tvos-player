@@ -95,4 +95,17 @@ extension FocusHeadroom {
             && !home.focusGlow
         return noSign ? .weiss : home.focusBorder
     }
+
+    // MARK: „Stille Bühne“
+
+    /// White edge outside a focused card and the black channel inside it („Präzise Doppel-Kante“).
+    public static let stageEdge: CGFloat = 4
+    public static let stageChannel: CGFloat = 3
+    public static let stageScale: CGFloat = 1.05
+
+    /// How a card grows on every page of „Stille Bühne“. Smaller than `lift(_:)` of the same look, so rows keep
+    /// their gaps and paddings. Without glow the look's own scale still counts.
+    public static func stageLift(_ home: LookHome) -> CardLift {
+        CardLift(scale: home.focusGlow ? stageScale : LookMetrics.focusScale(home.focusScale), reach: stageEdge, side: stageEdge)
+    }
 }
