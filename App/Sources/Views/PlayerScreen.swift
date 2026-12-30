@@ -357,7 +357,8 @@ struct PlayerControls<E: PlaybackEngine>: View {
     @State var blackCover = false
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    var body: some View {
+    // Three parts (layers, keys, the rest): Xcode 26.3 cannot type-check them as one expression.
+    private var layers: some View {
         ZStack(alignment: .bottom) {
             Color.black.ignoresSafeArea()
             videoLayer   // Task 5.4: own property (type-checker load of this body)
@@ -397,6 +398,11 @@ struct PlayerControls<E: PlaybackEngine>: View {
                                      noPicture: !engine.loadActivity.hasFirstFrame || restorePending))   // Wave P-b
             if blackCover { Color.black.ignoresSafeArea() }
         }
+    }
+
+    /// Focus of the play surface and the remote's keys.
+    private var surface: some View {
+        layers
         // Steht der Überspringen-Knopf oder die Up-next-Karte (Knöpfe, Entscheidung 26.11.), bekommt sie den Fokus;
         // Befehle unten erreichen die Fläche weiterhin.
         .focusable(!skip.holdsFocus && !upNextHoldsFocus && !quickActive)
@@ -480,6 +486,10 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 leaveWithModeSwitch()   // Abdeckung, Moduswechsel abwarten, dann schließen (PlayerExit.swift)
             }
         }
+    }
+
+    var body: some View {
+        surface
         .onReceive(timer) { _ in
             tick &+= 1
             // Gesunde Spielzeit für die Fehlerleiter zählt stabilityTick (nur ohne Puffern, Position läuft; W-A-9).
