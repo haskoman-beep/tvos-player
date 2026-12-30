@@ -35,7 +35,14 @@ struct PlayerLoadingSteps<E: PlaybackEngine>: View {
 
     var body: some View {
         let line = StartupSteps.line(engine.startupStatus, dynamicRange: engine.sourceVideoFormatName)
-        if let line, engine.isLoading || engine.startupStatus?.awaitingDisplaySwitch == true {
+        if theme.stage {
+            let starts = line != nil && (engine.isLoading || engine.startupStatus?.awaitingDisplaySwitch == true)
+            if starts || engine.isLoading {
+                StageLoadingCard(text: starts ? line?.text : nil, percent: starts ? line?.percent : nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onChange(of: line, initial: true) { _, l in log(starts ? l : nil) }
+            }
+        } else if let line, engine.isLoading || engine.startupStatus?.awaitingDisplaySwitch == true {
             VStack(spacing: 28) {
                 ProgressView().scaleEffect(2)
                 HStack(spacing: 14) {
@@ -51,9 +58,13 @@ struct PlayerLoadingSteps<E: PlaybackEngine>: View {
             .overlayCard()   // Task 5.4
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(theme.motion.gated(.easeInOut(duration: 0.2)), value: line)
-            .onChange(of: line, initial: true) { _, l in RemoteLog.info("player", "Start: \(l.text)\(l.percent.map { " \($0) %" } ?? "")") }
+            .onChange(of: line, initial: true) { _, l in log(l) }
         } else if engine.isLoading {
             ProgressView().scaleEffect(2)
         }
+    }
+
+    private func log(_ l: StartupStepLine?) {
+        if let l { RemoteLog.info("player", "Start: \(l.text)\(l.percent.map { " \($0) %" } ?? "")") }
     }
 }

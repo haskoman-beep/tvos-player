@@ -64,6 +64,9 @@ extension AppModel {
 /// Status je Addon in der Quellenliste: lädt / n Quellen / Fehler / Zeitüberschreitung; ohne Netz ein Hinweis.
 struct AddonSearchStatusLine: View {
     let id: String
+    /// „Stille Bühne“: no row plate, and the place of the line on screen (the loading rows stand below it). Applied inside
+    /// the condition of `body`: around it, the list would keep an empty row.
+    var onFrame: ((CGRect) -> Void)? = nil
     @ObservedObject private var search = StreamSearchStatus.shared
     @ObservedObject private var stability = PlaybackStability.shared
 
@@ -72,6 +75,17 @@ struct AddonSearchStatusLine: View {
         // Nichts zu zeigen (z. B. Cache-Treffer ohne gemerkten Status, online): keine leere Zeile in der Liste.
         // One addon that answered: the head line names it („10 Quellen · Name · 0,4 s“).
         if (!statuses.isEmpty && search.progress[id]?.onlyAddon == nil) || !stability.isOnline {
+            if let onFrame {
+                lines(statuses)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame($0) }
+                    .listRowBackground(Color.clear)
+            } else {
+                lines(statuses)
+            }
+        }
+    }
+
+    private func lines(_ statuses: [AddonSearchStatus]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if !stability.isOnline {
                 Label("Keine Netzverbindung", systemImage: "wifi.slash").foregroundStyle(.orange)
@@ -87,7 +101,6 @@ struct AddonSearchStatusLine: View {
             }
         }
         .font(.caption)
-        }
     }
 
     private func symbol(_ s: AddonSearchState) -> String {

@@ -1162,11 +1162,16 @@ struct FolderTile: View {
 struct TilePlaceholder: View {
     let kind: TileKind
     @Environment(\.cardScale) private var scale
+    @Environment(\.theme) private var theme
 
     var body: some View {
         let size = Theme.Tile.size(kind, scale)
         return VStack(spacing: 0) {
-            Theme.Tile.placeholder.frame(width: size.width, height: size.height)
+            Group {
+                // The card draws corners and edge.
+                if theme.stage { StageBreath(still: theme.still) } else { Theme.Tile.placeholder }
+            }
+            .frame(width: size.width, height: size.height)
             if kind == .poster { PosterBadgeBand(width: size.width) }
         }
         .accessibilityHidden(true)

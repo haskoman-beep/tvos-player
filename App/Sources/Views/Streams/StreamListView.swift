@@ -75,6 +75,24 @@ struct StreamListView: View {
     /// Shown over the player when a similar source stands in for the usual one.
     @State private var startNote: (id: String, text: String)?
 
+    /// Places (on screen) of the lines above the rows while loading; the skeleton rows stand below them.
+    @State private var loadingLines: [String: CGRect] = [:]
+
+    /// „Stille Bühne“: rows in outline while no source is there. They lie over the list, so they can fade out while the
+    /// real rows arrive, and the focus never sees them.
+    private var skeleton: some View {
+        GeometryReader { g in
+            if loading, streams.isEmpty, let line = loadingLines["laden"], let bottom = loadingLines.values.map(\.maxY).max() {
+                let page = g.frame(in: .global)
+                StageSourceSkeleton().frame(width: line.width)
+                    .offset(x: line.minX - page.minX, y: bottom - page.minY + Theme.Space.l)
+                    .transition(.opacity)
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(theme.motion.gated(.easeOut(duration: 0.2)), value: loading && streams.isEmpty)
+    }
+
     var body: some View {
         // Welle E-b: Addon-Name nur, wenn die Liste mehrere Addons mischt (sonst steht er schon im Text des Addons).
         let showAddon = Set(streams.map(\.addon)).count > 1
@@ -86,9 +104,18 @@ struct StreamListView: View {
             List {
                 Section {
                     // N6: solange keine Zeile da ist, ist die Ladezeile das (unsichtbare) Fokusziel.
-                    if loading { ProgressView("Quellen werden geladen …").quietFocusTarget(streams.isEmpty) }
+                    if loading {
+                        if theme.stage {
+                            Text("Quellen werden geladen …").textRole(.rowDetail).foregroundStyle(Theme.Stage.secondary)
+                                .quietFocusTarget(streams.isEmpty)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { loadingLines["laden"] = $0 }
+                                .listRowBackground(Color.clear)
+                        } else {
+                            ProgressView("Quellen werden geladen …").quietFocusTarget(streams.isEmpty)
+                        }
+                    }
                     if refreshingPartial { ProgressView("Fehlende Quellen werden nachgeladen …") }
-                    AddonSearchStatusLine(id: (current ?? request).id)
+                    AddonSearchStatusLine(id: (current ?? request).id, onFrame: theme.stage ? { loadingLines["addons"] = $0 } : nil)
                     if !loading && streams.isEmpty {
                         Text(model.profile.addons.isEmpty ? "Kein Addon installiert (Einstellungen → Addons)." : "Keine abspielbaren Quellen.")
                         FocusAnchor(kind: .back)   // N6: sonst nichts fokussierbar, Menu schlösse die App
@@ -172,6 +199,7 @@ struct StreamListView: View {
             }
         }
         .listStyle(.grouped)
+        .overlay(alignment: .topLeading) { if theme.stage { skeleton } }
         // Title and rows start on the line of the other pages; chips and lifted rows may draw into the margin.
         .scrollClipDisabled()
         .padding(.horizontal, Theme.Layout.sourceListInset)
