@@ -625,6 +625,13 @@ struct DetailView: View {
         return next
     }
 
+    /// The next episode still to come, once every aired one is seen (or none has aired yet).
+    private var nextAir: NextAir? {
+        guard isSeries, let imdb, let videos = meta?.videos else { return nil }
+        if let v = nextEpisode, !isWatched(v, imdb) { return nil }
+        return NextAir.of(videos)
+    }
+
     private func isWatched(_ v: MetaVideo, _ imdb: String) -> Bool {
         model.progress.isEpisodeWatched(series: imdb, season: v.season ?? 1, episode: v.episode ?? 0, released: v.released)
     }
@@ -706,6 +713,13 @@ struct DetailView: View {
             DetailBadges(ratings: model.ratingBadges(imdbRating: meta?.imdbRating, mdblist: ratings), tech: techBadges,
                          ratingStyle: DetailLook.ratingStyle(theme.detail.ratingStyle, layout: spec.variant),
                          centred: centred, expectsRatingTiles: !(model.profile.apiKeys["mdblist"] ?? "").isEmpty)
+            if let air = nextAir {
+                VStack(alignment: centred ? .center : .leading, spacing: 4) {
+                    Text(air.line).textRole(.rowTitle)
+                    Text(air.episode).textRole(.rowDetail).lineLimit(1)
+                }
+                .frame(maxWidth: width, alignment: centred ? .center : .leading)
+            }
             // Review M3: same width cap as the description, so the poster does not change its line breaks.
             if let t = extra?.tagline {
                 Text(t).italic().textRole(.rowDetail)
@@ -1260,7 +1274,12 @@ struct DetailView: View {
                                  endTime(at: clock.date)], strong: true)
             }
             badges
-            if let next, let imdb {
+            if let air = nextAir {
+                // Everything aired is seen: the date stands where the next episode would.
+                Text(air.line).font(theme.type.stage(34, .semibold)).lineLimit(1).frame(maxWidth: width, alignment: .leading)
+                Text(air.episode).font(theme.type.stage(29, .regular)).lineLimit(1).frame(maxWidth: width, alignment: .leading)
+                if !overview.isEmpty { stageText(overview, lines: 2, width: width) }
+            } else if let next, let imdb {
                 let data = episodeData(next, imdb: imdb)
                 Text("S\(next.season ?? 1) F\(data.number) · \(data.title)").font(theme.type.stage(34, .semibold)).lineLimit(1)
                     .frame(maxWidth: width, alignment: .leading)
