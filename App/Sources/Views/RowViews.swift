@@ -656,12 +656,13 @@ struct HomeRowView: View {
         let routes = displayed.map { table[$0.id] ?? .detail($0) }
         guard let i = routes.firstIndex(of: r), let n = TileMenuAction.neighbour(removing: i, count: routes.count) else { return }
         let target = routes[n]
-        // Closing the menu hands focus back to the card: retry up to 3 times, 100 ms apart, until it lands.
+        // Closing the menu hands focus back to the leaving card, on tvOS 26 also after the neighbour had it, and then
+        // nothing is focused: watch for a second. Any other card of the row means the user moved on.
         Task { @MainActor in
-            for _ in 0..<3 {
+            for _ in 0..<10 {
                 try? await Task.sleep(for: .milliseconds(100))
-                if focusBox.card == target { return }
-                focusCard(target)
+                if let now = focusBox.card, now != r, now != target { return }
+                if focusBox.card != target { focusCard(target) }
             }
         }
     }
