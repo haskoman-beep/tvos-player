@@ -35,6 +35,10 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   stands out on a white poster too. In the player the hints are a plain line with symbols, the marked parts of the
   timeline are muted, and „Intro überspringen“ (skip intro) looks like every other button. Quality badges and ratings
   look the same in both page looks.
+- „Stille Bühne“, part two: a season's chip shows a tick once the season is watched and a short bar while it is begun.
+  While scrubbing, a white flag above the timeline names the target time and its chapter. Below the timeline are round
+  buttons for audio, subtitles, chapters and the sleep timer: down enters them, down once more opens the panel as
+  before, up or Back returns to the picture. In the source list „Sofort bereit“ is a small dot with text.
 - One line family for the symbols of buttons and menus in both page looks, filled only when a state is on.
 - Settings: „Einstellung suchen“ (find a setting) above the categories. It finds rows by title and by other words
   („Receiver“, „OLED“), forgives a typo, shows where the row is, and opens its page with the focus on the row.
