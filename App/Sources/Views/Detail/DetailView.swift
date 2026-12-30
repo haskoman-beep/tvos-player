@@ -109,6 +109,8 @@ struct DetailView: View {
     @State private var headEpisode: String?
     /// Stage: top of the scroll area on screen (tab bar or sidebar).
     @State private var scrollAreaTop: CGFloat = 157
+    /// Whole text of one episode (long press on it).
+    @State private var episodeText: EpisodeText?
     /// This page in the frame meter.
     @State private var meterID = UUID()
 
@@ -278,6 +280,7 @@ struct DetailView: View {
             if let line = timeline?.takeLine(force: true) { RemoteLog.info("detail", line) }
         }
         .sheet(isPresented: $showFullText) { FullTextSheet(title: item.name, text: overview) }
+        .sheet(item: $episodeText) { e in FullTextSheet(title: e.title, text: e.text) }
         .fullScreenCover(item: $trailer) { t in
             PlayerScreen(url: t.stream.url,
                          request: PlayRequest(type: item.type, id: "trailer:\(t.key)", title: "Trailer · \(item.name)", item: item),
@@ -977,7 +980,9 @@ struct DetailView: View {
     /// One episode: opens its source list; the first episode of a season carries `.play` (entry focus).
     private func episodeButton<L: View>(_ v: MetaVideo, imdb: String, isFirst: Bool,
                                         @ViewBuilder label: @escaping (EpisodeLabelData) -> L) -> some View {
-        Button { openEpisode(v, imdb: imdb) } label: { label(episodeData(v, imdb: imdb)) }
+        let data = episodeData(v, imdb: imdb)
+        return Button { openEpisode(v, imdb: imdb) } label: { label(data) }
+            .modifier(EpisodeTextMenu(data: data, season: v.season ?? season) { episodeText = $0 })
             .focused($focus, equals: isFirst && !stage ? .play : .episode(v.id))
             .id(v.id)
     }
@@ -1426,6 +1431,7 @@ struct DetailView: View {
                                     .focused($focus, equals: .episode(v.id))
                                     .accessibilityLabel(data.heading)
                                     .accessibilityValue(data.watched ? "Gesehen" : "")
+                                    .modifier(EpisodeTextMenu(data: data, season: v.season ?? season) { episodeText = $0 })
                                 StageEpisodeCaption(title: data.heading, detail: [v.runtime, v.released.map(ISODate.germanDay)],
                                                     lowered: focus == .episode(v.id))
                             }

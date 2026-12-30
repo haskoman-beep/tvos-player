@@ -133,3 +133,29 @@ struct EpisodeListLabel: View {
         }
     }
 }
+
+/// Whole text of one episode, for the sheet.
+struct EpisodeText: Identifiable {
+    let title: String
+    let text: String
+    var id: String { title }
+}
+
+/// Long press on an episode: read its whole description (the card cuts it after two lines). No menu without a text.
+struct EpisodeTextMenu: ViewModifier {
+    let data: EpisodeLabelData
+    let season: Int
+    let show: (EpisodeText) -> Void
+
+    func body(content: Content) -> some View {
+        if let text = data.overview, !text.isEmpty {
+            content.contextMenu {
+                Button { show(EpisodeText(title: "S\(season) F\(data.number) · \(data.title)", text: text)) } label: {
+                    Label("Beschreibung lesen", systemImage: "text.alignleft")
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
