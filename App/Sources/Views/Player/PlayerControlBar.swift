@@ -3,9 +3,10 @@ import PlayerCore
 
 /// Task 5.4 (`player.controlBar`): the control bar over the video in three layouts.
 /// - `minimal`: only timeline and times, 80 from the left/right screen edge, 60 from the bottom.
-/// - `standard`: gradient from the bottom (420 high, black 85 % → 0), title, badges and the way into the panels above
+/// - `standard`: title, badges and the way into the panels above
 ///   the timeline.
 /// - `ausfuehrlich`: `standard` plus chapter marks on the timeline and the gesture help line.
+/// Every layout has a low shade behind its content (`ControlBarShade`).
 /// The bar has no focusable element: every remote key keeps reaching the play surface (gestures of Build 198).
 struct PlayerControlBar: View {
     struct Content {
@@ -30,11 +31,10 @@ struct PlayerControlBar: View {
 
     let mode: LookControlBar
     let content: Content
-    /// Height of the bar's content from the screen bottom (for the subtitle inset; the gradient does not count).
+    /// Height of the bar's content from the screen bottom (for the subtitle inset; the shade's fade does not count).
     var onHeight: (CGFloat) -> Void = { _ in }
     @Environment(\.theme) private var theme
 
-    static let gradientHeight: CGFloat = 420
     static let edgeH: CGFloat = 80
     static let edgeBottom: CGFloat = 60
 
@@ -45,11 +45,15 @@ struct PlayerControlBar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
             .background(alignment: .bottom) {
-                if mode != .minimal {
-                    LinearGradient(colors: [.black.opacity(0.85), .clear], startPoint: .bottom, endPoint: .top)
-                        .frame(height: Self.gradientHeight)
-                        .allowsHitTesting(false)
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black.opacity(ControlBarShade.top)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: ControlBarShade.fade)
+                    LinearGradient(colors: [.black.opacity(ControlBarShade.top), .black.opacity(ControlBarShade.bottom)],
+                                   startPoint: .top, endPoint: .bottom)
                 }
+                .padding(.top, -ControlBarShade.fade)
+                .padding(.bottom, -Self.edgeBottom)   // the bar can end at the safe area: no bright strip below
+                .allowsHitTesting(false)
             }
             .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
     }
