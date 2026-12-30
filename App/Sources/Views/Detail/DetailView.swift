@@ -1487,11 +1487,13 @@ struct DetailView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: StageMetrics.capsuleGap) {
                     if StagePage.seasonsAsMenu(seasons.count) {
-                        seasonMenu
+                        seasonMenu(imdb)
                     } else {
                         ForEach(seasons, id: \.self) { s in
-                            Button("Staffel \(s)") { season = s }
+                            let state = seasonProgress(s, imdb)
+                            Button { season = s } label: { SeasonChipLabel(title: "Staffel \(s)", progress: state.progress) }
                                 .buttonStyle(StageTabStyle(selected: s == season))
+                                .accessibilityLabel(["Staffel \(s)", state.text].compactMap { $0 }.joined(separator: ", "))
                                 .focused($focus, equals: .season(s))
                                 .accessibilityAddTraits(s == season ? .isSelected : [])
                                 .hiddenOutsideRow()
@@ -1545,16 +1547,18 @@ struct DetailView: View {
     }
 
     /// Many seasons: one button with the chosen season, its menu lists all. Focus value `.season(0)`.
-    private var seasonMenu: some View {
+    private func seasonMenu(_ imdb: String) -> some View {
         Menu {
             Picker("Staffel", selection: $season) {
-                ForEach(seasons, id: \.self) { Text("Staffel \($0)").tag($0) }
+                ForEach(seasons, id: \.self) { s in
+                    Text(["Staffel \(s)", seasonProgress(s, imdb).text].compactMap { $0 }.joined(separator: " · ")).tag(s)
+                }
             }
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
             HStack(spacing: 12) {
-                Text("Staffel \(season)")
+                SeasonChipLabel(title: "Staffel \(season)", progress: seasonProgress(season, imdb).progress)
                 Image(systemName: "chevron.down").imageScale(.small)
             }
         }
@@ -1562,6 +1566,15 @@ struct DetailView: View {
         .buttonStyle(StageTabStyle(selected: true))
         .accessibilityLabel("Staffel \(season), Staffel wählen")
         .focused($focus, equals: .season(0))
+    }
+
+    /// How far a season is watched: its chip, and the words for VoiceOver and the menu.
+    private func seasonProgress(_ s: Int, _ imdb: String) -> (progress: SeasonProgress, text: String?) {
+        let parts = seasonEpisodes(s).map { v in
+            isWatched(v, imdb) ? 1 : min(0.99, episodeData(v, imdb: imdb).progress ?? 0)
+        }
+        let p = SeasonProgress(parts)
+        return (p, p.text(seen: parts.filter { $0 >= 1 }.count, of: parts.count))
     }
 
     private func rowEntry(_ eps: [MetaVideo]) -> Focus? {

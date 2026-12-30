@@ -254,8 +254,8 @@ enum Theme {
             case .control: Color(red: 0.145, green: 0.152, blue: 0.172)    // #25272C
             case .round: Color(red: 0.133, green: 0.141, blue: 0.165)      // #22242A
             case .mark: Color(red: 0.063, green: 0.071, blue: 0.090)   // #101217
-            case .tab: Color(red: 0.122, green: 0.129, blue: 0.153)        // #1F2127
-            case .tabChosen: Color(red: 0.220, green: 0.239, blue: 0.278)  // #383D47
+            case .tab: Color(red: 0.110, green: 0.118, blue: 0.145)        // #1C1E25
+            case .tabChosen: Color(red: 0.200, green: 0.220, blue: 0.259)  // #333842
             case .bar, .row: Color(red: 0.094, green: 0.102, blue: 0.125)  // #181A20
             case .overlay: Color(red: 0.072, green: 0.082, blue: 0.105)    // #12151B
             case .caption: Color(red: 0.07, green: 0.08, blue: 0.10)
@@ -267,7 +267,8 @@ enum Theme {
             switch self {
             case .control, .round, .mark, .bar, .row: 0.92
             case .tab: 0.86
-            case .tabChosen, .overlay: 0.95
+            case .tabChosen: 0.94
+            case .overlay: 0.95
             case .caption: 0.90
             case .disabled: 0.65
             }

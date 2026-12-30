@@ -10,12 +10,15 @@ enum StageButtonKind {
     case circle
     /// Capsule beside the main button, as high as it.
     case tall
+    /// Small round button below the player's timeline.
+    case mini
     /// The other buttons of the app.
     case capsule
 }
 
 enum StageMetrics {
     static let height: CGFloat = 84
+    static let mini: CGFloat = 52
     static let mainWidth: CGFloat = 340
     static let gap: CGFloat = 24
     /// Between two choices of `StageTabStyle` in „Klassisch“ (text to text; the focus capsule takes 24 on each side).
@@ -57,13 +60,16 @@ struct StageSurface<Label: View>: View {
     var text: Color? = nil
     @ViewBuilder let label: Label
     @Environment(\.isFocused) private var focused
-    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.theme) private var theme
+
+    /// The small row takes no focus while the picture has it (`disabled`); that is no disabled look.
+    private var enabled: Bool { isEnabled || kind == .mini }
 
     private var scale: CGFloat {
         if theme.still { return 1 }
         if pressed { return Theme.Stage.pressedScale }
-        return focused ? (kind == .circle ? 1.08 : 1.045) : 1
+        return focused ? (kind == .circle || kind == .mini ? 1.08 : 1.045) : 1
     }
 
     private var foreground: Color {
@@ -91,6 +97,9 @@ struct StageSurface<Label: View>: View {
         case .circle:
             label.font(theme.type.stage(34, active ? .semibold : .medium)).labelStyle(.iconOnly)
                 .frame(width: StageMetrics.height, height: StageMetrics.height)
+        case .mini:
+            label.font(theme.type.stage(24, active ? .semibold : .medium)).labelStyle(.iconOnly)
+                .frame(width: StageMetrics.mini, height: StageMetrics.mini)
         case .tall:
             label.font(theme.type.stage(30, .semibold)).lineLimit(1).padding(.horizontal, 32)
                 .frame(minHeight: StageMetrics.height)
@@ -111,7 +120,7 @@ struct StageSurface<Label: View>: View {
                     shape.strokeBorder(focused ? Theme.Stage.ink : .white.opacity(0.9), lineWidth: 2.5)
                         .padding(focused ? 5 : 0)
                 } else if chosen, !focused {
-                    shape.strokeBorder(.white.opacity(0.72), lineWidth: 1.8)
+                    shape.strokeBorder(.white.opacity(0.65), lineWidth: 1.5)
                 }
             }
     }
@@ -186,8 +195,8 @@ struct StageTabStyle: ButtonStyle {
                 // Reaches past the line, which keeps its height (the episodes below keep their place).
                 .background {
                     StagePlate(shape: Capsule(), rest: theme.plate(selected ? .tabChosen : .tab), focused: focused,
-                               edge: !selected, edgeTop: 0.18, edgeBottom: 0.18)
-                        .overlay { if selected, !focused { Capsule().strokeBorder(.white.opacity(0.72), lineWidth: 1.8) } }
+                               edge: !selected, edgeTop: 0.16, edgeBottom: 0.16)
+                        .overlay { if selected, !focused { Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 1.5) } }
                         .padding(.vertical, -5)
                 }
                 .scaleEffect(focused && !theme.still ? 1.05 : 1)
@@ -204,6 +213,38 @@ struct StageTabStyle: ButtonStyle {
                 // The capsule reaches past the text, the text keeps its place.
                 .background { Capsule().fill(Color.white).padding(.horizontal, -24).padding(.vertical, -4).opacity(focused ? 1 : 0) }
                 .animation(theme.motion.gated(.easeOut(duration: 0.12)), value: focused)
+        }
+    }
+}
+
+/// Label of a season chip: a tick before the name of a finished season, a short bar of fixed width below a begun one.
+/// The bar lies in the padding of the capsule, so every chip has the same height.
+struct SeasonChipLabel: View {
+    let title: String
+    let progress: SeasonProgress
+    @Environment(\.isFocused) private var focused
+    @Environment(\.theme) private var theme
+
+    static let bar = CGSize(width: 92, height: 3.5)
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if progress == .complete {
+                Image(systemName: ActionSymbol.seen(true)).font(theme.type.stage(22, .semibold)).accessibilityHidden(true)
+            }
+            Text(title)
+        }
+        .overlay(alignment: .bottom) {
+            if case .started(let share) = progress {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(focused ? Color.black.opacity(0.22) : Color.white.opacity(0.28))
+                    Capsule().fill(focused ? Theme.Stage.ink : .white)
+                        .frame(width: max(Self.bar.height * 2, Self.bar.width * CGFloat(share)))
+                }
+                .frame(width: Self.bar.width, height: Self.bar.height)
+                .offset(y: 6)
+                .accessibilityHidden(true)
+            }
         }
     }
 }
