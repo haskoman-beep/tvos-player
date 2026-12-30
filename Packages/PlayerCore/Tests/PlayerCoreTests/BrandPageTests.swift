@@ -94,7 +94,8 @@ private func noSearch(_ key: String) -> CompanySearchCache.Lookup? { nil }
     guard case .tmdbDiscover(let uf) = us.kind else { Issue.record("not discover"); return }
     #expect(uf["watch_region"] == "US" && uf["with_watch_providers"] == "8" && us.id != m.id)
     #expect(g.regionFallback[s.id]?.mediaType == .series)
-    #expect(g.header.tile == "https://example.invalid/t.jpg" && g.header.logo == nil && g.header.tmdbLogo == nil)
+    #expect(g.header.tile == "https://example.invalid/t.jpg" && g.header.logo == nil)
+    #expect(g.header.tmdbLogos == [StudioLogo(name: "Netflix", logo: nil, id: 213, kind: .network)])
     #expect(BrandPage.openLine(g, title: "Netflix", filter: g.initial)
             == "Dienst: Netflix geöffnet, Quelle tmdb-provider, Filter Filme (Filme/Serien)")
     #expect(BrandPage.warmSources(g).map(\.id) == ["brand.provider.8.movies", "brand.provider.8.series"])
@@ -113,17 +114,17 @@ private func noSearch(_ key: String) -> CompanySearchCache.Lookup? { nil }
     #expect(g.label == "Studio" && g.origin == .tmdbCompany && g.initial == .movies && g.regionFallback.isEmpty)
     guard case .tmdbDiscover(let f)? = g.sources.series?.kind else { Issue.record("no series"); return }
     #expect(f["with_companies"] == "3")
-    #expect(g.header.tmdbLogo == StudioLogo(name: "Pixar", logo: nil, id: 3, kind: .company))
+    #expect(g.header.tmdbLogos == [StudioLogo(name: "Pixar", logo: nil, id: 3, kind: .company)])
     let h = try #require(grid(BrandPage.resolve(hbo, collection: lookup([col]), searched: noSearch)))
     #expect(h.origin == .tmdbNetwork && h.initial == .series && h.sources.available == [.series])
     guard case .tmdbDiscover(let nf)? = h.sources.series?.kind else { Issue.record("no series"); return }
     #expect(nf["with_networks"] == "49")
-    #expect(h.header.tmdbLogo?.kind == .network && h.header.tile == nil)
+    #expect(h.header.tmdbLogos.map(\.kind) == [.network] && h.header.tile == nil)
     // A logo of the folder wins over the TMDB lookup.
     var withLogo = pixar; withLogo.logo = "https://example.invalid/l.png"
     let col2 = MediaCollection(id: "kit.f.studios", title: "Studios", folders: [withLogo])
     let g2 = try #require(grid(BrandPage.resolve(withLogo, collection: lookup([col2]), searched: noSearch)))
-    #expect(g2.header.logo == "https://example.invalid/l.png" && g2.header.tmdbLogo == nil)
+    #expect(g2.header.logo == "https://example.invalid/l.png" && g2.header.tmdbLogos.isEmpty)
 }
 
 @Test func unknownStudioSearchesThenFallsBackToAddonGrid() throws {
@@ -265,4 +266,25 @@ private func noSearch(_ key: String) -> CompanySearchCache.Lookup? { nil }
 
 private extension CompanySearchCache.Lookup {
     var foundID: Int? { if case .found(let s) = self { return s.id }; return nil }
+}
+
+/// Every service page shows its logo like the studios (30.12.2026): the logo comes from the TMDB network of the service.
+@Test func everyServiceHasALogoNetwork() {
+    #expect(BrandPage.providers.filter { $0.logoNetworks.isEmpty }.map(\.name) == [])
+    let all = BrandPage.providers.flatMap(\.logoNetworks)
+    #expect(Set(all).count == all.count)
+}
+
+@Test func packageServicesLookUpTheirLogoByProviderID() throws {
+    for folder in ReadyPackages.streamingDE.folders {
+        let g = try #require(grid(BrandPage.resolve(folder, collection: { _ in nil }, searched: noSearch)))
+        #expect(!g.header.tmdbLogos.isEmpty, "\(folder.title)")
+        if folder.title == "Disney+" { #expect(g.header.tmdbLogos.map(\.id) == [2739]) }
+    }
+}
+
+/// WOW and Sky share the lists, not the logo.
+@Test func skyAndWowKeepTheirOwnLogo() {
+    let sky = BrandPage.entry(normalizedName: "sky", row: .streaming), wow = BrandPage.entry(normalizedName: "wow", row: .streaming)
+    #expect(sky?.ids == wow?.ids && sky?.logoNetworks == [5136] && wow?.logoNetworks == [9569])
 }

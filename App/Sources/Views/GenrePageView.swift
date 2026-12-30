@@ -77,6 +77,8 @@ struct GenrePageView: View {
     let openedAt: Date
     /// Build 8: TMDB logo of a table studio / network (looked up once, cached on disk), tile picture that failed.
     @State private var brandLogo: String?
+    /// The lookup is over (with or without a logo); until then the header keeps the room free instead of flashing the tile.
+    @State private var brandLogoAsked = false
     @State private var headerTileFailed: String?
     /// Build 8: region US lists that replaced an empty region DE list (by the DE source ID).
     @State private var regionSwap: [String: CatalogSource] = [:]
@@ -169,27 +171,32 @@ struct GenrePageView: View {
     /// Build 8: the logo of the header: studio plate, folder logo, else the TMDB logo once looked up.
     private var headerLogo: String? { StudioPage.headerLogo(folder) ?? brand?.header.logo ?? brandLogo }
 
-    /// The title; the studio page shows the studio logo (white shape, as the detail plates), the name if it fails.
-    /// Build 8: a studio / streaming tile without a logo shows its tile picture beside the name.
+    /// Studio and service pages show only the logo (white shape, as the detail plates). Without one the tile picture,
+    /// which carries the logo of the service, and only then the name.
     @ViewBuilder private var header: some View {
         Group {
             if let logo = headerLogo, headerLogoFailed != logo {
                 logoHeader(logo)
+            } else if let logos = brand?.header.tmdbLogos, !logos.isEmpty, !brandLogoAsked {
+                Color.clear.frame(width: Self.tileHeaderWidth, height: Self.tileHeaderHeight)
+                    .accessibilityElement().accessibilityLabel(folder.title).accessibilityAddTraits(.isHeader)
             } else if let tile = brand?.header.tile, headerTileFailed != tile {
-                HStack(spacing: Theme.Space.m) {
-                    RemoteImage(url: tile, maxPixels: 640, onFailure: { headerTileFailed = $0 })
-                        .frame(width: Self.tileHeaderWidth, height: Self.tileHeaderHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
-                        .accessibilityHidden(true)
-                    Text(folder.title).textRole(.display).accessibilityAddTraits(.isHeader)
-                }
+                RemoteImage(url: tile, maxPixels: 640, onFailure: { headerTileFailed = $0 })
+                    .frame(width: Self.tileHeaderWidth, height: Self.tileHeaderHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+                    .accessibilityElement().accessibilityLabel(folder.title).accessibilityAddTraits(.isHeader)
             } else {
                 Text(folder.title).textRole(.display).accessibilityAddTraits(.isHeader)
             }
         }
-        .task(id: brand?.header.tmdbLogo) {
-            guard let studio = brand?.header.tmdbLogo, brandLogo == nil else { return }
-            brandLogo = await CompanySearchStore.shared.logo(studio, tmdb: model.tmdb)
+        .task(id: brand?.header.tmdbLogos) {
+            guard let logos = brand?.header.tmdbLogos, !logos.isEmpty, !brandLogoAsked else { return }
+            for l in logos where brandLogo == nil {
+                brandLogo = await CompanySearchStore.shared.logo(l, tmdb: model.tmdb)
+            }
+            guard !Task.isCancelled else { return }
+            brandLogoAsked = true
+            RemoteLog.info("genre", "\(logLabel): \(folder.title) Logo " + (brandLogo == nil ? "nicht gefunden" : "von TMDB"))
         }
     }
 

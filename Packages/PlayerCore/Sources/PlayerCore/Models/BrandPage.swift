@@ -37,23 +37,30 @@ public enum BrandPage {
         public let names: [String]
         /// The page opens on Serien (services that are mostly series).
         public let seriesFirst: Bool
+        /// Services: TMDB networks of the same name, whose logo is the lettering of the service (a watch provider only
+        /// has a square app icon). Asked in this order until one has a logo.
+        public let logoNetworks: [Int]
 
-        init(_ name: String, _ kind: Kind, _ ids: String, _ aliases: [String] = [], seriesFirst: Bool = false) {
-            self.name = name; self.kind = kind; self.ids = ids; self.seriesFirst = seriesFirst
+        init(_ name: String, _ kind: Kind, _ ids: String, _ aliases: [String] = [], seriesFirst: Bool = false, logo: [Int] = []) {
+            self.name = name; self.kind = kind; self.ids = ids; self.seriesFirst = seriesFirst; logoNetworks = logo
             var n = [ReadyPackages.normalizedArtName(name)]
             for a in aliases.map(ReadyPackages.normalizedArtName) where !n.contains(a) { n.append(a) }
             names = n
         }
 
-        /// First ID (logo lookup).
-        public var firstID: Int? { ids.split(separator: "|").first.flatMap { Int($0) } }
+        /// Where TMDB may have the logo.
+        var tmdbLogos: [StudioLogo] {
+            let own = ids.split(separator: "|").first.flatMap { Int($0) }.map { [$0] } ?? []
+            return (kind == .provider ? logoNetworks : own)
+                .map { StudioLogo(name: name, logo: nil, id: $0, kind: kind == .company ? .company : .network) }
+        }
     }
 
-    /// Header of the page: the logo as a white shape (folder logo, TMDB logo), else the tile picture with the name,
-    /// else the name. `tmdbLogo`: a company / network whose TMDB logo the app looks up when `logo` is nil.
+    /// Header of the page: the logo as a white shape (folder logo, TMDB logo), else the tile picture,
+    /// else the name. `tmdbLogos`: companies / networks whose TMDB logo the app looks up when `logo` is nil.
     public struct Header: Sendable, Equatable {
         public var logo: String?
-        public var tmdbLogo: StudioLogo?
+        public var tmdbLogos: [StudioLogo] = []
         public var tile: String?
     }
 
@@ -88,26 +95,28 @@ public enum BrandPage {
 
     /// TMDB watch provider IDs. Marked „unsure“: from memory of the TMDB provider list, not checked against the API
     /// here; a wrong ID shows another service or (DE and US empty) „Keine Titel gefunden.“.
+    /// `logo`: checked by name against TMDB's export of all networks (`tv_network_ids`, 29.12.2026).
     public static let providers: [Entry] = [
-        Entry("Netflix", .provider, "8", ["netflixred", "netflixdark", "netflixwhite"]),
-        Entry("Prime Video", .provider, "9|119", ["amazonprimevideo", "amazonprime", "prime", "amazon", "amazonvideo"]),
-        Entry("Disney+", .provider, "337", ["disney"]),
-        Entry("Apple TV+", .provider, "350", ["appletv", "apple"]),
-        Entry("Paramount+", .provider, "531", ["paramount"]),
-        Entry("WOW", .provider, "30|29", ["skywow", "wowtv", "sky", "skygo"]),           // unsure: 29 = Sky Go
-        Entry("MagentaTV", .provider, "178", ["magenta", "telekom"]),                     // unsure
-        Entry("RTL+", .provider, "298", ["rtl", "tvnow"]),
-        Entry("Joyn", .provider, "304|421", ["joynplus"]),                                // unsure: 421 = Joyn PLUS+
-        Entry("Crunchyroll", .provider, "283", seriesFirst: true),
-        Entry("MUBI", .provider, "11"),
-        Entry("Shudder", .provider, "99"),
-        Entry("AMC+", .provider, "526", ["amcplus"]),                                     // unsure
-        Entry("BritBox", .provider, "151"),                                               // unsure
-        Entry("STARZ", .provider, "43|194", ["starzplay", "lionsgateplus"]),              // unsure: 194 = STARZPLAY
-        Entry("Hulu", .provider, "15"),
-        Entry("Max", .provider, "1899|384", ["hbomax"]),
-        Entry("Peacock", .provider, "386|387", ["peacocktv", "peacockpremium"]),
-        Entry("discovery+", .provider, "510", ["discovery"]),                             // unsure: 510 or 520
+        Entry("Netflix", .provider, "8", ["netflixred", "netflixdark", "netflixwhite"], logo: [213]),
+        Entry("Prime Video", .provider, "9|119", ["amazonprimevideo", "amazonprime", "prime", "amazon", "amazonvideo"], logo: [1024]),
+        Entry("Disney+", .provider, "337", ["disney"], logo: [2739]),
+        Entry("Apple TV+", .provider, "350", ["appletv", "apple"], logo: [2552]),
+        Entry("Paramount+", .provider, "531", ["paramount"], logo: [4330]),
+        Entry("WOW", .provider, "30|29", ["skywow", "wowtv"], logo: [9569]),  // unsure: 29 = Sky Go
+        Entry("Sky", .provider, "30|29", ["skygo"], logo: [5136]),  // the lists of WOW, its own logo
+        Entry("MagentaTV", .provider, "178", ["magenta", "telekom"], logo: [3301]),  // unsure
+        Entry("RTL+", .provider, "298", ["rtl", "tvnow"], logo: [5428, 7199]),
+        Entry("Joyn", .provider, "304|421", ["joynplus"], logo: [3155, 7216]),  // unsure: 421 = Joyn PLUS+
+        Entry("Crunchyroll", .provider, "283", seriesFirst: true, logo: [1112]),
+        Entry("MUBI", .provider, "11", logo: [8303]),
+        Entry("Shudder", .provider, "99", logo: [2949]),
+        Entry("AMC+", .provider, "526", ["amcplus"], logo: [4661]),  // unsure
+        Entry("BritBox", .provider, "151", logo: [4025]),  // unsure
+        Entry("STARZ", .provider, "43|194", ["starzplay", "lionsgateplus"], logo: [318]),  // unsure: 194 = STARZPLAY
+        Entry("Hulu", .provider, "15", logo: [453]),
+        Entry("Max", .provider, "1899|384", ["hbomax"], logo: [3186]),
+        Entry("Peacock", .provider, "386|387", ["peacocktv", "peacockpremium"], logo: [3353]),
+        Entry("discovery+", .provider, "510", ["discovery"], logo: [9766, 4883]),  // unsure: 510 or 520
     ]
 
     /// TMDB company IDs (`with_companies`, films and series).
@@ -208,7 +217,7 @@ public enum BrandPage {
             case .found(let studio)?:
                 var header = plainHeader(folder)
                 if header.logo == nil { header.logo = studio.logo }
-                if header.logo == nil { header.tmdbLogo = studio }
+                if header.logo == nil { header.tmdbLogos = [studio] }
                 let ids = studio.id.map(String.init) ?? ""
                 if !ids.isEmpty {
                     return .grid(Grid(label: label, origin: .search, sources: companySources(ids, title: folder.title),
@@ -241,8 +250,9 @@ public enum BrandPage {
         return nil
     }
 
-    static func plainHeader(_ folder: Folder) -> Header {
-        Header(logo: nonEmpty(folder.logo), tmdbLogo: nil, tile: nonEmpty(folder.coverImage))
+    static func plainHeader(_ folder: Folder, entry: Entry? = nil) -> Header {
+        let logo = nonEmpty(folder.logo)
+        return Header(logo: logo, tmdbLogos: logo == nil ? entry?.tmdbLogos ?? [] : [], tile: nonEmpty(folder.coverImage))
     }
 
     static func nonEmpty(_ s: String?) -> String? {
@@ -255,8 +265,10 @@ public enum BrandPage {
         let s = folder.sources.first { $0.id.hasSuffix(".popular-series") }
         guard m != nil || s != nil else { return .rowPage }
         let src = GenrePageSources(movies: m, series: s)
+        let id = String(folder.id.dropFirst(streamingPackagePrefix.count))
+        let service = providers.first { $0.ids.split(separator: "|").contains { $0 == id } }
         return .grid(Grid(label: "Dienst", origin: .tmdbProvider, sources: src, initial: GenreFilter.initial(available: src.available),
-                          regionFallback: [:], header: plainHeader(folder)))
+                          regionFallback: [:], header: plainHeader(folder, entry: service)))
     }
 
     static func addonGrid(_ folder: Folder, label: String, addonOnly: Bool = false) -> Resolution {
@@ -267,7 +279,7 @@ public enum BrandPage {
 
     static func grid(_ e: Entry, folder: Folder) -> Grid {
         let label = e.kind == .provider ? "Dienst" : "Studio"
-        var header = plainHeader(folder)
+        let header = plainHeader(folder, entry: e)
         switch e.kind {
         case .provider:
             let de = providerSources(e.ids, title: folder.title, region: region)
@@ -278,11 +290,9 @@ public enum BrandPage {
             return Grid(label: label, origin: .tmdbProvider, sources: de, initial: e.seriesFirst ? .series : .movies,
                         regionFallback: fb, header: header)
         case .company:
-            if header.logo == nil { header.tmdbLogo = e.firstID.map { StudioLogo(name: e.name, logo: nil, id: $0, kind: .company) } }
             return Grid(label: label, origin: .tmdbCompany, sources: companySources(e.ids, title: folder.title),
                         initial: e.seriesFirst ? .series : .movies, regionFallback: [:], header: header)
         case .network:
-            if header.logo == nil { header.tmdbLogo = e.firstID.map { StudioLogo(name: e.name, logo: nil, id: $0, kind: .network) } }
             let f = ["with_networks": e.ids, "sort_by": sortBy]
             let series = CatalogSource(id: "brand.network.\(idPart(e.ids)).series", title: folder.title,
                                        kind: .tmdbDiscover(filters: f), mediaType: .series)
