@@ -19,7 +19,7 @@ struct LookHeaderRow: View {
         }
         .settingsConfirmation("Alles auf Standard zurücksetzen?", isPresented: $confirming,
                               message: "Alle Optionen von „Mein Look“ bekommen wieder ihren Standard-Wert.",
-                              verb: "Zurücksetzen", symbol: "arrow.counterclockwise") {
+                              verb: "Zurücksetzen") {
             model.update { $0.resetLook() }
             LookOptionRows.logLook(model.profile)
         }

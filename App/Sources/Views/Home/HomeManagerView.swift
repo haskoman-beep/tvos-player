@@ -115,13 +115,13 @@ private struct HomeManagerContent: View {
         // Eigene Rückfrage (F-a SettingsConfirmationView); Fokus-Rückgabe erst nach dem Schließen der Überlagerung.
         .settingsConfirmation(item: $hideCandidate, title: { "„\(session.title($0))“ ausblenden?" },
                               message: { _ in "Die Reihe verschwindet von der Startseite. Unter „Ausgeblendet“ lässt sie sich wieder einblenden." },
-                              verb: "Ausblenden", symbol: "eye.slash", onKeep: { row in set(.row(row.id)) }) { row in
+                              verb: "Ausblenden", onKeep: { row in set(.row(row.id)) }) { row in
             expanded = nil
             set(session.hide(row.id))
         }
         // Welle F-f: Löschen, gleiche Rückfrage („Behalten“ mit Standardfokus), Fokus danach auf die Nachbarreihe.
         .settingsConfirmation(item: $deleteCandidate, title: { "„\(session.title($0))“ löschen?" },
-                              message: { HomeView.deleteMessage($0) }, verb: "Löschen", symbol: "trash",
+                              message: { HomeView.deleteMessage($0) }, verb: "Löschen",
                               onKeep: { row in set(.row(row.id)) }) { row in
             expanded = nil
             set(session.delete(row.id))

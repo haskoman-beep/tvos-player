@@ -77,7 +77,7 @@ struct NuvioSettingsPage: View {
             }
         }
         .settingsConfirmation(NuvioTexts.signOutTitle, isPresented: $confirmSignOut, message: NuvioTexts.signOutMessage,
-                              verb: NuvioTexts.signOutVerb, symbol: "rectangle.portrait.and.arrow.right") {
+                              verb: NuvioTexts.signOutVerb) {
             Task { await model.nuvioSignOut() }
         }
         .onAppear { if seenRequest == nil { seenRequest = NuvioHolder.shared.profileRequest } }

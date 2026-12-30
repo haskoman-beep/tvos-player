@@ -197,14 +197,14 @@ struct HomeView: View {
     /// Hide/delete confirmations of the context menu (split from `pageData` for the type checker).
     private func pageConfirmations(_ page: some View) -> some View {
         page
-            // Eigene Rückfrage (F-a SettingsConfirmationView): „Behalten“ oben mit sicherem Standardfokus (§2.4).
+            // Eigene Rückfrage (F-a SettingsConfirmationView): „Behalten“ zuerst, mit sicherem Standardfokus (§2.4).
             .settingsConfirmation(item: $hideCandidate, title: { "„\(model.homeRowTitle($0.content))“ ausblenden?" },
                                   message: { _ in "Die Reihe verschwindet von der Startseite. In „Reihen & Collections“ lässt sie sich wieder einblenden." },
-                                  verb: "Ausblenden", symbol: "eye.slash") { row in
+                                  verb: "Ausblenden") { row in
                 quick { $0.hide(row.id) }
             }
             .settingsConfirmation(item: $deleteCandidate, title: { "„\(model.homeRowTitle($0.content))“ löschen?" },
-                                  message: { HomeView.deleteMessage($0) }, verb: "Löschen", symbol: "trash") { row in
+                                  message: { HomeView.deleteMessage($0) }, verb: "Löschen") { row in
                 quick { $0.delete(row.id) }
             }
     }

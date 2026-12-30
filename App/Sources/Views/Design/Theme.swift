@@ -257,6 +257,9 @@ enum Theme {
             }
         }
 
+        /// Text of a destructive button in focus, on white: about 6:1 (system red has about 3.5:1 there).
+        static let errorOnFocus = Color(red: 0.78, green: 0.1, blue: 0.1)
+
         var symbol: String {
             switch self {
             case .ok: "checkmark.circle.fill"
@@ -418,20 +421,29 @@ struct ThemeRowButtonStyle: ButtonStyle {
 /// auf Weiß. `selected` (z. B. gewählte Staffel): Fläche `badgeFill` statt `bg.row`.
 struct ThemeActionButtonStyle: ButtonStyle {
     var selected = false
+    /// Deletes or hides something: red text, white filling in focus like the others.
+    var destructive = false
 
     func makeBody(configuration: Configuration) -> some View {
-        ActionBody(configuration: configuration, selected: selected)
+        ActionBody(configuration: configuration, selected: selected, destructive: destructive)
     }
 
     private struct ActionBody: View {
         let configuration: Configuration
         let selected: Bool
+        let destructive: Bool
         @Environment(\.isFocused) private var focused
         @Environment(\.theme) private var theme
 
+        private var text: Color {
+            if destructive { return focused ? Theme.Tone.errorOnFocus : Theme.Tone.error.textColor }
+            return focused ? theme.color.primaryOnFocus : theme.color.primary
+        }
+
         var body: some View {
             if theme.stage {
-                StageSurface(kind: .capsule, name: nil, strong: selected, pressed: configuration.isPressed) { configuration.label }
+                StageSurface(kind: .capsule, name: nil, strong: selected, pressed: configuration.isPressed,
+                             text: destructive ? text : nil) { configuration.label }
             } else {
                 classic
             }
@@ -440,7 +452,7 @@ struct ThemeActionButtonStyle: ButtonStyle {
         @ViewBuilder private var classic: some View {
             let shadow = theme.elevation.focus
             configuration.label
-                .foregroundStyle(focused ? theme.color.primaryOnFocus : theme.color.primary)
+                .foregroundStyle(text)
                 .padding(.horizontal, Theme.Space.l)
                 .padding(.vertical, Theme.Space.s)
                 .frame(minHeight: Theme.Layout.rowMinHeight)

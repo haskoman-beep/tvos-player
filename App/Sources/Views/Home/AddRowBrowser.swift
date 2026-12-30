@@ -297,10 +297,10 @@ private struct CatalogEntryRow: View {
 extension View {
     /// Rückfrage vor dem Ausblenden einer Reihe, die schon vor dieser Sitzung auf der Startseite lag (F-b1-Review M1).
     @MainActor func hideConfirmation(_ row: Binding<HomeRow?>, session: HomeRowsSession) -> some View {
-        // Eigene Rückfrage (F-a SettingsConfirmationView): „Behalten“ oben mit sicherem Standardfokus (§2.4).
+        // Eigene Rückfrage (F-a SettingsConfirmationView): „Behalten“ zuerst, mit sicherem Standardfokus (§2.4).
         settingsConfirmation(item: row, title: { "„\(session.title($0))“ ausblenden?" },
                              message: { _ in "Die Reihe verschwindet von der Startseite. Unter „Ausgeblendet“ lässt sie sich wieder einblenden." },
-                             verb: "Ausblenden", symbol: "eye.slash") { r in
+                             verb: "Ausblenden") { r in
             _ = session.hide(r.id)
         }
     }

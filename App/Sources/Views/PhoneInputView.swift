@@ -422,7 +422,7 @@ private struct PhoneStatusLines: View {
     }
 }
 
-/// Task 1.4: „Erlauben“ / „Ablehnen“ for a request from the phone. Same layout as `SettingsConfirmationView`;
+/// Task 1.4: „Erlauben“ / „Ablehnen“ for a request from the phone. Like `SettingsConfirmationView`, but as rows (a code field stands between them);
 /// the cautious answer comes first and gets the focus, Menu answers „Ablehnen“. The request lapses after 60 s, with a
 /// sealed backup after 5 minutes (`PhoneConfirmGate.lifetime(for:)`), then the card disappears. `problem`: the typed
 /// code did not open the backup; the card stays for another try.

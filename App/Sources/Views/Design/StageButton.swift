@@ -45,6 +45,8 @@ struct StageSurface<Label: View>: View {
     let name: String?
     let strong: Bool
     let pressed: Bool
+    /// Text colour other than white, black in focus (destructive buttons).
+    var text: Color? = nil
     @ViewBuilder let label: Label
     @Environment(\.isFocused) private var focused
     @Environment(\.theme) private var theme
@@ -62,7 +64,7 @@ struct StageSurface<Label: View>: View {
 
     var body: some View {
         sized
-            .foregroundStyle(focused ? Color.black : Color.white)
+            .foregroundStyle(text ?? (focused ? Color.black : Color.white))
             .background { background }
             .scaleEffect(scale)
             .overlay(alignment: .bottom) { caption }

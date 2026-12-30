@@ -277,18 +277,18 @@ struct SettingsInfoRow: View {
 
 /// E6/§2.4: eigene Rückfrage statt `confirmationDialog`. Grund (Review F-a I1): tvOS fokussiert im Aktionsblatt die
 /// erste Aktion, `role: .cancel` rückt „Behalten“ aber ans Ende – der Fokus läge auf dem Zerstörenden.
-/// Hier steht „Behalten“ oben und bekommt den Fokus doppelt abgesichert (`defaultFocus` + `onAppear`);
+/// Zwei Kapseln wie die übrigen Knöpfe, ohne Symbol: „Behalten“ steht links und bekommt den Fokus doppelt abgesichert (`defaultFocus` + `onAppear`);
 /// Menu schließt ohne Aktion (`onExitCommand`). Wiederverwendbar für alle Wellen (auch F-b2).
 struct SettingsConfirmationView: View {
     let title: String
     let message: String
     let verb: String
-    /// Symbol der bestätigenden Zeile (Review F-a N1): Löschen = Papierkorb, Abmelden/Ausblenden eigene Symbole.
-    var symbol: String = "trash"
     let onKeep: () -> Void
     let onConfirm: () -> Void
 
     private enum Choice: Hashable { case keep, confirm }
+    /// Both buttons equally wide for the usual verbs; a longer one grows.
+    private static let buttonTextWidth: CGFloat = 220
     @FocusState private var focus: Choice?
 
     var body: some View {
@@ -298,20 +298,14 @@ struct SettingsConfirmationView: View {
                 Text(title).textRole(.sectionTitle)
                 Text(message).textRole(.rowDetail)
                     .fixedSize(horizontal: false, vertical: true)
-                VStack(spacing: Theme.Space.s) {
-                    Button(action: keep) {
-                        SettingsRowLabel(symbol: "arrow.uturn.backward", tint: Theme.CategoryTint.system.color, title: "Behalten",
-                                         reserveDetailSpace: false)
-                    }
-                    .buttonStyle(ThemeRowButtonStyle(maxWidth: .infinity))
-                    .focused($focus, equals: .keep)
-                    .settingsRowAccessibility(title: "Behalten", detail: nil, accessory: .none)
-                    Button(action: confirm) {
-                        SettingsRowLabel(symbol: symbol, tint: Theme.Tone.error.color, title: verb, reserveDetailSpace: false)
-                    }
-                    .buttonStyle(ThemeRowButtonStyle(maxWidth: .infinity))
-                    .focused($focus, equals: .confirm)
-                    .settingsRowAccessibility(title: verb, detail: message, accessory: .none)
+                HStack(spacing: Theme.Space.m) {
+                    Button(action: keep) { Text("Behalten").frame(minWidth: Self.buttonTextWidth) }
+                        .buttonStyle(ThemeActionButtonStyle())
+                        .focused($focus, equals: .keep)
+                    Button(action: confirm) { Text(verb).lineLimit(1).frame(minWidth: Self.buttonTextWidth) }
+                        .buttonStyle(ThemeActionButtonStyle(destructive: true))
+                        .focused($focus, equals: .confirm)
+                        .accessibilityHint(message)
                 }
                 .padding(.top, Theme.Space.s)
             }
@@ -345,7 +339,6 @@ private struct SettingsConfirmationModifier: ViewModifier {
     @Binding var isPresented: Bool
     let message: String
     let verb: String
-    let symbol: String
     let onKeep: (() -> Void)?
     let action: () -> Void
     /// Aktion aus dem Moment der Wahl (bei item: noch mit dem Objekt).
@@ -365,7 +358,7 @@ private struct SettingsConfirmationModifier: ViewModifier {
             }) {
                 SettingsConfirmationView(title: title.isEmpty ? shownTitle : title,
                                          message: message.isEmpty ? shownMessage : message,
-                                         verb: verb, symbol: symbol,
+                                         verb: verb,
                                          onKeep: { pending = onKeep; isPresented = false },
                                          onConfirm: { pending = action; isPresented = false })
                     .presentationBackground(.clear)
@@ -386,22 +379,22 @@ extension View {
     /// Die Aktion läuft erst nach dem Schließen: Werte, die `isPresented` steuern, sind dann schon zurückgesetzt –
     /// für solche Fälle die item-Variante nehmen.
     func settingsConfirmation(_ title: String, isPresented: Binding<Bool>, message: String, verb: String,
-                              symbol: String = "trash", onKeep: (() -> Void)? = nil,
+                              onKeep: (() -> Void)? = nil,
                               action: @escaping () -> Void) -> some View {
         modifier(SettingsConfirmationModifier(title: title, isPresented: isPresented, message: message, verb: verb,
-                                              symbol: symbol, onKeep: onKeep, action: action))
+                                              onKeep: onKeep, action: action))
     }
 
     /// Variante mit Objekt (z. B. „„X“ entfernen?“): zeigt die Rückfrage, solange `item` nicht nil ist.
     /// `action`/`onKeep` bekommen das Objekt aus dem Moment der Wahl.
     func settingsConfirmation<Item>(item: Binding<Item?>, title: @escaping (Item) -> String, message: @escaping (Item) -> String,
-                                    verb: String, symbol: String = "trash", onKeep: ((Item) -> Void)? = nil,
+                                    verb: String, onKeep: ((Item) -> Void)? = nil,
                                     action: @escaping (Item) -> Void) -> some View {
         let current = item.wrappedValue
         let keep: (() -> Void)? = onKeep.map { f in { if let current { f(current) } } }
         return settingsConfirmation(current.map(title) ?? "",
                                     isPresented: Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } }),
-                                    message: current.map(message) ?? "", verb: verb, symbol: symbol,
+                                    message: current.map(message) ?? "", verb: verb,
                                     onKeep: keep) {
             if let current { action(current) }
         }

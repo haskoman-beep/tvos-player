@@ -73,7 +73,7 @@ struct AccountSettingsRows: View {
         // item-Variante: die Aktion läuft nach dem Schließen, `logout` ist dann schon nil (Zusammenführung F).
         .settingsConfirmation(item: $logout, title: { "Von \(Self.name($0)) abmelden?" },
                               message: { "Fortschritt und Listen von \(Self.name($0)) erscheinen nicht mehr, bis du dich neu anmeldest." },
-                              verb: "Abmelden", symbol: "rectangle.portrait.and.arrow.right") { s in
+                              verb: "Abmelden") { s in
             RemoteLog.info("einstellung", "\(Self.name(s)) abgemeldet")
             model.disconnect(s)
         }
