@@ -8,6 +8,8 @@ import Foundation
 /// `pauseGap` (background, a long hang the hitch watchdog logs) is not counted and closes the window early at its last
 /// counted frame, so the pause never stretches a line (review M1). `stop()` closes a partial window.
 /// No allocation per frame (counters only).
+/// The first frame ends no interval. When it comes late (`startGap`), the report names the time since the activity
+/// that started measuring (`firstFrameMs`), apart from the missed frames: part of it is the display link starting.
 /// Build 4 follow-up 2 (P3): render-side events (`event`) are counted per window, and every missed frame is checked
 /// against the latest event of each kind: within the kind's `span` before the stalled interval it counts as near that
 /// kind (one miss can be near several kinds), otherwise as „ohne“. The line then says whether the missed frames
@@ -162,6 +164,8 @@ public struct FramePacing: Sendable {
         public var mainPercent: Int?
         /// Missed frames in which the main thread computed longer than one nominal frame.
         public var missedBusy = 0
+        /// Time from the start of measuring to the first frame, nil when it was short (`startGap`).
+        public var firstFrameMs: Int?
 
         public init(frames: Int, missed: Int, dropped: Int, longestMs: Int, hz: Int, tenths: Int, note: String?,
                     events: EventTally = EventTally()) {
@@ -183,6 +187,8 @@ public struct FramePacing: Sendable {
     /// Seconds after a focus step in which a stalled frame still belongs to it (scroll and lift, about 0.4 s).
     public static let moveSpan: TimeInterval = 0.6
     public static let pauseGap: TimeInterval = 1
+    /// A first frame later than this after the start is reported; starting the display link takes a frame or two.
+    public static let startGap: TimeInterval = 0.1
     /// Nominal frame when the display link reports none.
     public static let fallbackFrame: TimeInterval = 1.0 / 60
 
@@ -191,6 +197,8 @@ public struct FramePacing: Sendable {
     public private(set) var isRunning = false
     private var lastActivity: TimeInterval = 0
     private var lastFrame: TimeInterval?
+    private var startedAt: TimeInterval?
+    private var firstFrame: TimeInterval?
     private var windowStart: TimeInterval?
     private var lastCounted: TimeInterval = 0
     private var frames = 0
@@ -221,9 +229,18 @@ public struct FramePacing: Sendable {
         guard !isRunning else { return false }
         isRunning = true
         resetWindow()
+        startedAt = now
         lastFrame = nil
         lastBusy = nil
         return true
+    }
+
+    /// A page was opened or uncovered at `now`: the start of measuring and the event in one, since an event before the
+    /// start is not counted. Result as in `activity`.
+    public mutating func opened(at now: TimeInterval) -> Bool {
+        let start = activity(at: now)
+        event(.page, at: now)
+        return start
     }
 
     /// Focus moved to a card of `row` at `now`; result as in `activity`.
@@ -261,6 +278,8 @@ public struct FramePacing: Sendable {
         guard let last = lastFrame else {
             lastFrame = timestamp
             if windowStart == nil { windowStart = timestamp; lastCounted = timestamp }
+            if let s = startedAt, timestamp - s > Self.startGap, timestamp - s <= Self.pauseGap { firstFrame = timestamp - s }
+            startedAt = nil
             return Tick(report: nil, keepRunning: true)
         }
         lastFrame = timestamp
@@ -302,7 +321,7 @@ public struct FramePacing: Sendable {
     /// Ends the current window at its last counted frame (no report without frames) and starts the next one at
     /// `timestamp`, or stops when focus did not move within `keepAlive`.
     private mutating func closeWindow(at timestamp: TimeInterval) -> Tick {
-        let r = frames > 0 ? windowStart.map { report(end: lastCounted, start: $0) } : nil
+        let r = frames > 0 || firstFrame != nil ? windowStart.map { report(end: lastCounted, start: $0) } : nil
         resetWindow()
         windowStart = timestamp
         lastCounted = timestamp
@@ -318,7 +337,7 @@ public struct FramePacing: Sendable {
     /// Ends measuring (page left, playback): the partial window's report, nil when nothing was counted.
     public mutating func stop() -> Report? {
         defer { isRunning = false; lastFrame = nil; windowStart = nil; resetWindow() }
-        guard isRunning, frames > 0, let start = windowStart else { return nil }
+        guard isRunning, frames > 0 || firstFrame != nil, let start = windowStart else { return nil }
         return report(end: lastCounted, start: start)
     }
 
@@ -328,6 +347,7 @@ public struct FramePacing: Sendable {
                        events: events)
         r.moves = moves
         r.missedBusy = missedBusy
+        r.firstFrameMs = firstFrame.map { Int(($0 * 1000).rounded()) }
         r.mainPercent = busySpan > 0 ? Int((busy / busySpan * 100).rounded()) : nil
         return r
     }
@@ -337,6 +357,7 @@ public struct FramePacing: Sendable {
         events = EventTally()
         moves = MoveTally()
         busy = 0; busySpan = 0; missedBusy = 0
+        firstFrame = nil
     }
 
     /// Log text of a report (category `ruckler`). `place`: where it was measured (home page, or „Spur-Panel“ for the
@@ -344,6 +365,7 @@ public struct FramePacing: Sendable {
     public static func text(_ r: Report, place: String = "Startseite", tag: String? = nil) -> String {
         var s = "\(place) \(r.tenths / 10),\(r.tenths % 10) s: \(r.frames) Bilder (\(r.hz) Hz)"
         s += " · \(r.missed) verpasst · ≈\(r.dropped) Bilder fehlen · längstes \(r.longestMs) ms"
+        if let ms = r.firstFrameMs { s += " · erstes Bild nach \(ms) ms" }
         if let e = r.events.countsText { s += " · Ereignisse: \(e)" }
         if r.missed > 0, let m = r.events.nearText { s += " · verpasst bei: \(m)" }
         let m = r.moves

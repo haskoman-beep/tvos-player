@@ -161,3 +161,35 @@ private func smooth(_ p: inout FramePacing, from start: TimeInterval, count: Int
     #expect(FramePacing.text(quiet, tag: "ruhe 600")
             == "Startseite 2,1 s: 120 Bilder (60 Hz) · 0 verpasst · ≈0 Bilder fehlen · längstes 17 ms · ruhe 600")
 }
+
+// MARK: The time before the first frame
+
+@Test func framePacingReportsAStallBeforeTheFirstFrame() {
+    let frame = 1.0 / 64
+    var p = FramePacing(window: 5, keepAlive: 2)
+    _ = p.opened(at: 10)
+    _ = p.frame(at: 10.4, nominal: frame)
+    _ = p.frame(at: 10.4 + frame, nominal: frame)
+    let r = p.stop()
+    #expect(r?.firstFrameMs == 400 && r?.missed == 0)
+    #expect(r?.events.count(.page) == 1 && r?.note == "Seite geöffnet")
+    #expect(r.map { FramePacing.text($0) }?.contains("erstes Bild nach 400 ms") == true)
+}
+
+@Test func framePacingReportsAStallEvenWhenThePageIsLeftAtOnce() {
+    var p = FramePacing(window: 5, keepAlive: 2)
+    _ = p.opened(at: 10)
+    _ = p.frame(at: 10.4, nominal: 1.0 / 64)
+    #expect(p.stop()?.firstFrameMs == 400)
+}
+
+@Test func framePacingLeavesOutTheUsualStartOfTheLink() {
+    let frame = 1.0 / 64
+    var p = FramePacing(window: 1, keepAlive: 2)
+    _ = p.moved(row: "a", at: 10)
+    var t = 10 + 2 * frame
+    var first: FramePacing.Report?
+    while first == nil { first = p.frame(at: t, nominal: frame).report; t += frame }
+    #expect(first?.firstFrameMs == nil)
+    #expect(first.map { FramePacing.text($0) }?.contains("erstes Bild") == false)
+}

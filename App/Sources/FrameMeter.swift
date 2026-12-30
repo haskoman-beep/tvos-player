@@ -25,8 +25,8 @@ enum FrameMeter {
     static func appeared(_ place: Place, id: UUID) {
         stop()
         page = (place, id)
-        event(.page)
-        pageMoved(id: id)
+        guard mayMeasure else { return }
+        if pacing.opened(at: CACurrentMediaTime()) { start() }
     }
 
     /// A page disappeared; nothing when another one took over already.
