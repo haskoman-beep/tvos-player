@@ -209,26 +209,11 @@ struct GenrePageView: View {
     // MARK: Filter
 
     private var filterBar: some View {
-        HStack(spacing: Theme.Space.m) {
-            ForEach(sources.available, id: \.self) { f in
-                Button {
-                    guard f != filter else { return }
-                    RemoteLog.info("genre", "\(logLabel): \(folder.title) Filter \(f.title)")
-                    lastIndex = 0
-                    filter = f
-                } label: {
-                    HStack(spacing: Theme.Space.xs) {
-                        if f == filter { Image(systemName: "checkmark") }
-                        Text(f.title)
-                    }
-                }
-                .buttonStyle(ThemeActionButtonStyle(selected: f == filter))
-                .focused($focusedFilter, equals: f)
-                .accessibilityAddTraits(f == filter ? .isSelected : [])
-            }
+        ChoiceBar(values: sources.available, selected: filter, title: \.title, focus: $focusedFilter) { f in
+            RemoteLog.info("genre", "\(logLabel): \(folder.title) Filter \(f.title)")
+            lastIndex = 0
+            filter = f
         }
-        // Focus lift + shadow of the action buttons (as the season picker).
-        .padding(.vertical, Theme.Space.s)
         // As wide as the grid: up from any card of the first row lands here, not in the menu bar.
         .frame(maxWidth: .infinity, alignment: .leading)
         .focusSection()
