@@ -1418,7 +1418,7 @@ struct DetailView: View {
         let seen = eps.filter { isWatched($0, imdb) }.count
         return VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal) {
-                HStack(spacing: 60) {
+                HStack(spacing: StageMetrics.tabGap) {
                     if StagePage.seasonsAsMenu(seasons.count) {
                         seasonMenu
                     } else {

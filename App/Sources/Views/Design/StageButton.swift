@@ -18,6 +18,8 @@ enum StageMetrics {
     static let height: CGFloat = 84
     static let mainWidth: CGFloat = 340
     static let gap: CGFloat = 24
+    /// Between two choices of `StageTabStyle` (text to text; the focus capsule takes 24 on each side).
+    static let tabGap: CGFloat = 60
     /// Room below a button row for the name of the focused round button.
     static let nameRoom: CGFloat = 46
     /// Heading of a section to its row, and the row to the next heading.
@@ -127,7 +129,7 @@ extension ThemeValues.TypeScale {
     }
 }
 
-/// A season of the stage: text on the picture, the chosen one underlined; the focus draws the white capsule.
+/// A choice among few (seasons of the stage, `ChoiceBar`): text on the picture, the chosen one underlined; the focus draws the white capsule.
 struct StageTabStyle: ButtonStyle {
     let selected: Bool
 

@@ -40,6 +40,8 @@ struct LibraryView: View {
                 }
                 .padding(.horizontal, Theme.Space.edge)
                 .focusSection()
+                // The section holds the sort menu too: into it, always the chosen list, not what lies nearest.
+                .defaultFocus($focusedSection, current, priority: .userInitiated)
                 if current == .files {
                     TorBoxFilesRow()
                 } else if let items = lists[current], !items.isEmpty {
