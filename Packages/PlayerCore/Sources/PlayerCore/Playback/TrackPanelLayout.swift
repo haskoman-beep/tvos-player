@@ -4,12 +4,15 @@ import Foundation
 /// ◀/▶ wechselt die Spalte, ▲/▼ die Zeile, Auswahl wirkt sofort. „Info“ ist eine reine Textspalte ohne Fokus.
 public enum TrackPanelColumn: Hashable, Sendable, CaseIterable {
     case audio, subtitles, offset
+    /// Size and position of the subtitles; only there while subtitles are on.
+    case look
 
     public var title: String {
         switch self {
         case .audio: "Ton"
         case .subtitles: "Untertitel"
         case .offset: "Versatz"
+        case .look: "Darstellung"
         }
     }
 }
@@ -20,6 +23,7 @@ public enum TrackPanelRowID: Hashable, Sendable {
     case off
     case step(Int)
     case reset
+    case size, position
 }
 
 /// Fokusstelle im Panel.
@@ -146,6 +150,15 @@ public enum TrackPanelLayout {
         return TrackPanelColumnModel(column: .offset, title: title, note: nativeTrack ? "wirkt hier nicht" : nil, rows: rows)
     }
 
+    /// „Größe: Normal“ and „Lage: Standard“, each press goes on by one. Picture subtitles (PGS) can only be moved; nil
+    /// without subtitles.
+    public static func lookColumn(_ style: SubtitleStyle, active: AudioTrackInfo?) -> TrackPanelColumnModel? {
+        guard let active else { return nil }
+        let size = TrackPanelRow(id: .size, line: "Größe: \(style.size.title)")
+        let position = TrackPanelRow(id: .position, line: "Lage: \(style.position.title)")
+        return TrackPanelColumnModel(column: .look, title: TrackPanelColumn.look.title, rows: active.isImage ? [position] : [size, position])
+    }
+
     /// Sperre auf die Spalten legen: gesperrte Spalten bekommen `isLocked` und den Hinweis „lädt…“ (Tonwechsel)
     /// bzw. „gesperrt“. Häkchen bleiben, wie die Engine sie meldet.
     public static func applying(_ lock: TrackLock?, to columns: [TrackPanelColumnModel]) -> [TrackPanelColumnModel] {
@@ -163,7 +176,7 @@ public enum TrackPanelLayout {
 
     /// Startfokus: Ton auf der aktiven Spur, ohne Tonspuren die Untertitel-Spalte.
     public static func initialSpot(_ columns: [TrackPanelColumnModel]) -> TrackPanelSpot? {
-        for c in columns where c.column != .offset && !c.isLocked {
+        for c in columns where c.column != .offset && c.column != .look && !c.isLocked {
             if let r = c.entryRow { return TrackPanelSpot(c.column, r) }
         }
         return nil
@@ -172,7 +185,7 @@ public enum TrackPanelLayout {
     /// Spaltenwechsel (◀/▶): in Ton und Untertitel auf der aktiven Zeile landen statt auf der nächstgelegenen.
     /// Rückgabe: Stelle, auf die umgelenkt wird; nil = so lassen (erster Fokus, gleiche Spalte, Versatz-Spalte).
     public static func redirect(from old: TrackPanelSpot?, to new: TrackPanelSpot, columns: [TrackPanelColumnModel]) -> TrackPanelSpot? {
-        guard let old, old.column != new.column, new.column != .offset,
+        guard let old, old.column != new.column, new.column != .offset, new.column != .look,
               let entry = columns.first(where: { $0.column == new.column })?.entryRow, entry != new.row else { return nil }
         return TrackPanelSpot(new.column, entry)
     }

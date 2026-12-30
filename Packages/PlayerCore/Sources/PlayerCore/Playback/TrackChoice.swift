@@ -119,7 +119,8 @@ public enum TrackLock: Equatable, Sendable {
 
     /// Sperrt diese Spalte? Tonwechsel: Untertitel und Versatz. Sonst: Ton und Untertitel (Versatz wie bisher frei).
     public func blocks(_ column: TrackPanelColumn) -> Bool {
-        switch self {
+        if column == .look { return false }   // drawn by the app, needs no engine
+        return switch self {
         case .audioSwitching: column != .audio
         default: column != .offset
         }

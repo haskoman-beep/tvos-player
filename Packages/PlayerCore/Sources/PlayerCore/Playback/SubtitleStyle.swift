@@ -117,6 +117,21 @@ public struct SubtitleStyle: Codable, Sendable, Equatable {
         self.hdrBrightness = Self.clampBrightness(hdrBrightness)
     }
 
+    /// The style after a press on this row of the player's panel; nil for any other row.
+    public func stepped(_ row: TrackPanelRowID) -> SubtitleStyle? {
+        func next<V: CaseIterable & Equatable>(_ v: V) -> V where V.AllCases == [V] {
+            let all = V.allCases
+            return all[((all.firstIndex(of: v) ?? -1) + 1) % all.count]
+        }
+        var s = self
+        switch row {
+        case .size: s.size = next(size)
+        case .position: s.position = next(position)
+        default: return nil
+        }
+        return s
+    }
+
     enum CodingKeys: String, CodingKey { case size, position, outline, background, hdrBrightness }
 
     /// Missing or unknown values (older or newer app) fall back to the default per field.

@@ -111,7 +111,9 @@ extension TrackPanelLayout {
             guard let s = startSpot, let c = columns.first(where: { $0.column == s.column }), let last = c.rows.last else { return true }
             // User decision 26.11.: Versatz is a strip below Ton | Untertitel, so it is the lowest row; the last
             // list row steps down onto it unless the strip cannot take focus (locked).
-            if s.column == .offset { return true }
+            if s.column == .look { return true }
+            // Size and position stand below Versatz while subtitles are on.
+            if s.column == .offset { return !columns.contains { $0.column == .look && !$0.rows.isEmpty } }
             let strip = columns.contains { $0.column == .offset && !$0.rows.isEmpty && !$0.isLocked }
             return !strip && last.id == s.row
         default: return false

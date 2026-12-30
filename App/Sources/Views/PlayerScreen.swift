@@ -129,6 +129,10 @@ struct PlayerScreen: View {
                                                        onRemember: memoryKey.map { [sessionProfile] key -> (TrackMemoryChange) -> Void in
                                                            { change in PlayerMemory.shared.remember(change, key: key, profile: sessionProfile) }
                                                        },
+                                                       onSubtitleStyle: { [sessionProfile] style in
+                                                           // Only into the profile this playback belongs to.
+                                                           if model.profile.id == sessionProfile { model.update { $0.subtitleStyle = style } }
+                                                       },
                                                        startAudioTrack: startAudioKey.flatMap { PlayerMemory.shared.startAudio(profile: sessionProfile, file: $0) },
                                                        onStartAudio: startAudioKey.map { [sessionProfile] key -> (Int) -> Void in
                                                            { PlayerMemory.shared.rememberStartAudio($0, file: key, profile: sessionProfile) }
@@ -254,6 +258,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
     /// Welle D-a: gemerkte Spur-Wahl dieses Titels (nil = keine) und Rückruf für neue Wahlen im Panel.
     var trackMemory: TrackMemory? = nil
     var onRemember: ((TrackMemoryChange) -> Void)? = nil
+    var onSubtitleStyle: (SubtitleStyle) -> Void = { _ in }
     /// Wave P-b: side panel and pause card (PlayerSidePanel.swift, PlayerPauseCard.swift); nil = trailer.
     /// Audio track this file started with last time; `onStartAudio` reports a new one (PlayerCore `TrackMemoryBook`).
     var startAudioTrack: Int? = nil
@@ -533,7 +538,8 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 // Task 5.4: one panel for Seite / Unten / Mitte (PlayerTrackPanel.swift).
                 PlayerTrackPanel(engine: engine, profile: profile, style: trackStyle, sourceURL: url, audioLocked: restorePending,
                                  shownLock: trackLock, lock: { trackLock }, onAudioSwitch: { reloadMemory.userChose(); beginAudioSwitch($0) },
-                                 onRemember: { if case .offset = $0 {} else { reloadMemory.userChose() }; onRemember?($0) }, onCoverBottom: { coverBottom = $0 })
+                                 onRemember: { if case .offset = $0 {} else { reloadMemory.userChose() }; onRemember?($0) }, onCoverBottom: { coverBottom = $0 },
+                                 onSubtitleStyle: onSubtitleStyle)
             }
         }
         .onChange(of: engine.isLoading) { _, _ in checkAudioSwitch(); noteStartAudioReload(); driveFractionJump() }

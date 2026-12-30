@@ -137,6 +137,8 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
     var onRemember: ((TrackMemoryChange) -> Void)? = nil
     /// F-h3 R1: vom unteren Bildrand bedeckte Höhe (Unten, Mitte), damit der Player die Untertitel darüber hebt.
     var onCoverBottom: (CGFloat) -> Void = { _ in }
+    /// New size or position of the subtitles, stored in the profile like the choice in the settings.
+    var onSubtitleStyle: (SubtitleStyle) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @FocusState private var focus: TrackPanelSpot?
@@ -155,6 +157,10 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
         let w = TrackPanelLook.widths(style)
         return columnCache.columns(engine: engine, profile: profile, audioLocked: audioLocked, lock: shownLock,
                                    audioWidth: w.audio, subtitleWidth: w.subtitles)
+    }
+
+    private var look: TrackPanelColumnModel? {
+        TrackPanelLayout.lookColumn(profile.subtitleStyle, active: engine.subtitleTracks.first { $0.id == engine.activeSubtitleID })
     }
 
     var body: some View {
@@ -185,11 +191,11 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
                 if new.row != first { focus = TrackPanelSpot(.offset, first) }
                 return
             }
-            guard !style.isStacked, !(style == .menu && old.column == .offset) else { return }
+            guard !style.isStacked, !(style == .menu && (old.column == .offset || old.column == .look)) else { return }
             if let target = TrackPanelLayout.redirect(from: old, to: new, columns: columns) { focus = target }
         }
         .onChange(of: swipe.swipe) { _, e in
-            guard let e, TrackPanelLayout.closesOnSwipe(e.gesture, style: style, startSpot: e.from, columns: columns) else { return }
+            guard let e, TrackPanelLayout.closesOnSwipe(e.gesture, style: style, startSpot: e.from, columns: columns + [look].compactMap { $0 }) else { return }
             RemoteLog.info("player", "Panel zu (\(e.gesture.logText))")
             dismiss()
         }
@@ -201,8 +207,9 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
         .onAppear {
             RemoteLog.info("player", "Panel auf (\(style.title))")
             swipe.start()
-            onCoverBottom(TrackPanelLook.coveredBottom(style))
+            onCoverBottom(TrackPanelLook.coveredBottom(style, look: look != nil))
         }
+        .onChange(of: look != nil) { _, on in onCoverBottom(TrackPanelLook.coveredBottom(style, look: on)) }
         .onDisappear {
             swipe.stop()
             PanelFrameMeter.stop()
@@ -231,6 +238,7 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
                         section(cols[0], empty: "Keine Tonspuren")
                         section(cols[1], empty: nil)
                         offsetRow(cols[2])
+                        if let look { lookRow(look, heading: nil) }
                         if showsInfo { infoLine }
                     }
                     .padding(.vertical, theme.space.xs)
@@ -264,6 +272,28 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
         .focusSection()
     }
 
+    /// Size and position side by side; the picture behind shows the result at once. `heading`: beside the buttons in this
+    /// width, nil: above them.
+    private func lookRow(_ c: TrackPanelColumnModel, heading: CGFloat?) -> some View {
+        let layout = heading == nil ? AnyLayout(VStackLayout(alignment: .leading, spacing: theme.space.xs)) : AnyLayout(HStackLayout(spacing: theme.space.s))
+        return layout {
+            TrackPanelHeading(title: c.title, note: c.note).frame(width: heading, alignment: .leading)
+            HStack(spacing: theme.space.xs) {
+                ForEach(c.rows) { r in
+                    Button { choose(TrackPanelSpot(c.column, r.id)) } label: { TrackPanelStepLabel(row: r) }
+                        .buttonStyle(TrackPanelStepLabel.style)
+                        .focused($focus, equals: TrackPanelSpot(c.column, r.id))
+                }
+            }
+            .frame(maxWidth: heading == nil ? .infinity : 760)
+            .padding(.horizontal, heading == nil ? theme.space.xs : 0)
+            .padding(.vertical, 4)
+        }
+        .padding(.horizontal, heading == nil ? 0 : theme.space.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
+    }
+
     private var bottomCard: some View {
         let cols = columns, w = TrackPanelLook.widths(.bottomBar)
         return VStack(alignment: .leading, spacing: theme.space.xs) {
@@ -274,12 +304,13 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
             offsetStrip(cols[2])
+            if let look { lookRow(look, heading: TrackPanelLook.stripHeadingWidth) }
             // R2 N3: bei Sperrzeile oben fällt die Info-Fußzeile weg, die Liste behält ≈ 3,5 Zeilen.
             if showsInfo { infoLine }
         }
         .padding(OverlayCardMetrics.padding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: TrackPanelLook.bottomHeight, alignment: .top)
+        .frame(height: TrackPanelLook.bottomHeight(look: look != nil), alignment: .top)
         .overlayCard()
         .padding(.horizontal, TrackPanelLook.edgeH).padding(.bottom, TrackPanelLook.edgeBottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -299,6 +330,7 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
+            if let look { lookRow(look, heading: 180) }
             if showsInfo { infoLine }
         }
         .padding(OverlayCardMetrics.padding)
@@ -388,6 +420,11 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
     }
 
     private func choose(_ spot: TrackPanelSpot) {
+        if let s = profile.subtitleStyle.stepped(spot.row) {
+            onSubtitleStyle(s)
+            RemoteLog.info("player", "Untertitel-Aussehen im Player: \(s.summary)")
+            return
+        }
         if picker.pick(spot) == .close { dismiss() }
     }
 }
@@ -401,7 +438,7 @@ enum TrackPanelLook {
     static let columnSpacing: CGFloat = 40
     /// Card „Unten“: ⅓ of the screen plus the card padding, so the lists keep ≈ 3,5 rows as the old bar; 60 more
     /// for the Versatz strip below the two columns (user decision 26.11.).
-    static let bottomHeight: CGFloat = 460
+    static func bottomHeight(look: Bool) -> CGFloat { look ? 530 : 460 }
     /// Versatz strip in „Unten“: heading („Versatz +0,5 s“, note), four steps and „Zurücksetzen“.
     static let stripHeadingWidth: CGFloat = 300
     static let stripStepWidth: CGFloat = 170
@@ -428,10 +465,10 @@ enum TrackPanelLook {
     }
 
     /// Height covered from the bottom screen edge (the player lifts the subtitles above it); 0 = none.
-    static func coveredBottom(_ style: TrackPanelStyle) -> CGFloat {
+    static func coveredBottom(_ style: TrackPanelStyle, look: Bool) -> CGFloat {
         switch style {
         case .topBar: 0
-        case .bottomBar: bottomHeight + edgeBottom
+        case .bottomBar: bottomHeight(look: look) + edgeBottom
         // The centre card ends 190 above the bottom edge: the subtitles stay where they are, below it.
         case .menu: 0
         }
