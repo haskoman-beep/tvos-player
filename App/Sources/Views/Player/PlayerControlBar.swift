@@ -23,6 +23,9 @@ struct PlayerControlBar: View {
         var badges: [String]
         /// "Ton … · Untertitel … · nach unten wischen: ändern"; nil = no tracks yet.
         var trackLine: String?
+        /// The same without the gesture, and whether the track panel opens with a swipe down („Stille Bühne“).
+        var trackChoice: String?
+        var tracksDown = true
         /// "▲ Folgen · Kapitel · Infos" (side panel); nil = none.
         var sideHint: String?
         var sideHintSpoken: String?
@@ -45,10 +48,12 @@ struct PlayerControlBar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
             .background(alignment: .bottom) {
+                let top = theme.stage ? ControlBarShade.stageTop : ControlBarShade.top
+                let bottom = theme.stage ? ControlBarShade.stageBottom : ControlBarShade.bottom
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black.opacity(ControlBarShade.top)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [.clear, .black.opacity(top)], startPoint: .top, endPoint: .bottom)
                         .frame(height: ControlBarShade.fade)
-                    LinearGradient(colors: [.black.opacity(ControlBarShade.top), .black.opacity(ControlBarShade.bottom)],
+                    LinearGradient(colors: [.black.opacity(top), .black.opacity(bottom)],
                                    startPoint: .top, endPoint: .bottom)
                 }
                 .padding(.top, -ControlBarShade.fade)
@@ -63,7 +68,12 @@ struct PlayerControlBar: View {
             if mode != .minimal { header }
             timeline
             times
-            if mode == .ausfuehrlich {
+            if mode == .ausfuehrlich, theme.stage {
+                hints([Hint("arrow.left.and.right", "10 s · halten: Suchlauf"), Hint("hand.draw", "Wischen: spulen"),
+                       Hint("playpause", "Pause"), Hint("chevron.backward", "Zurück: beenden")])
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(content.gestureHint)
+            } else if mode == .ausfuehrlich {
                 Text(content.gestureHint).textRole(.rowDetail).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
@@ -81,7 +91,38 @@ struct PlayerControlBar: View {
                 }
             }
         }
-        chips
+        if theme.stage { stageHints } else { chips }
+    }
+
+    private struct Hint: Hashable {
+        let symbol: String
+        let text: String
+        init(_ symbol: String, _ text: String) { self.symbol = symbol; self.text = text }
+    }
+
+    /// „Stille Bühne“: the same ways as `chips`, without boxes: nothing that cannot take the focus looks like a button.
+    @ViewBuilder private var stageHints: some View {
+        let list = [content.trackChoice.map { Hint(content.tracksDown ? "arrow.down" : "arrow.up", $0) },
+                    content.sideHint.map { Hint(content.tracksDown ? "arrow.up" : "arrow.down",
+                                                $0.trimmingCharacters(in: CharacterSet(charactersIn: "▲▼ "))) }].compactMap { $0 }
+        if !list.isEmpty {
+            hints(list)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([content.trackLine, content.sideHintSpoken].compactMap { $0 }.joined(separator: ", "))
+        }
+    }
+
+    private func hints(_ list: [Hint]) -> some View {
+        HStack(spacing: theme.space.l) {
+            ForEach(list, id: \.self) { h in
+                HStack(spacing: theme.space.xs) {
+                    Image(systemName: h.symbol).fontWeight(.medium).imageScale(.small)
+                    Text(h.text).lineLimit(1)
+                }
+            }
+        }
+        .font(theme.type.font(.rowDetail).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.72))
     }
 
     /// The "buttons" of the configurator: the ways into Ton & Untertitel and the side panel, as hint chips without

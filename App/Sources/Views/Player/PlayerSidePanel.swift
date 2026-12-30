@@ -578,12 +578,14 @@ struct SideRowLabel: View {
 
     static var style: ThemeRowButtonStyle {
         ThemeRowButtonStyle(minHeight: 0, maxWidth: .infinity, maxFocusGrowth: Theme.Focus.rowMaxGrowth,
-                            restFill: .clear, verticalPadding: Theme.Space.xs)
+                            restFill: .clear, verticalPadding: Theme.Space.xs,
+                            stageMinHeight: Theme.Stage.panelRow)
     }
 
     static var chipStyle: ThemeRowButtonStyle {
         ThemeRowButtonStyle(minHeight: 0, maxWidth: 260, maxFocusGrowth: Theme.Focus.rowMaxGrowth,
-                            verticalPadding: Theme.Space.xs)
+                            verticalPadding: Theme.Space.xs,
+                            stageMinHeight: Theme.Stage.panelRow)
     }
 
     var body: some View {
@@ -600,11 +602,15 @@ struct SideRowLabel: View {
             Spacer(minLength: 0)
             if mark { Image(systemName: "checkmark.circle.fill").font(.callout) }
             if let detail {
-                Text(detail).font(theme.type.font(.rowDetail))
+                Text(detail).font(theme.stage ? theme.type.font(.rowDetail).monospacedDigit() : theme.type.font(.rowDetail))
                     .foregroundStyle(focused ? Theme.Palette.secondaryOnFocus : Theme.Palette.secondary)
                     .lineLimit(1)
             }
-            if let trailing { Text(trailing).font(.callout.bold()) }
+            if trailing != nil, theme.stage {
+                Image(systemName: "chevron.right").font(theme.type.stage(26, .medium)).accessibilityHidden(true)
+            } else if let trailing {
+                Text(trailing).font(.callout.bold())
+            }
         }
         .foregroundStyle(focused ? Theme.Palette.primaryOnFocus : Theme.Palette.primary)
         .multilineTextAlignment(.leading)

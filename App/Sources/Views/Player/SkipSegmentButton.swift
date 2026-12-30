@@ -309,11 +309,11 @@ struct SkipSegmentButton<E: PlaybackEngine>: View {
                         if let left = controller.countdown {
                             SkipCountdownRing(fraction: left)
                         } else {
-                            Image(systemName: "forward.end.fill")
+                            Image(systemName: "forward.end.fill").imageScale(theme.stage ? .small : .medium)
                         }
                         Text(title)
                     }
-                    .font(.headline)
+                    .font(theme.stage ? theme.type.stage(30, .semibold) : .headline)
                 }
                 // Build 4 follow-up: a system button draws the root tint as focused platter and label (label
                 // unreadable, same bug as the phone page), so the skip button gets the token button.

@@ -895,6 +895,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
             // Welle F-h: aktuelle Spurwahl und der Weg ins Panel stehen sichtbar in der Leiste.
             trackLine: hasTracks ? TrackChoice.overlayLine(audio: TrackChoice.active(engine.audioTracks, id: engine.activeAudioID),
                                                            subtitle: TrackChoice.active(engine.subtitleTracks, id: engine.activeSubtitleID)) : nil,
+            trackChoice: hasTracks ? TrackChoice.choiceLine(audio: TrackChoice.active(engine.audioTracks, id: engine.activeAudioID),
+                                                            subtitle: TrackChoice.active(engine.subtitleTracks, id: engine.activeSubtitleID)) : nil,
+            tracksDown: !SidePanelGesture.opensDownward(trackStyle: trackStyle),
             sideHint: pages.flatMap { SidePanelMenu.hint(trackStyle: trackStyle, pages: $0) },   // Wave P-b
             sideHintSpoken: pages.map { "Mehr: " + $0.map(\.title).joined(separator: ", ") },
             gestureHint: "◀▶ 10 s · ◀▶ halten: Schnellsuchlauf · waagerecht wischen/Rand drehen: spulen · \(SidePanelGesture.trackHint(trackStyle: trackStyle)) · ⏯ Pause · Zurück beenden")

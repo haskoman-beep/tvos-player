@@ -524,7 +524,7 @@ struct ScrubPreviewCard: View {
                 }
                 .padding(14)
                 .overlayCard()   // Task 5.4
-                .position(x: x, y: geo.size.height - 300 - cardW * 9 / 32)
+                .position(x: x, y: geo.size.height - (theme.stage ? 340 : 300) - cardW * 9 / 32)   // clear of the handle
                 .transition(.opacity)
             }
         }
@@ -544,8 +544,52 @@ struct PlayerTimeline: View {
     /// Ziel beim Spulen (nil = kein Spulen); dann zeigt `position` die laufende Stelle als dünnen Strich.
     var scrubTarget: Double? = nil
     var current: Double = 0
+    @Environment(\.theme) private var theme
+
+    /// „Stille Bühne“: 10 pt, 12 while scrubbing; muted segments, rounded with the bar.
+    private var stage: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, d = max(duration, 1), h: CGFloat = scrubTarget == nil ? 10 : 12
+            let shown = min(max((scrubTarget ?? position) / d, 0), 1)
+            ZStack(alignment: .leading) {
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(.white.opacity(0.26))
+                    ForEach(marks, id: \.self) { m in
+                        Rectangle().fill(Self.stageColor(m.kind)).frame(width: max(2, (m.to - m.from) * w)).offset(x: m.from * w)
+                    }
+                    Rectangle().fill(.white).frame(width: max(0, shown * w))
+                    ForEach(Array(chapters.filter { $0 > 0 && $0 < 1 }.enumerated()), id: \.offset) { _, c in
+                        Rectangle().fill(.black.opacity(0.55)).frame(width: 3).offset(x: CGFloat(c) * w - 1.5)
+                    }
+                }
+                .frame(height: h)
+                .clipShape(Capsule())
+                if scrubTarget != nil {
+                    let c = min(max(current / d, 0), 1)
+                    Capsule().fill(.white).overlay { Capsule().strokeBorder(.black.opacity(0.6), lineWidth: 1) }
+                        .frame(width: 5, height: 22).offset(x: c * w - 2.5)
+                    Circle().fill(.white).overlay { Circle().strokeBorder(.black.opacity(0.85), lineWidth: 2.5) }
+                        .frame(width: 28, height: 28).offset(x: shown * w - 14)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .center)
+        }
+        .frame(height: 22)
+    }
+
+    private static func stageColor(_ k: SkipSegment.Kind) -> Color {
+        switch k {
+        case .intro, .recap: Theme.Stage.sand
+        case .credits, .postCredits: Theme.Stage.slate
+        case .preview: Theme.Stage.slateLight
+        }
+    }
 
     var body: some View {
+        if theme.stage { stage } else { classic }
+    }
+
+    private var classic: some View {
         GeometryReader { geo in
             let w = geo.size.width, d = max(duration, 1)
             let shown = min(max((scrubTarget ?? position) / d, 0), 1)
