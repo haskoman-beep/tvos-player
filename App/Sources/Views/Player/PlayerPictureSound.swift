@@ -257,10 +257,10 @@ enum AddonSubtitleFiles {
 
 // MARK: Einstellungen
 
-/// Einstellungs-Zeilen: Spur-Gedächtnis (wave S: Sprache & Untertitel › Merken), Fensterstil, Bildschirmschoner und
+/// Einstellungs-Zeilen: Spur-Gedächtnis (wave S: Sprache & Untertitel › Merken), Bildschirmschoner und
 /// Sprungweite der Systembefehle (Welle G-b; wave S: Wiedergabe › Steuerung).
 struct PlayerComfortSettingsRows: View {
-    enum Part { case tracks, panelStyle, screensaver, remote }
+    enum Part { case tracks, screensaver, remote }
 
     var part: Part
     @Environment(AppModel.self) var model
@@ -293,12 +293,6 @@ struct PlayerComfortSettingsRows: View {
                     cleared = true
                 }
             }
-        case .panelStyle:
-            // Welle F-h3: wie Ton & Untertitel im Player öffnen; gilt beim nächsten Öffnen.
-            SettingsChoiceRow(symbol: "captions.bubble", tint: tint, title: "Ton & Untertitel öffnen",
-                              detail: model.profile.player.trackPanelStyle.detail,
-                              options: TrackPanelStyle.allCases, selection: model.binding(\.player.trackPanelStyle),
-                              label: { $0.title })
         case .screensaver:
             SettingsChoiceRow(symbol: "moon.zzz", tint: tint, title: "Bildschirmschoner in der Pause",
                               detail: "So lange bleibt der Bildschirmschoner in der Pause gesperrt.",

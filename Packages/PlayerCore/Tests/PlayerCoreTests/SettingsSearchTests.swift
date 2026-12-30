@@ -86,3 +86,14 @@ private func titles(_ q: String) -> [String] { SettingsSearch.search(q).map(\.ti
         #expect(key.map(known.contains) == true, "changing title without a known searchKey: \(row.prefix(200))")
     }
 }
+
+/// One place per setting: the test switches stand on their own subpage, doubled rows are gone.
+@Test func settingsHaveNoDoubledRows() {
+    let all = SettingsSearch.entries
+    #expect(!all.contains { $0.category == .system && $0.title == "Nach Update suchen" })
+    #expect(titles("nach update suchen").first == "App aktualisieren")
+    #expect(!all.contains { $0.title == "Collection-Link hinzufügen" || $0.title == "Ton & Untertitel öffnen" })
+    #expect(titles("collection link").contains("Collections importieren"))
+    #expect(titles("alte karte").first == "Alte Karte (Test)")
+    #expect(all.filter { $0.title.hasSuffix("(Test)") }.allSatisfy { $0.rowKey == "Testschalter" })
+}

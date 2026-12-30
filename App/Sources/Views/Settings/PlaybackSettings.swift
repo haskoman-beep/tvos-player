@@ -2,7 +2,7 @@ import SwiftUI
 import PlayerCore
 
 /// Kategorie „Wiedergabe“ (wave S, was „Wiedergabe & Bild“): how a title starts and runs. Folgen, Steuerung
-/// (was „iPhone & Kontrollzentrum“, plus „Ton & Untertitel öffnen“ and the screensaver), Zwischenspeichern.
+/// (was „iPhone & Kontrollzentrum“, plus the screensaver; the track panel's place: Aussehen › Player), Zwischenspeichern.
 /// Moved out: Spur-Wahl merken → Sprache & Untertitel, HDMI-Modus → Bild & Ton, Sofort abspielen → Quellen.
 struct PlaybackSettings: View {
     @Environment(AppModel.self) var model
@@ -24,7 +24,6 @@ struct PlaybackSettings: View {
             SkipSettingsRows()   // wave P-a: section „Überspringen“ + card after a movie (stored per profile)
             SettingsSection("Steuerung") {
                 PlayerComfortSettingsRows(part: .remote)
-                PlayerComfortSettingsRows(part: .panelStyle)
                 PlayerComfortSettingsRows(part: .screensaver)
             }
             SettingsSection("Zwischenspeichern") {

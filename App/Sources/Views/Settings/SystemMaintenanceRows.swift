@@ -7,11 +7,6 @@ import PlayerCore
 struct SystemMaintenanceRows: View {
     @Environment(AppModel.self) var model
     @AppStorage(MainThreadWatchdog.settingKey) private var hitchLog = true
-    @AppStorage(XRayProbe.settingKey) private var xrayProbe = false
-    /// Task 5.1: Build 4 cards on the home page (one build, for telling focus problems of the new cards apart).
-    @AppStorage(CardDiagnostics.oldCardKey) private var oldCard = false
-    /// W4 task 3 (4.3): backdrop rest variant for the device A/B; unknown stored values show as the standard.
-    @AppStorage(BackdropRestTest.key) private var restTest = BackdropRest.baseMilliseconds
     @State private var confirmClear = false
     @State private var cleared = false
     /// Review F-a M4: RemoteLog ist kein ObservableObject; die Seite fragt den Zustand alle 2 s neu ab.
@@ -27,18 +22,10 @@ struct SystemMaintenanceRows: View {
                                   detail: "Schreibt ins Ereignis-Log, wenn die Oberfläche länger als 250 ms hängt (mit letzter Aktion und Speicherverbrauch).",
                                   reserveDetailSpace: false, isOn: $hitchLog)
                     .onChange(of: hitchLog) { MainThreadWatchdog.apply() }
-                SettingsToggleRow(symbol: "person.crop.rectangle", tint: tint, title: "Gesichter bei Pause prüfen (Test)",
-                                  detail: "Entwicklung: Bei jeder Pause sucht das Gerät Gesichter im Standbild und schreibt Zeiten und Größen ins Ereignis-Log (xray). Nichts wird angezeigt oder gespeichert.",
-                                  reserveDetailSpace: false, isOn: $xrayProbe)
-                SettingsToggleRow(symbol: "rectangle.on.rectangle", tint: tint, title: "Alte Karte (Test)",
-                                  detail: "Startseite: Karten wie in Build 4 (Form aus dem Reihenstil, System-Fokus, keine Titel darunter). Zum Vergleich bei Fokusproblemen.",
-                                  reserveDetailSpace: false, isOn: $oldCard)
-                    .onChange(of: oldCard) { _, on in RemoteLog.info("home", "Diagnose alte Karte \(on ? "an" : "aus")") }
-                SettingsChoiceRow(symbol: "timer", tint: tint, title: "Hintergrund-Ruhe (Test)",
-                                  detail: "Startseite: Wartezeit, bevor der Hintergrund der fokussierten Kachel folgt. Nur für den Vergleich am Gerät.",
-                                  options: BackdropRestTest.options,
-                                  selection: Binding(get: { BackdropRestTest.base(stored: restTest) }, set: { restTest = $0 }),
-                                  label: BackdropRestTest.label)
+                SettingsLinkRow(symbol: "testtube.2", tint: tint, title: "Testschalter",
+                                detail: "Vergleiche und Entwicklung am Gerät. Für den Alltag nicht nötig.") {
+                    TestSwitchesPage()
+                }
                 SettingsLinkRow(symbol: "antenna.radiowaves.left.and.right", tint: tint, title: "Fern-Log",
                                 detail: "Ereignis-Log an ein Log-Programm im Heimnetz senden (gewählter Empfänger, mit Schlüssel). Standardmäßig aus.",
                                 value: RemoteLogPage.statusValue(logStatus)) {
@@ -71,6 +58,36 @@ struct SystemMaintenanceRows: View {
             model.clearCatalogCache()
             RemoteLog.info("einstellung", "Katalog-Zwischenspeicher geleert")
             cleared = true
+        }
+    }
+}
+
+/// „System › Diagnose › Testschalter“: switches for comparing and developing on the device.
+struct TestSwitchesPage: View {
+    @AppStorage(XRayProbe.settingKey) private var xrayProbe = false
+    /// Task 5.1: Build 4 cards on the home page (one build, for telling focus problems of the new cards apart).
+    @AppStorage(CardDiagnostics.oldCardKey) private var oldCard = false
+    /// W4 task 3 (4.3): backdrop rest variant for the device A/B; unknown stored values show as the standard.
+    @AppStorage(BackdropRestTest.key) private var restTest = BackdropRest.baseMilliseconds
+
+    private let tint = SettingsCategory.system.tint
+
+    var body: some View {
+        SettingsSubpage(title: "Testschalter", summary: "Für Vergleiche am Gerät") {
+            SettingsSection {
+                SettingsToggleRow(symbol: "person.crop.rectangle", tint: tint, title: "Gesichter bei Pause prüfen (Test)",
+                                  detail: "Entwicklung: Bei jeder Pause sucht das Gerät Gesichter im Standbild und schreibt Zeiten und Größen ins Ereignis-Log (xray). Nichts wird angezeigt oder gespeichert.",
+                                  reserveDetailSpace: false, isOn: $xrayProbe)
+                SettingsToggleRow(symbol: "rectangle.on.rectangle", tint: tint, title: "Alte Karte (Test)",
+                                  detail: "Startseite: Karten wie in Build 4 (Form aus dem Reihenstil, System-Fokus, keine Titel darunter). Zum Vergleich bei Fokusproblemen.",
+                                  reserveDetailSpace: false, isOn: $oldCard)
+                    .onChange(of: oldCard) { _, on in RemoteLog.info("home", "Diagnose alte Karte \(on ? "an" : "aus")") }
+                SettingsChoiceRow(symbol: "timer", tint: tint, title: "Hintergrund-Ruhe (Test)",
+                                  detail: "Startseite: Wartezeit, bevor der Hintergrund der fokussierten Kachel folgt. Nur für den Vergleich am Gerät.",
+                                  options: BackdropRestTest.options,
+                                  selection: Binding(get: { BackdropRestTest.base(stored: restTest) }, set: { restTest = $0 }),
+                                  label: BackdropRestTest.label)
+            }
         }
     }
 }

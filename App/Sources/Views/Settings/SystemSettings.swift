@@ -28,27 +28,12 @@ struct SystemSettings: View {
                                 value: updateValue(status)) {
                     UpdatePage()
                 }
-                // The row stays while a search runs (no focus jump) and does nothing then.
-                SettingsRow(symbol: "arrow.clockwise", tint: tint, title: "Nach Update suchen",
-                            detail: "Fragt nach, ob es einen neueren Build gibt.",
-                            accessory: .value(updater.busy ? "Suche läuft …" : updateState(status)), reserveDetailSpace: false) {
-                    if !updater.busy { updater.check() }
-                }
                 SettingsLinkRow(symbol: "doc.text", tint: tint, title: "Lizenzen",
                                 detail: "Mitgelieferte Komponenten und ihre Lizenzen.") {
                     LicensesPage()
                 }
             }
             SystemMaintenanceRows()
-        }
-    }
-
-    private func updateState(_ s: SettingsSummary.UpdateStatus) -> String {
-        switch s {
-        case .unknown: "Nicht geprüft"
-        case .upToDate: "Aktuell"
-        case .available(let n): "Build " + (n.map(String.init) ?? "?") + " verfügbar"
-        case .newerInstalled: "Neuer als veröffentlicht"
         }
     }
 

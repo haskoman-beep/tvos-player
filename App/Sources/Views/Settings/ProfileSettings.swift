@@ -1,8 +1,8 @@
 import SwiftUI
 import PlayerCore
 
-/// Kategorie „Profil & Konten“ (§2.2): Statuskarte, Profile wechseln/anlegen/löschen, Konten, Schlüssel (wave S:
-/// TMDB, MDBList and TorBox), Fortschritt.
+/// Kategorie „Profil & Konten“ (§2.2): Statuskarte, Konten, Schlüssel (wave S:
+/// TMDB, MDBList and TorBox), Fortschritt, then the seldom used: Profile wechseln/anlegen/löschen.
 struct ProfileSettings: View {
     @Environment(AppModel.self) var model
     @State private var naming = false
@@ -15,6 +15,14 @@ struct ProfileSettings: View {
         let p = model.profile
         CategoryPage(.profile, facts: [SettingsSummary.profiles(model.stored.profiles.count) + " auf diesem Gerät"]
                          + SettingsSummary.profileMetrics(addons: p.addons.count, rows: p.home.rows.count, progress: p.progressSource)) {
+            AccountSettingsRows()
+            SettingsSection("Fortschritt") {
+                SettingsChoiceRow(symbol: "checkmark.circle", tint: tint, title: "Fortschritt & Gesehen",
+                                  detail: "Woher Weiterschauen und „gesehen“ kommen.",
+                                  options: ProgressSource.allCases, selection: model.binding(\.progressSource),
+                                  alwaysList: true,   // Review F-a M6: kein Zwischenwert (Trakt) beim Durchschalten
+                                  label: SettingsSummary.progressName)
+            }
             SettingsSection("Profile") {
                 ForEach(model.stored.profiles) { q in
                     let active = q.id == p.id
@@ -43,14 +51,6 @@ struct ProfileSettings: View {
             }
             // Review S M3: the page label says "this profile", the profile list itself is device-wide.
             SettingsFootnote("Die Profilliste gilt für das ganze Gerät.")
-            AccountSettingsRows()
-            SettingsSection("Fortschritt") {
-                SettingsChoiceRow(symbol: "checkmark.circle", tint: tint, title: "Fortschritt & Gesehen",
-                                  detail: "Woher Weiterschauen und „gesehen“ kommen.",
-                                  options: ProgressSource.allCases, selection: model.binding(\.progressSource),
-                                  alwaysList: true,   // Review F-a M6: kein Zwischenwert (Trakt) beim Durchschalten
-                                  label: SettingsSummary.progressName)
-            }
         }
         .sheet(isPresented: $naming) {
             NewProfileSheet(name: $newName) { name in

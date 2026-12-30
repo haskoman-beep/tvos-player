@@ -1,7 +1,7 @@
 import SwiftUI
 import PlayerCore
 
-/// Wave F-o round 2: Settings › Startseite › "Collection-Link hinzufügen". A link to a widget export, preview pack
+/// Wave F-o round 2: Settings › Startseite › „Collections importieren“: by phone, or by link. A link to a widget export, preview pack
 /// or collection export is fetched, detected and imported; stored links can be fetched again ("Aktualisieren").
 struct CollectionLinksPage: View {
     @Environment(AppModel.self) var model
@@ -12,8 +12,12 @@ struct CollectionLinksPage: View {
     private var trimmed: String { link.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        SettingsSubpage(title: "Collection-Links",
+        SettingsSubpage(title: "Collections importieren",
                         summary: store.links.isEmpty ? "Noch kein Link" : (store.links.count == 1 ? "1 Import" : "\(store.links.count) Importe")) {
+            SettingsSection("Am Handy") {
+                PhoneLinkRow(section: .quickImport, symbol: "iphone", tint: tint, title: "Am Handy einfügen",
+                             detail: "Collection-Link oder -Code, TMDB- oder Trakt-Liste")
+            }
             SettingsSection("Link hinzufügen") {
                 TextField("https://… (Widget-Export, Preview Pack oder Collection-Export)", text: $link)
                     .keyboardType(.URL)
