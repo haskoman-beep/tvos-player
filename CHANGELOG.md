@@ -63,6 +63,12 @@ commit that was built. After a release, `[Unreleased]` is renamed to `[Build <nu
   „Ruckler protokollieren“ (log hitches).
 - `tools/log_stats.py` evaluates the measuring lines of a device log; `tools/atv_install.mjs` installs a kept
   build; see `docs/rollback.md`.
+- „Stille Bühne“, part three (motion and loading): the focus moves on one quick curve and leaves a card a little faster
+  than it arrives; pressing pushes buttons, cards and rows in slightly and dims them. The hero picture crossfades
+  without a black moment in between. Loading cards breathe calmly in graphite, the source list shows three rows in
+  outline until sources arrive, and the player has a small start card with a white bar. The GIF of a focused
+  collection plays full screen behind the home page instead of in its tile. With „Bewegung reduzieren“ (reduce motion)
+  nothing scales, breathes or plays; focus and press stay visible. „Klassisch“ is unchanged.
 
 ### Changed
 - After resuming a title without an error, Back in the player leads straight to where you came from. The source list
