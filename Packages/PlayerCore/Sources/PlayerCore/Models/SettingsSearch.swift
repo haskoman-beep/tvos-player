@@ -105,6 +105,7 @@ public enum SettingsSearch {
         "controlBar": "Player", "badges": "Player Badges", "timeDisplay": "Player Restzeit Uhrzeit",
         "trackPanel": "Player Audio", "upNext": "Player Autoplay", "stillWatching": "Player", "episodes": "Serie Detailseite",
         "titleArt": "Logo Poster Detailseite", "pageStyle": "Design Theme Knöpfe Buttons Bühne Startseite Detailseite",
+        "watchedCards": "Gesehen Häkchen dunkel ausgegraut Kacheln",
     ]
 
     private static let rows: [SettingsSearchEntry] = [

@@ -72,6 +72,12 @@ public enum LookOptionCatalog {
                         choices: [LookChoice(raw: "klassisch", label: "Klassisch"),
                                   LookChoice(raw: "buehne", label: "Stille Bühne")],
                         availableFrom: .b4),
+        LookOptionEntry(area: .home, group: "Karten und Reihen", key: "watchedCards", label: "Gesehene Titel",
+                        help: "Abgedunkelt tritt in den Vorschlagsreihen zurück, was du schon gesehen hast. Platz und Häkchen "
+                            + "bleiben; mit dem Fokus ist das Bild wieder hell.",
+                        choices: [LookChoice(raw: "abgedunkelt", label: "Abgedunkelt"),
+                                  LookChoice(raw: "normal", label: "Normal")],
+                        availableFrom: .b4),
     ]
 
     /// All rows of Einstellungen › Aussehen: the 35 configurator options plus `extras`.

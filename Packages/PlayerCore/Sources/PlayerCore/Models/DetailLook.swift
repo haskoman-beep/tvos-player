@@ -14,22 +14,29 @@ public enum LookTitleArt: String, LookOption { case logo, poster }
 /// (full-screen hero) and the detail page (layout „links“) a low stage with a large title logo and free cards.
 public enum LookPageStyle: String, LookOption { case klassisch, buehne }
 
+/// „Gesehene Titel“ in the suggestion rows: dimmed below their tick (default), or like every other card.
+public enum LookWatchedCards: String, LookOption { case abgedunkelt, normal }
+
 /// The options outside the configurator. Task 5.3: the two detail options of the user's device test (23.11.) that the configurator does not have. Ruling
 /// 24.11.: they belong to the profile (`Profile.detailExtras`), outside `LookValues`, so `export.json`, the preset
 /// "Mein Look" and the import stay unchanged. Missing in older profiles → defaults; an unknown value falls back
 /// alone and is noted. Written only when it differs from the defaults (an untouched profile keeps its bytes).
-/// `pageStyle` („Seitenlook“) joined them later for the same reason.
+/// `pageStyle` („Seitenlook“) and `watchedCards` joined them later for the same reason.
 public struct LookDetailExtras: Codable, Sendable, Hashable {
     public var episodes: LookEpisodes
     public var titleArt: LookTitleArt
     public var pageStyle: LookPageStyle
+    public var watchedCards: LookWatchedCards
+
+    public var dimsWatched: Bool { watchedCards == .abgedunkelt }
 
     public init(episodes: LookEpisodes = .reihe, titleArt: LookTitleArt = .logo,
-                pageStyle: LookPageStyle = .klassisch) {
+                pageStyle: LookPageStyle = .klassisch, watchedCards: LookWatchedCards = .abgedunkelt) {
         self.episodes = episodes; self.titleArt = titleArt; self.pageStyle = pageStyle
+        self.watchedCards = watchedCards
     }
 
-    enum CodingKeys: String, CodingKey { case episodes, titleArt, pageStyle }
+    enum CodingKeys: String, CodingKey { case episodes, titleArt, pageStyle, watchedCards }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -38,14 +45,16 @@ public struct LookDetailExtras: Codable, Sendable, Hashable {
         episodes = c.decodeLenient(LookEpisodes.self, forKey: .episodes, default: d.episodes, report: r)
         titleArt = c.decodeLenient(LookTitleArt.self, forKey: .titleArt, default: d.titleArt, report: r)
         pageStyle = c.decodeLenient(LookPageStyle.self, forKey: .pageStyle, default: d.pageStyle, report: r)
+        watchedCards = c.decodeLenient(LookWatchedCards.self, forKey: .watchedCards, default: d.watchedCards, report: r)
     }
 
-    /// Raw value of a row key (`episodes`, `titleArt`, `pageStyle`), `nil` for other keys.
+    /// Raw value of a row key (`episodes`, `titleArt`, `pageStyle`, `watchedCards`), `nil` for other keys.
     public func rawValue(_ key: String) -> String? {
         switch key {
         case "episodes": episodes.rawValue
         case "titleArt": titleArt.rawValue
         case "pageStyle": pageStyle.rawValue
+        case "watchedCards": watchedCards.rawValue
         default: nil
         }
     }
@@ -64,10 +73,24 @@ public struct LookDetailExtras: Codable, Sendable, Hashable {
         case "pageStyle":
             guard let v = raw.map({ LookPageStyle(rawValue: $0) }) ?? d.pageStyle else { return false }
             pageStyle = v
+        case "watchedCards":
+            guard let v = raw.map({ LookWatchedCards(rawValue: $0) }) ?? d.watchedCards else { return false }
+            watchedCards = v
         default:
             return false
         }
         return true
+    }
+}
+
+/// Which home rows dim watched titles: suggestions only. What the user started, saved or waits for stays as it is.
+public enum WatchedDimming {
+    /// Black over the picture; the tick stands above it.
+    public static let opacity = 0.6
+
+    public static func applies(to content: RowContent) -> Bool {
+        guard case .list(let s) = content else { return false }
+        return s != .continueWatching && s != .watchlist && s != .upcoming
     }
 }
 

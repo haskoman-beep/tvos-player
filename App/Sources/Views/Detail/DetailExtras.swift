@@ -135,6 +135,7 @@ struct DetailExtras: View {
         }
         // Wave F-k R1: these tiles prefetch their sources too (badge); log line per page, after 2 s of rest.
         .environment(\.prefetchRow, PrefetchRow(key: key, title: title))
+        .environment(\.dimsWatchedCards, true)
     }
 
     private var similar: some View {

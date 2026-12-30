@@ -37,7 +37,7 @@ public enum AppearancePage: String, CaseIterable, Sendable, Hashable {
     public var sections: [Section] {
         switch self {
         case .home: [Section(title: "Titelbild", keys: ["heroStyle", "heroInfo", "heroTitle", "backdropFollowsFocus"]),
-                     Section(title: "Karten und Reihen", keys: ["corners", "rowSpacing", "rowTitle", "cardTitles", "expandPosters"]),
+                     Section(title: "Karten und Reihen", keys: ["corners", "rowSpacing", "rowTitle", "cardTitles", "expandPosters", "watchedCards"]),
                      Section(title: "Fokus-Effekt", keys: ["focusScale", "focusBorder", "focusShadow", "focusGlow"])]
         case .detail: [Section(title: "Aufbau", keys: ["layout", "titleArt", "descriptionLines", "cast"]),
                        Section(title: "Folgen und Quellen", keys: ["episodes", "sourceList"])]

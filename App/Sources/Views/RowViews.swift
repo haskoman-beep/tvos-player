@@ -328,6 +328,7 @@ struct HomeRowView: View {
                 }
                 // Wave F-k R1: row of these tiles for the visible-tile prefetch (order, log line).
                 .environment(\.prefetchRow, PrefetchRow(key: "home|\(row.id.uuidString)", title: title))
+                .environment(\.dimsWatchedCards, WatchedDimming.applies(to: row.content))
                 // Wave F-k: how many tiles know their quality (source cache only), again when a prefetch lands here.
                 .task(id: displayed.map(\.id)) { noteBadges() }
                 .onReceive(QualityBadgeCache.shared.stored) { ids in
@@ -606,7 +607,7 @@ struct HomeRowView: View {
         return out
     }
 
-    private static func resumeRoute(_ m: MetaPreview, _ e: WatchProgress) -> Route {
+    static func resumeRoute(_ m: MetaPreview, _ e: WatchProgress) -> Route {
         let title = e.season.map { EpisodeTitle.text(name: m.name, season: $0, episode: e.episode ?? 0) } ?? m.name
         return .streams(PlayRequest(type: e.season == nil ? "movie" : "series", id: e.id, title: title, item: m,
                                     season: e.season, episode: e.episode, resumeLastSource: true))
@@ -1201,11 +1202,33 @@ struct TileStatus: View {
 /// differs (the progress book changes every 10 s during playback, the state of most tiles does not).
 struct CardStateOverlay: View {
     @Environment(AppModel.self) var model
+    @Environment(\.dimsWatchedCards) private var dims
     let itemID: String
 
     var body: some View {
-        if let st = model.progress.cardState(itemID: itemID) { CardStateMarks(state: st).equatable() }
+        if let st = model.progress.cardState(itemID: itemID) {
+            if st.watched, dims, model.profile.detailExtras.dimsWatched { WatchedDim() }
+            CardStateMarks(state: st).equatable()
+        }
     }
+}
+
+/// Shade over the picture of a watched title, below its tick; gone while the card has the focus. Only watched cards of
+/// suggestion rows have it, so a focus step costs the others nothing.
+private struct WatchedDim: View {
+    @Environment(\.isFocused) private var focused
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Color.black.opacity(focused ? 0 : WatchedDimming.opacity)
+            .animation(theme.motion.focusAnimation, value: focused)
+            .allowsHitTesting(false)
+    }
+}
+
+extension EnvironmentValues {
+    /// Cards of suggestions (`WatchedDimming.applies`); set by the row or page.
+    @Entry var dimsWatchedCards = false
 }
 
 private struct CardStateMarks: View, Equatable {

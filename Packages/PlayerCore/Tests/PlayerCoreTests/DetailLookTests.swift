@@ -146,8 +146,8 @@ import Testing
 
 @Test func detailExtraRowsReadAndWriteTheProfileField() {
     var p = Profile(name: "X")
-    #expect(LookOptionCatalog.extras.map(\.key) == ["episodes", "titleArt", "pageStyle"])
-    #expect(LookOptionCatalog.rows.count == LookOptionCatalog.all.count + 3)
+    #expect(LookOptionCatalog.extras.map(\.key) == ["episodes", "titleArt", "pageStyle", "watchedCards"])
+    #expect(LookOptionCatalog.rows.count == LookOptionCatalog.all.count + 4)
     #expect(LookOptionCatalog.all.count == 35)
     #expect(p.lookRawValue("episodes") == "reihe")
     #expect(p.lookRawValue("titleArt") == "logo")
