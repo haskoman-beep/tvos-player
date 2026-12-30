@@ -11,7 +11,7 @@ struct StageWatchlistButton: View {
         if let action {
             let on = action == .watchlistRemove
             Button { Task { await model.perform(action, on: item) } } label: {
-                Label(on ? "Gemerkt" : "Merken", systemImage: on ? "bookmark.fill" : "bookmark")
+                Label(on ? "Gemerkt" : "Merken", systemImage: ActionSymbol.watchlist(on: on))
             }
             .buttonStyle(StageButtonStyle(kind: .circle, name: on ? "Gemerkt" : "Merken"))
         }
@@ -26,7 +26,7 @@ struct StageSeenButton: View {
     var body: some View {
         let seen = model.tileMenu(for: item, inContinueRow: false).contains(.markUnwatched)
         Button { Task { await model.perform(seen ? .markUnwatched : .markWatched, on: item) } } label: {
-            Label(seen ? "Gesehen" : "Als gesehen markieren", systemImage: seen ? "eye.fill" : "eye")
+            Label(seen ? "Gesehen" : "Als gesehen markieren", systemImage: ActionSymbol.seen(seen))
         }
         .buttonStyle(StageButtonStyle(kind: .circle, name: seen ? "Gesehen" : "Als gesehen"))
     }

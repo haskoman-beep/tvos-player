@@ -853,14 +853,14 @@ struct DetailView: View {
         }
     }
 
-    /// Task 5.3: a secondary button with the SF Symbol `film` (no Unicode sign).
+    /// Task 5.3: a secondary button with an SF Symbol (no Unicode sign).
     @ViewBuilder private func trailerButton(_ key: String) -> some View {
         let button = Button {
             // Doppeldruck: laufende Auflösung behalten, sonst ginge der Abbruch-Griff verloren.
             guard !trailerLoading else { return }
             trailerTask = Task { await playTrailer(key) }
         } label: {
-            ThemeButtonLabel(trailerLoading ? "Trailer wird geladen …" : "Trailer", symbol: "film")
+            ThemeButtonLabel(trailerLoading ? "Trailer wird geladen …" : "Trailer", symbol: ActionSymbol.trailer)
         }
         .focused($focus, equals: .trailer)
         if stage {
@@ -1380,7 +1380,7 @@ struct DetailView: View {
                         markOpenedPlayback()
                         navigate(.streams(model.moviePlayRequest(item, imdb: imdb, meta: meta, resumeLastSource: false)))
                     }
-                } label: { Label("Quelle wählen", systemImage: "list.bullet") }
+                } label: { Label("Quelle wählen", systemImage: ActionSymbol.otherSource) }
             }
             if !overview.isEmpty {
                 Button { showFullText = true } label: { Label("Ganze Beschreibung", systemImage: "text.alignleft") }
@@ -1389,11 +1389,11 @@ struct DetailView: View {
                 let seen = model.tileMenu(for: item, inContinueRow: false).contains(.markUnwatched)
                 Button { Task { await model.perform(seen ? .markUnwatched : .markWatched, on: item) } } label: {
                     Label(seen ? "Ganze Serie als ungesehen markieren" : "Ganze Serie als gesehen markieren",
-                          systemImage: seen ? "eye.slash" : "eye")
+                          systemImage: seen ? ActionSymbol.markUnwatched : ActionSymbol.seen(false))
                 }
             }
         } label: {
-            Label("Mehr", systemImage: "ellipsis")
+            Label("Mehr", systemImage: ActionSymbol.more)
         }
         .menuStyle(.button)
         .buttonStyle(StageButtonStyle(kind: .circle, name: "Mehr"))

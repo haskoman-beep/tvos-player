@@ -33,7 +33,7 @@ struct SearchStart: View {
                             ForEach(history.texts, id: \.self) { t in
                                 Button { onPick(t) } label: { chip(t) }.focused($focusedText, equals: t)
                             }
-                            Button(action: onClear) { chip("Verlauf löschen", symbol: "trash") }
+                            Button(action: onClear) { chip("Verlauf löschen", symbol: ActionSymbol.delete) }
                         }
                         .buttonStyle(ThemeTileButtonStyle())
                         .padding(.horizontal, Theme.Space.edge)

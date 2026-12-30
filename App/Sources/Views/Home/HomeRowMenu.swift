@@ -28,11 +28,11 @@ struct HomeRowMenuItems: View {
     let menu: HomeRowMenu
 
     var body: some View {
-        Button { menu.edit() } label: { Label("Reihe bearbeiten", systemImage: "slider.horizontal.3") }
+        Button { menu.edit() } label: { Label("Reihe bearbeiten", systemImage: ActionSymbol.editRow) }
         if menu.canMoveUp {
             Button { menu.moveToTop() } label: { Label("Ganz nach oben", systemImage: "arrow.up.to.line") }
         }
-        Button(role: .destructive) { menu.hide() } label: { Label("Reihe ausblenden …", systemImage: "eye.slash") }
-        Button(role: .destructive) { menu.delete() } label: { Label("Reihe löschen …", systemImage: "trash") }
+        Button(role: .destructive) { menu.hide() } label: { Label("Reihe ausblenden …", systemImage: ActionSymbol.hide) }
+        Button(role: .destructive) { menu.delete() } label: { Label("Reihe löschen …", systemImage: ActionSymbol.delete) }
     }
 }

@@ -651,7 +651,7 @@ struct HeroButtons: View {
             .focused($field, equals: .play)
             if let m = slides.current {
                 StageWatchlistButton(item: m).focused($field, equals: .watchlist)
-                Button { navigate(.detail(m)) } label: { Label("Details", systemImage: "info.circle") }
+                Button { navigate(.detail(m)) } label: { Label("Details", systemImage: ActionSymbol.detail) }
                     .buttonStyle(StageButtonStyle(kind: .circle, name: "Details"))
                     .focused($field, equals: .details)
             }
@@ -719,7 +719,7 @@ struct HeroButtons: View {
             .focused($field, equals: .play)
             .buttonStyle(ThemeActionButtonStyle())
             Button { if let m = slides.current { navigate(.detail(m)) } } label: {
-                Label("Details", systemImage: "info.circle")
+                Label("Details", systemImage: ActionSymbol.detail)
             }
             .focused($field, equals: .details)
             .buttonStyle(ThemeActionButtonStyle())

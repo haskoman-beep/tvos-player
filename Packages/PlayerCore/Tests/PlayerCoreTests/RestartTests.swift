@@ -42,3 +42,27 @@ private func book(position: Double, updated: Date) -> ProgressBook {
     #expect(TileMenuAction.restart.change == nil && TileMenuAction.otherSource.change == nil)
     #expect(!TileMenuAction.restart.removesTile(inContinueRow: true, inWatchlistRow: false))
 }
+
+/// Symbol set „Linie“ (30.12.2026): plain lines without a circle, one meaning per symbol in the whole app.
+@Test func tileMenuSymbolsAreThePlainLineSet() {
+    #expect(TileMenuAction.restart.symbol == "backward.end")
+    #expect(TileMenuAction.otherSource.symbol == "square.stack")
+    #expect(TileMenuAction.markWatched.symbol == "checkmark")
+    #expect(TileMenuAction.removeFromContinue.symbol == "xmark")
+    #expect(TileMenuAction.openDetail.symbol == "info")
+}
+
+@Test func actionSymbolsAreDistinctAndWithoutCircle() {
+    let all = TileMenuAction.allCases.map(\.symbol)
+        + [ActionSymbol.editRow, ActionSymbol.hide, ActionSymbol.delete, ActionSymbol.trailer, ActionSymbol.more]
+    #expect(Set(all).count == all.count)
+    #expect(!all.contains { $0.contains(".circle") })
+}
+
+/// The round buttons of the detail page show their state: outline = not yet, filled = done.
+@Test func toggleSymbolsShowTheirState() {
+    #expect(ActionSymbol.watchlist(on: false) == "bookmark")
+    #expect(ActionSymbol.watchlist(on: true) == "bookmark.fill")
+    #expect(ActionSymbol.seen(false) == "checkmark")
+    #expect(ActionSymbol.seen(true) == "checkmark.circle.fill")
+}

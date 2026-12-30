@@ -21,7 +21,7 @@ struct TileContextMenu: ViewModifier {
             content.contextMenu {
                 ForEach(model.tileMenu(for: item, inContinueRow: inContinueRow, canResume: resume != nil), id: \.self) { a in
                     Button(role: a == .removeFromContinue ? .destructive : nil) { run(a, item) } label: {
-                        Label(a.title, systemImage: Self.symbol(a))
+                        Label(a.title, systemImage: a.symbol)
                     }
                 }
                 if let row { HomeRowMenuItems(menu: row) }
@@ -47,18 +47,6 @@ struct TileContextMenu: ViewModifier {
         Task { await model.perform(a, on: m) }
     }
 
-    static func symbol(_ a: TileMenuAction) -> String {
-        switch a {
-        case .restart: "arrow.counterclockwise"
-        case .otherSource: "list.bullet"
-        case .watchlistAdd: "bookmark"
-        case .watchlistRemove: "bookmark.slash"
-        case .markWatched: "checkmark.circle"
-        case .markUnwatched: "arrow.uturn.backward.circle"
-        case .removeFromContinue: "xmark.circle"
-        case .openDetail: "info.circle"
-        }
-    }
 }
 
 extension View {

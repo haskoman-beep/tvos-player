@@ -221,8 +221,8 @@ private struct HomeManagerContent: View {
                 }
             }
             HStack(spacing: theme.space.xs) {
-                barButton(row, .hide, "Ausblenden …", "eye.slash") { hideCandidate = row }
-                barButton(row, .delete, "Löschen …", "trash") { deleteCandidate = row }
+                barButton(row, .hide, "Ausblenden …", ActionSymbol.hide) { hideCandidate = row }
+                barButton(row, .delete, "Löschen …", ActionSymbol.delete) { deleteCandidate = row }
             }
         }
         .padding(.leading, theme.space.l)
@@ -248,7 +248,7 @@ private struct HomeManagerContent: View {
         if !hidden.isEmpty {
             SettingsSectionLabel(title: "Ausgeblendet")
             ForEach(hidden) { row in
-                SettingsRow(symbol: "eye.slash", tint: Theme.CategoryTint.home.color, title: session.title(row),
+                SettingsRow(symbol: ActionSymbol.hide, tint: Theme.CategoryTint.home.color, title: session.title(row),
                             detail: session.info(row).detail, accessory: .value("Wieder einblenden"),
                             reserveDetailSpace: false) {
                     set(session.restore(row.id))
