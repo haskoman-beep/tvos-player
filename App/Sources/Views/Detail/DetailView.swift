@@ -77,8 +77,15 @@ struct DetailView: View {
     /// W3-4: `pending` = the invisible target that holds the focus while a series waits for its episodes.
     /// Fix round 1: `trailer` tagged, so a focus on it is never taken for "nothing focused".
     /// Stage: the round buttons beside the main one (`watchlist`, `seen`, `more`).
-    enum Focus: Hashable { case play, best, episode(String), overview, pending, trailer, watchlist, seen, more, season(Int) }
+    enum Focus: Hashable { case play, best, episode(String), overview, pending, trailer, watchlist, seen, more, retry, season(Int) }
     @FocusState private var focus: Focus?
+    /// Next episode and next air date, worked out once per state (several reads per focus step).
+    @State private var planCache = EpisodePlanCache()
+    /// „Erneut versuchen“ is on its way.
+    @State private var retryingEpisodes = false
+    /// Running number of the pick for „Sofort abspielen“: an older ranking that ends later is dropped.
+    @State private var choiceRun = 0
+    @State private var partialRanking = false
     /// Fokusziel mit Staffel (nil = Film bzw. keine Folgen) und Folgen-ID zum Hinscrollen.
     struct FocusTarget {
         var season: Int? = nil
@@ -203,13 +210,10 @@ struct DetailView: View {
             }
             // Welle G-a: nach dem Player neu wählen (8-h-Gedächtnis, letzte Quelle können sich geändert haben).
             if returning, let id = imdb { updateChoice(id) }
-            // Quellen schon im Cache (z. B. zweiter Besuch): Technik-Plaketten im ersten Bild, nicht erst nach dem Laden.
+            // Quellen schon im Cache (z. B. zweiter Besuch): Technik-Plaketten gleich, nicht erst nach dem Laden.
             // Task 3.8: one ranked list for the badges and the pick.
-            if best == nil, stages.isSeries == false, let id = imdb, let ranked = rankedCache(id), let b = DetailQuality.from(ranked) {
-                best = b
-                logFirstBadges("Technik aus Cache")
-                markLoad(.tech, source: cacheSource(id))
-                updateChoice(id, ranked: ranked)
+            if best == nil, stages.isSeries == false, let id = imdb, model.cachedStreams(id: id) != nil {
+                if techStarted { Task { await showCachedTech(id) } } else { startTech(id) }
             }
         }
         .task { await load() }
@@ -393,16 +397,39 @@ struct DetailView: View {
     /// episodes and merges with the TMDB texts already there.
     private func loadBase(_ id: String) async {
         guard !stages.baseSettled else { return }
-        let b = await model.baseMeta(type: metaType, imdb: id)
+        let answer = await model.baseMetaResult(type: metaType, imdb: id), b = answer.meta
         guard !stages.baseSettled else { return }
         baseHeld = b
-        stages.settleBase(meta: b, catalogType: item.type)
+        stages.settleBase(meta: b, catalogType: item.type, failed: !answer.complete)
         if !fullMerged, let m = MetaImageChoice.merge(base: b, addon: nil, localized: extra, preferAddonImages: addonImagesOn) {
             setMeta(m)
         }
         markLoad(.base)
         if stages.isSeries == false { startTech(id) }
         chooseSeasonIfReady()
+    }
+
+    /// „Erneut versuchen“ (also when the network is back): asks for the episodes once more.
+    private func retryEpisodes() {
+        guard let id = imdb, isSeries, !retryingEpisodes else { return }
+        RemoteLog.info("detail", "Folgen: erneuter Versuch")
+        retryingEpisodes = true
+        stages.retryEpisodes()
+        model.forgetAddonMetaFailure(type: metaType, imdb: id)
+        Task {
+            let answer = await model.baseMetaResult(type: metaType, imdb: id)
+            let m = await model.meta(type: metaType, imdb: id, log: true)
+            let onButton = focus == .retry
+            if let b = answer.meta { baseHeld = b }
+            if let m = m ?? answer.meta { setMetaKeepingSeason(m) }
+            stages.settleBase(meta: meta, catalogType: item.type, failed: !answer.complete)
+            stages.addonSettled = true
+            retryingEpisodes = false
+            guard !seasons.isEmpty else { return }
+            // The button is gone: on to the episode that comes next.
+            if onButton { await applyFocus(playbackFocusTarget(), reason: "Folgen nachgeladen") }
+            await translateSeason()
+        }
     }
 
     /// Stage 1: TMDB texts in the profile language (age rating, cast, trailer); merged with Cinemeta if it is there.
@@ -564,19 +591,9 @@ struct DetailView: View {
         guard !techStarted, stages.isSeries == false else { return }
         techStarted = true
         let opened = appeared ?? Date()
-        if best == nil, let ranked = rankedCache(imdb), let b = DetailQuality.from(ranked) {
-            best = b
-            logFirstBadges("Technik aus Cache")
-            markLoad(.tech, source: cacheSource(imdb))
-            updateChoice(imdb, ranked: ranked)
-            return
-        }
-        if best != nil {
-            markLoad(.tech, source: cacheSource(imdb))
-            return
-        }
         let id = imdb
         Task {
+            if await showCachedTech(id) { return }
             let list = await model.streams(type: "movie", id: id)
             // Phase 0a.2: parse the sources off the main actor (28.11.: 293/389/672 ms hangs right at
             // "Plaketten nach … (618/972 Quellen)"); the pick reuses the parse instead of a second one.
@@ -608,28 +625,15 @@ struct DetailView: View {
     }
 
     /// The next unwatched episode after the one played last (PlayerCore `EpisodeFocus`), also in the next season.
-    private var nextEpisode: MetaVideo? {
-        guard isSeries, let imdb else { return nil }
-        let videos = meta?.videos ?? []
-        let anchor = model.progress.latest(forItem: imdb).flatMap { p in
-            p.season.flatMap { s in p.episode.map { EpisodeRef(season: s, episode: $0) } }
-        }
-        guard let t = EpisodeFocus.target(episodes: EpisodeRef.list(from: videos), anchor: anchor,
-                                          isWatched: { r in videos.first { $0.season == r.season && $0.episode == r.episode }.map { isWatched($0, imdb) } ?? false })
-        else { return nil }
-        let next = videos.first { $0.season == t.season && $0.episode == t.episode }
-        // Stage: all watched, the main button starts the series over.
-        if stage, let v = next, isWatched(v, imdb), let first = EpisodeRef.list(from: videos).first {
-            return videos.first { $0.season == first.season && $0.episode == first.episode }
-        }
-        return next
-    }
+    private var nextEpisode: MetaVideo? { episodePlan.next }
 
     /// The next episode still to come, once every aired one is seen (or none has aired yet).
-    private var nextAir: NextAir? {
-        guard isSeries, let imdb, let videos = meta?.videos else { return nil }
-        if let v = nextEpisode, !isWatched(v, imdb) { return nil }
-        return NextAir.of(videos)
+    private var nextAir: NextAir? { episodePlan.nextAir }
+
+    /// Stage: with everything watched, the main button starts the series over.
+    private var episodePlan: EpisodePlan {
+        guard isSeries, let imdb, let videos = meta?.videos else { return EpisodePlan() }
+        return planCache.plan(videos: videos, book: model.progress, itemID: imdb, restarts: stage)
     }
 
     private func isWatched(_ v: MetaVideo, _ imdb: String) -> Bool {
@@ -774,29 +778,52 @@ struct DetailView: View {
     /// Task 3.7 (A-A-6): first intermediate result of this page's search: badges right away; the pick of
     /// „Sofort abspielen“ too, if there is one (no „Keine Quelle gefunden“ before the search is through).
     private func applyPartialStreams(_ list: [(addon: String, stream: StreamItem)]) {
-        guard stages.isSeries == false, best == nil, let id = imdb else { return }
-        // Task 3.8: parsed once for the badges and the pick.
-        let ranked = RankedStream.rank(list)
-        guard let q = DetailQuality.from(ranked) else { return }
+        // One ranking at a time: a later, longer list comes again soon.
+        guard stages.isSeries == false, best == nil, !partialRanking, let id = imdb else { return }
+        partialRanking = true
+        Task {
+            // Task 3.8: parsed once for the badges and the pick.
+            let (ranked, quality) = await Self.ranked(list)
+            partialRanking = false
+            guard best == nil, let quality else { return }
+            showPartial(quality, ranked: ranked, count: list.count, id: id)
+        }
+    }
+
+    private func showPartial(_ q: DetailQuality, ranked: [RankedStream], count: Int, id: String) {
         best = q
         let ms = appeared.map { Int(Date().timeIntervalSince($0) * 1000) } ?? -1
-        RemoteLog.info("detail", "Plaketten aus Zwischenstand nach \(ms) ms (\(list.count) Quellen)")
+        RemoteLog.info("detail", "Plaketten aus Zwischenstand nach \(ms) ms (\(count) Quellen)")
         logFirstBadges("Technik, Zwischenstand")
-        markLoad(.tech, source: "Zwischenstand, \(list.count) Quellen")
+        markLoad(.tech, source: "Zwischenstand, \(count) Quellen")
         if instantPlayOn, choice == nil, let pick = model.bestChoice(ranked: ranked, title: id) {
             RemoteLog.info("play", "Beste Wahl aus Zwischenstand: \(pick.reason.rawValue) · \(pick.addon)")
             choice = pick
         }
     }
 
-    /// Technik-Werte aus dem Quellen-Cache (keine Abfrage); nil ohne gecachte Quellen.
-    private func detailQuality(_ id: String) -> DetailQuality? {
-        rankedCache(id).flatMap { DetailQuality.from($0) }
+    /// Badges and pick from the cached sources, parsed once and off the main actor (hundreds of sources). False when
+    /// the cache has nothing to show, the search then has to run.
+    @discardableResult
+    private func showCachedTech(_ id: String) async -> Bool {
+        if best == nil {
+            guard let list = model.cachedStreams(id: id) else { return false }
+            let (ranked, quality) = await Self.ranked(list)
+            guard best == nil else { return true }
+            guard let quality else { return false }
+            best = quality
+            logFirstBadges("Technik aus Cache")
+            updateChoice(id, ranked: ranked)
+        }
+        markLoad(.tech, source: cacheSource(id))
+        return true
     }
 
-    /// Task 3.8: the cached sources with their traits parsed once (badges and pick share it); nil without cache.
-    private func rankedCache(_ id: String) -> [RankedStream]? {
-        model.cachedStreams(id: id).map { RankedStream.rank($0) }
+    private static func ranked(_ list: [(addon: String, stream: StreamItem)]) async -> ([RankedStream], DetailQuality?) {
+        await Task.detached(priority: .userInitiated) {
+            let ranked = RankedStream.rank(list)
+            return (ranked, DetailQuality.from(ranked))
+        }.value
     }
 
     /// Welle G-a: Beste Wahl neu bilden (Film). `list` = eben geholte Quellen; sonst aus dem Quellen-Cache
@@ -804,12 +831,22 @@ struct DetailView: View {
     /// Wave F-n: only with the setting „Sofort abspielen anzeigen“ (default off); off drops any earlier pick.
     /// Task 3.8: `ranked` = a list already ranked for the badges (no second parse).
     private func updateChoice(_ id: String, list: [(addon: String, stream: StreamItem)]? = nil, ranked: [RankedStream]? = nil) {
+        choiceRun += 1
         guard instantPlayOn else {
             choice = nil
             choiceChecked = false
             return
         }
-        guard let all = ranked ?? (list ?? model.cachedStreams(id: id)).map({ RankedStream.rank($0) }) else { return }
+        if let ranked { return takeChoice(id, from: ranked) }
+        guard let list = list ?? model.cachedStreams(id: id) else { return }
+        let run = choiceRun
+        Task {
+            let all = await Self.ranked(list).0
+            if run == choiceRun { takeChoice(id, from: all) }
+        }
+    }
+
+    private func takeChoice(_ id: String, from all: [RankedStream]) {
         let pick = model.bestChoice(ranked: all, title: id)
         if pick?.stream.id != choice?.stream.id || !choiceChecked {
             RemoteLog.info("play", pick.map { "Beste Wahl bereit: \($0.reason.rawValue) · \(BestChoice.detail($0.stream, primaryLanguage: model.sourceRankContext.primaryLanguage)) · \($0.addon)" }
@@ -934,8 +971,17 @@ struct DetailView: View {
 
     @ViewBuilder private func episodes(_ imdb: String) -> some View {
         if seasons.isEmpty {
-            Text("Keine Folgen gefunden.").textRole(.rowDetail)
-            if !stage, overview.isEmpty && extra?.trailerYouTube == nil { FocusAnchor(kind: .back) }   // N6
+            // An addon failure counts too: Cinemeta may just not know the series.
+            let failed = retryingEpisodes || stages.episodeGap == .failed
+                || stages.episodeGap == .empty && model.addonMetaFailed(type: metaType, imdb: imdb)
+            VStack(alignment: .leading, spacing: Theme.Space.m) {
+                Text(retryingEpisodes || stages.episodeGap == .loading ? "Folgen werden geladen …"
+                     : failed ? "Die Folgen konnten nicht geladen werden." : "Keine Folgen gefunden.").textRole(.rowDetail)
+                if failed { retryButton }
+            }
+            .onReceive(NetworkReturn.shared.$generation.dropFirst()) { _ in if failed { retryEpisodes() } }
+            .padding(.top, stage ? 40 : 0)   // clears the name under the focused round button
+            if !failed, !stage, overview.isEmpty && extra?.trailerYouTube == nil { FocusAnchor(kind: .back) }   // N6
         } else if stage {
             stageEpisodes(imdb)
         } else {
@@ -947,6 +993,13 @@ struct DetailView: View {
                 episodeList(eps, imdb: imdb)
             }
         }
+    }
+
+    /// Stays while the retry runs, so the focus has its place.
+    @ViewBuilder private var retryButton: some View {
+        let button = Button { retryEpisodes() } label: { ThemeButtonLabel("Erneut versuchen", symbol: "arrow.clockwise") }
+            .focused($focus, equals: .retry)
+        if stage { button.buttonStyle(StageButtonStyle(kind: .tall)) } else { button.buttonStyle(ThemeButton(.secondary)) }
     }
 
     private var seasonBar: some View {
@@ -996,9 +1049,26 @@ struct DetailView: View {
                                         @ViewBuilder label: @escaping (EpisodeLabelData) -> L) -> some View {
         let data = episodeData(v, imdb: imdb)
         return Button { openEpisode(v, imdb: imdb) } label: { label(data) }
-            .modifier(EpisodeTextMenu(data: data, season: v.season ?? season) { episodeText = $0 })
+            .modifier(episodeMenu(v, data, imdb: imdb))
             .focused($focus, equals: isFirst && !stage ? .play : .episode(v.id))
             .id(v.id)
+    }
+
+    private func episodeMenu(_ v: MetaVideo, _ data: EpisodeLabelData, imdb: String) -> EpisodeMenu {
+        let s = v.season ?? season
+        return EpisodeMenu(data: data, season: s, offersUpTo: episodePlan.offersUpTo(EpisodeRef(season: s, episode: data.number)),
+                           mark: { markEpisode(v, $0, imdb: imdb) }, show: { episodeText = $0 })
+    }
+
+    private func markEpisode(_ v: MetaVideo, _ action: EpisodeMenuAction, imdb: String) {
+        let videos = meta?.videos ?? [], ref = EpisodeRef(season: v.season ?? season, episode: v.episode ?? 0)
+        let released = Dictionary(videos.map { (EpisodeRef(season: $0.season ?? 0, episode: $0.episode ?? 0), $0.released) }) { a, _ in a }
+        let refs = action == .watchedUpTo ? EpisodeMarks.upTo(ref, in: EpisodeRef.list(from: videos)) { r in
+            model.progress.isEpisodeWatched(series: imdb, season: r.season, episode: r.episode,
+                                            released: released[EpisodeRef(season: r.season, episode: r.episode)] ?? nil)
+        } : [ref]
+        let item = progressItem(imdb), meta = meta
+        Task { await model.markEpisodes(refs, watched: action != .unwatched, item: item, meta: meta) }
     }
 
     private func openEpisode(_ v: MetaVideo, imdb: String, resumeLastSource: Bool = false) {
@@ -1450,7 +1520,7 @@ struct DetailView: View {
                                     .focused($focus, equals: .episode(v.id))
                                     .accessibilityLabel(data.heading)
                                     .accessibilityValue(data.watched ? "Gesehen" : "")
-                                    .modifier(EpisodeTextMenu(data: data, season: v.season ?? season) { episodeText = $0 })
+                                    .modifier(episodeMenu(v, data, imdb: imdb))
                                 StageEpisodeCaption(title: data.heading, detail: [v.runtime, v.released.map(ISODate.germanDay)],
                                                     lowered: focus == .episode(v.id))
                             }

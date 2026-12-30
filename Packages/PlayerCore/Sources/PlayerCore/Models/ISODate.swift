@@ -28,8 +28,11 @@ public enum ISODate {
     }
 
     /// Zeitpunkt mit Uhrzeit, sonst reines Datum "JJJJ-MM-TT" (Mitternacht UTC, auch mit angehängter Uhrzeit).
+    /// The usual forms (at most milliseconds, which the formatters cut to) are read by hand: an episode list can be
+    /// thousands of dates.
     public static func parse(_ s: String) -> Date? {
-        formatters.withLock {
+        if s.utf8.count <= 24, let d = NuvioSeriesWatched.fastDate(s) { return d }
+        return formatters.withLock {
             $0.fractional.date(from: s) ?? $0.internet.date(from: s) ?? $0.fullDate.date(from: String(s.prefix(10)))
         }
     }

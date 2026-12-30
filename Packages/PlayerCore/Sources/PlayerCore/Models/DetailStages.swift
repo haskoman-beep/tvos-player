@@ -13,6 +13,8 @@ public struct DetailStages: Sendable, Equatable {
     public var isSeries: Bool?
     /// Cinemeta answered, failed or hit its limit.
     public var baseSettled = false
+    /// Cinemeta gave no real answer (error, limit): an empty episode list then says nothing about the series.
+    public private(set) var baseFailed = false
     /// TMDB answered, failed, or there is no key. With the ID `.missing` TMDB is never fetched; the rules then treat
     /// it as settled (`imagesSettled`, `complete`) whatever this flag says.
     public var localizedSettled = false
@@ -42,6 +44,19 @@ public struct DetailStages: Sendable, Equatable {
     /// empty; the page then shows its empty episode state.
     public var showsEpisodes: Bool { isSeries == true && idKnown && baseSettled }
 
+    /// Why a series shows no episodes.
+    public enum EpisodeGap: Sendable, Equatable { case loading, failed, empty }
+
+    /// For an empty episode list: the metadata addon may still bring episodes; after it a failed Cinemeta is an error
+    /// to try again, a real answer without episodes is an empty series.
+    public var episodeGap: EpisodeGap { addonSettled ? (baseFailed ? .failed : .empty) : .loading }
+
+    /// „Erneut versuchen“: Cinemeta and the addon are asked again; the page keeps its type and its episode area.
+    public mutating func retryEpisodes() {
+        baseFailed = false
+        addonSettled = false
+    }
+
     /// Cast, trailers and the rest of the localized extras: ID known and TMDB settled.
     public var showsExtras: Bool { idKnown && localizedSettled }
 
@@ -61,8 +76,10 @@ public struct DetailStages: Sendable, Equatable {
 
     /// Cinemeta answered (`meta`) or failed/hit its limit (`nil`). A title without a fixed type gets it here with the
     /// page's old rule: episodic by `catalogType`, or by more than one video in the meta; no meta → movie.
-    public mutating func settleBase(meta: MetaDetail?, catalogType: String) {
+    /// `failed`: no real answer came (`AddonMetaFetch.Base.complete` is false).
+    public mutating func settleBase(meta: MetaDetail?, catalogType: String, failed: Bool = false) {
         baseSettled = true
+        baseFailed = failed
         isSeries = isSeries ?? ContentKind.isEpisodic(type: catalogType, hasVideos: (meta?.videos?.count ?? 0) > 1)
     }
 

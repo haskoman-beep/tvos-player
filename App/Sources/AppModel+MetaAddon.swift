@@ -103,6 +103,19 @@ extension AppModel {
         return (true, .none, AddonMetaCache.inFlight[key]?.task)
     }
 
+    /// The metadata addon's last answer for this title was a failure (remembered for 10 minutes).
+    func addonMetaFailed(type: String, imdb: String) -> Bool {
+        if case .failed = addonState(type: type, imdb: imdb).fresh { return true }
+        return false
+    }
+
+    /// „Erneut versuchen“: a remembered failure must not answer for the addon again.
+    func forgetAddonMetaFailure(type: String, imdb: String) {
+        guard addonMetaFailed(type: type, imdb: imdb),
+              let a = MetaImageChoice.metadataAddon(in: profile.addons, type: type, id: imdb) else { return }
+        AddonMetaCache.entries[AddonMetaCache.key(a, type: type, id: imdb)] = nil
+    }
+
     /// DET-04: `mergedMeta` plus `rememberMeta`, decided by `MergedMetaCache.plan`. An addon answer that came after
     /// the 3 s wait but before the merge ended is merged again and stored. W3-2: an answer after the merge leaves the
     /// open page as it is but fills the cache for the next visit. A failed or cancelled addon request stores nothing.

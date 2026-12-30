@@ -141,21 +141,33 @@ struct EpisodeText: Identifiable {
     var id: String { title }
 }
 
-/// Long press on an episode: read its whole description (the card cuts it after two lines). No menu without a text.
-struct EpisodeTextMenu: ViewModifier {
+/// What the long-press menu of an episode does.
+enum EpisodeMenuAction { case watched, unwatched, watchedUpTo }
+
+/// Long press on an episode: watched or not, everything up to it, and its whole description (the card cuts it).
+struct EpisodeMenu: ViewModifier {
     let data: EpisodeLabelData
     let season: Int
+    /// An episode before it is still open (`EpisodePlan.offersUpTo`).
+    let offersUpTo: Bool
+    let mark: (EpisodeMenuAction) -> Void
     let show: (EpisodeText) -> Void
 
     func body(content: Content) -> some View {
-        if let text = data.overview, !text.isEmpty {
-            content.contextMenu {
+        content.contextMenu {
+            if data.watched {
+                Button { mark(.unwatched) } label: { Label("Als ungesehen markieren", systemImage: ActionSymbol.markUnwatched) }
+            } else {
+                Button { mark(.watched) } label: { Label("Als gesehen markieren", systemImage: ActionSymbol.episodeSeen) }
+            }
+            if offersUpTo {
+                Button { mark(.watchedUpTo) } label: { Label("Alle bis hier als gesehen markieren", systemImage: ActionSymbol.seenUpTo) }
+            }
+            if let text = data.overview, !text.isEmpty {
                 Button { show(EpisodeText(title: "S\(season) F\(data.number) · \(data.title)", text: text)) } label: {
                     Label("Beschreibung lesen", systemImage: "text.alignleft")
                 }
             }
-        } else {
-            content
         }
     }
 }

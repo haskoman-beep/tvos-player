@@ -168,3 +168,29 @@ private func meta(_ img: String, rating: String?) throws -> MetaDetail {
     s.addonSettled = true
     #expect(s.imagesSettled(preferAddonImages: true, hasAddon: true))
 }
+
+// MARK: No episodes: failed, still loading or none
+
+@Test func failedEpisodeRequestIsNotAnEmptySeries() {
+    var s = DetailStages(id: .known("tt1"), isSeries: true)
+    s.settleBase(meta: nil, catalogType: "series", failed: true)
+    #expect(s.showsEpisodes)
+    #expect(s.episodeGap == .loading)      // the metadata addon may still bring them
+    s.addonSettled = true
+    #expect(s.episodeGap == .failed)
+}
+
+@Test func answeredSeriesWithoutEpisodesIsEmpty() {
+    var s = DetailStages(id: .known("tt1"), isSeries: true)
+    s.settleBase(meta: nil, catalogType: "series")
+    s.addonSettled = true
+    #expect(s.episodeGap == .empty)
+}
+
+@Test func retryAsksAgainWithoutTakingTheEpisodeAreaAway() {
+    var s = DetailStages(id: .known("tt1"), isSeries: true)
+    s.settleBase(meta: nil, catalogType: "series", failed: true)
+    s.addonSettled = true
+    s.retryEpisodes()
+    #expect(s.showsEpisodes && s.episodeGap == .loading)
+}
