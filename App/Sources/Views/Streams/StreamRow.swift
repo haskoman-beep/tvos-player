@@ -86,7 +86,7 @@ private struct StreamRowStage: View {
                         ForEach(info.badges) { ThemeBadge($0, size: .detail, surface: surface) }
                     }
                 }
-                if let cache = info.cache { ThemeBadge(cache, size: .sources, surface: surface) }
+                if let cache = info.cache { SourceStatus(badge: cache, surface: surface) }
             }
             .frame(width: 330, alignment: .leading)
             StreamRowBody(text: info.text)
@@ -95,6 +95,31 @@ private struct StreamRowStage: View {
                 if let addon { Text(addon).textRoleInRow(.rowDetail).lineLimit(1) }
             }
             .fixedSize()
+        }
+    }
+}
+
+/// Cache state of a source. „Klassisch“: the badge. „Stille Bühne“: a dot and the words, no coloured block; on the white
+/// focus both are dark enough to read.
+private struct SourceStatus: View {
+    let badge: QualityBadge
+    let surface: ThemeBadge.Surface
+    @Environment(\.theme) private var theme
+
+    private var tone: Theme.Tone { badge.tone == .ready ? .ok : .warn }
+
+    var body: some View {
+        if theme.stage {
+            let onFocus = surface == .focusedRow
+            HStack(spacing: theme.space.xs) {
+                Circle().fill(onFocus ? tone.onFocusColor : tone.color).frame(width: 9, height: 9)
+                Text(badge.displayText).foregroundStyle(onFocus ? tone.onFocusColor : Theme.Stage.secondary)
+            }
+            .font(theme.type.stage(27, .medium)).lineLimit(1).fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(badge.spokenText)
+        } else {
+            ThemeBadge(badge, size: .sources, surface: surface)
         }
     }
 }
@@ -182,7 +207,7 @@ private struct StreamRowClassic: View {
                         Text(parts.text.name).textRoleInRow(.rowTitleEmphasis)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let cache = parts.cache { ThemeBadge(cache, size: .sources, surface: parts.surface) }
+                    if let cache = parts.cache { SourceStatus(badge: cache, surface: parts.surface) }
                 }
                 .frame(width: 330, alignment: .leading)
             }
@@ -205,7 +230,7 @@ private struct StreamRowCompact: View {
                     .lineLimit(1)
                     .frame(maxWidth: 330, alignment: .leading)
             }
-            if let cache = parts.cache { ThemeBadge(cache, size: .sources, surface: parts.surface) }
+            if let cache = parts.cache { SourceStatus(badge: cache, surface: parts.surface) }
             Text(parts.firstLine).textRoleInRow(.rowDetail)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -255,7 +280,7 @@ private struct StreamRowCard: View {
     @ViewBuilder private var badgeRow: some View {
         if parts.cache != nil || parts.addon != nil {
             HStack(spacing: theme.space.xs) {
-                if let cache = parts.cache { ThemeBadge(cache, size: .sources, surface: parts.surface) }
+                if let cache = parts.cache { SourceStatus(badge: cache, surface: parts.surface) }
                 if let addon = parts.addon { Text(addon).textRoleInRow(.rowDetail).lineLimit(1) }
             }
         }
