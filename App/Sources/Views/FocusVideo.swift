@@ -184,6 +184,11 @@ final class FocusVideoPlayer {
     private var currentURL: URL?
     /// "gestartet" per focus, but at most once per tile and sound state in 30 s (fast browsing should not flood).
     private var loggedStarts: [String: Date] = [:]
+    /// Step times of the running start, logged with its first picture (only for starts that are logged at all).
+    private var steps = TileVideoSteps()
+    private var startedAt: Date?
+    /// Taking down the previous tile's video (it falls into the focus move); named with the next start.
+    private var teardownSeconds = 0.0
 
     private init() {
         let center = NotificationCenter.default
@@ -208,7 +213,12 @@ final class FocusVideoPlayer {
         guard !mainPlayback else { return false }
         generation += 1
         let gen = generation
+        startedAt = nil
+        let asked = Date()
         teardown()
+        steps = TileVideoSteps()
+        steps.add(.teardown, seconds: teardownSeconds)
+        teardownSeconds = 0
         self.owner = owner
         self.tile = tile
         self.currentURL = url
@@ -241,9 +251,14 @@ final class FocusVideoPlayer {
             fadeOutPlan = FocusVideoAudio.fadeOutPlan(duration: d)
             guard gen == generation, self.owner == owner, !mainPlayback, !Task.isCancelled else { return false }
         }
-        audible = FocusVideoAudio.audible(setting: sound, hasAudioTrack: hasAudio, mainPlayback: mainPlayback, loopsDone: 0)
-        if audible { prepareAudioSession() }
+        if FocusVideoAudio.audible(setting: sound, hasAudioTrack: hasAudio, mainPlayback: mainPlayback, loopsDone: 0) {
+            let seconds = await activateAudioSession()
+            guard gen == generation, self.owner == owner, !mainPlayback, !Task.isCancelled else { return false }
+            steps.add(.session, seconds: seconds)
+            audible = true
+        }
 
+        let setup = Date()
         let p = player ?? makePlayer()
         player = p
         p.isMuted = !audible
@@ -278,12 +293,14 @@ final class FocusVideoPlayer {
                 Task { @MainActor in FocusVideoPlayer.shared.secondPassStarted(generation: gen) }
             }
         }
+        steps.add(.setup, seconds: Date().timeIntervalSince(setup))
         // Plays once the tile's layer is attached (no frames lost before the picture is there).
         let soundText = audible ? "Ton an" : (sound ? "Ton aus, keine Tonspur" : "Ton aus")
         FrameMeter.event(.tileVideo)
         let logKey = "\(tile)|\(soundText)"
         if loggedStarts[logKey].map({ Date().timeIntervalSince($0) >= 30 }) ?? true {
             loggedStarts[logKey] = Date()
+            startedAt = asked
             RemoteLog.info("bilder", "Kachel-Video: \(tile) gestartet (\(soundText))")
         }
         return true
@@ -294,8 +311,10 @@ final class FocusVideoPlayer {
         guard owner == self.owner, let player else { return }
         if let old = layerView, old !== view { old.playerLayer.player = nil }
         layerView = view
-        view.playerLayer.player = player
-        if looper != nil, player.rate == 0 { player.play() }
+        timed(.attach) {
+            view.playerLayer.player = player
+            if looper != nil, player.rate == 0 { player.play() }
+        }
     }
 
     func detach(_ view: FocusPlayerLayerView) {
@@ -305,6 +324,10 @@ final class FocusVideoPlayer {
 
     /// First picture is on screen: fade the sound in (after a short quiet wait).
     func layerReady(owner: UUID) {
+        if owner == self.owner, let at = startedAt {
+            startedAt = nil
+            RemoteLog.info("bilder", steps.text(tile: tile, firstPictureMs: Int(Date().timeIntervalSince(at) * 1000)))
+        }
         guard owner == self.owner, audible, let p = player else { return }
         let gen = generation
         fadeTask?.cancel()
@@ -349,14 +372,32 @@ final class FocusVideoPlayer {
         return p
     }
 
+    private func timed(_ step: TileVideoSteps.Step, _ work: () -> Void) {
+        let t = Date()
+        work()
+        steps.add(step, seconds: Date().timeIntervalSince(t))
+    }
+
+    private static let sessionQueue = DispatchQueue(label: "focusvideo.session", qos: .userInitiated)
+
     /// Sound only: category playback, never deactivated (the main player sets its own mode when it starts).
-    private func prepareAudioSession() {
+    /// `setActive` is a blocking call to the audio server, so it runs on a queue of its own instead of the main thread;
+    /// the category stays here, in order with the main player's. Returns how long the activation took.
+    private func activateAudioSession() async -> Double {
         let s = AVAudioSession.sharedInstance()
-        if s.category != .playback { try? s.setCategory(.playback, mode: .default) }
-        try? s.setActive(true)
+        if s.category != .playback { timed(.setup) { try? s.setCategory(.playback, mode: .default) } }
+        return await withCheckedContinuation { done in
+            Self.sessionQueue.async {
+                let t = Date()
+                try? AVAudioSession.sharedInstance().setActive(true)
+                done.resume(returning: Date().timeIntervalSince(t))
+            }
+        }
     }
 
     private func teardown() {
+        let began = Date()
+        defer { teardownSeconds += Date().timeIntervalSince(began) }
         fadeTask?.cancel()
         fadeTask = nil
         loopObservation = nil
