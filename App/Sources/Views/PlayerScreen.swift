@@ -265,6 +265,15 @@ struct PlayerControls<E: PlaybackEngine>: View {
     var onStartAudio: ((Int) -> Void)? = nil
     var sideExtras: PlayerExtras? = nil
     @State var sideOpen = false
+    /// Quick buttons of „Stille Bühne“: the focus is asked for; `quickActive` is what counts.
+    @State private var quick = false
+    @State private var quickChangedAt: Double?
+    @State private var quickStep = PlayerControlBar.QuickStep()
+    /// A quick button was pressed: the same Select can reach the surface too.
+    @State private var quickPressedAt: Double = -1
+    /// Where the panel opens when a quick button opened it.
+    @State var sidePage: SidePanelPage?
+    @State private var trackColumn: TrackPanelColumn?
     @State var sideAfterClose: (@MainActor () -> Void)?
     /// Source switch from the side panel: record no progress on the way out (`SidePanelExit.sourceSwitch`).
     @State var sideHoldsProgress = false
@@ -363,7 +372,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 overlay.transition(.opacity)
             }
             if let n = upNext, nextTitle != nil { upNextCard(n) }
-            SleepTimerNotice(seconds: sleepNotice, selectTaken: skip.holdsFocus || upNextHoldsFocus)
+            SleepTimerNotice(seconds: sleepNotice, selectTaken: skip.holdsFocus || upNextHoldsFocus || quickActive)
             SkipSegmentButton(controller: skip, engine: engine, lookup: skipLookup,
                               onBeforeSkip: {
                                   guard !leaving else { return false }   // geordneter Ausstieg: kein Sprung auf die stoppende Engine
@@ -390,17 +399,23 @@ struct PlayerControls<E: PlaybackEngine>: View {
         }
         // Steht der Überspringen-Knopf oder die Up-next-Karte (Knöpfe, Entscheidung 26.11.), bekommt sie den Fokus;
         // Befehle unten erreichen die Fläche weiterhin.
-        .focusable(!skip.holdsFocus && !upNextHoldsFocus)
+        .focusable(!skip.holdsFocus && !upNextHoldsFocus && !quickActive)
         .focused($surfaceFocused)
         .onChange(of: skip.holdsFocus) { _, held in if !held && !upNextHoldsFocus { surfaceFocused = true } }
         .onChange(of: upNextHoldsFocus) { _, held in if !held && !skip.holdsFocus { surfaceFocused = true } }
+        .onChange(of: quickActive) { _, on in
+            if on { return }
+            quick = false
+            if !skip.holdsFocus && !upNextHoldsFocus { surfaceFocused = true }
+        }
         .onPlayPauseCommand { MainThreadWatchdog.note("Taste Play/Pause"); guard !leaving else { return }; onUserInput(); skip.noteKey(); if scrub.isActive { lastToggle = Date(); confirmScrub(); return }; togglePlay() }   // G-a R1: Doppel als MP-Toggle fällt in den 350-ms-Filter
         .onTapGesture {   // Klick auf das Touchpad (Mitte) pausiert ebenfalls
             MainThreadWatchdog.note("Taste Select")
             guard !leaving else { return }   // geordneter Ausstieg läuft (schwarz): keine Eingaben mehr
             if scrub.isActive { onUserInput(); confirmScrub(); return }   // Select bestätigt das Spulen
             // Select auf dem Überspringen-Knopf überspringt nur, kein zusätzliches Pausieren; ebenso die Up-next-Knöpfe.
-            guard !skip.holdsFocus, !upNextHoldsFocus else { return }
+            guard !skip.holdsFocus, !upNextHoldsFocus, !quickActive else { return }
+            if ProcessInfo.processInfo.systemUptime - quickPressedAt < 0.5 { return }
             // Review M1: the Select that pressed „Abbrechen“ must not also pause.
             if ProcessInfo.processInfo.systemUptime - upNextCancelledAt < 0.5 {
                 RemoteLog.info("player", "Up-next: Select nach Abbrechen ignoriert"); return
@@ -425,6 +440,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 withAnimation(theme.motion.gated(.default)) { upNext = nil }; upNextCancelled = true
                 RemoteLog.info("player", "Up-next abgebrochen (Pfeil, ohne Knopf-Fokus)"); return
             }
+            if quickActive, dir == .left || dir == .right {   // along the quick buttons, no jump
+                quickStep = .init(count: quickStep.count &+ 1, forward: dir == .right); poke(); return
+            }
             // Beim Spulen verschieben ◀/▶ das Ziel; kurz nach einer Wischbewegung zählen sie nicht als Sprung.
             if scrub.isActive { if dir == .left { scrub.nudge(-10) } else if dir == .right { scrub.nudge(10) }; poke(); return }
             if dir == .left || dir == .right, scrub.suppressesMove() { return }
@@ -432,8 +450,8 @@ struct PlayerControls<E: PlaybackEngine>: View {
             switch dir {
             case .left: queueSeek(-10)
             case .right: queueSeek(10)
-            case .down: openTracks(.clickDown)
-            case .up: openTracks(.clickUp)
+            case .down: vertical(.clickDown)
+            case .up: vertical(.clickUp)
             default: break
             }
             poke()
@@ -441,6 +459,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         .onExitCommand {
             MainThreadWatchdog.note("Taste Menu")
             guard !leaving else { return }
+            if quickActive { onUserInput(); setQuick(false); poke(); return }   // back to the picture first
             if scrub.cancel() { onUserInput(); return }   // Menü bricht zuerst das Spulen ab
             if skip.dismissPrompt() { onUserInput(); return }   // Menü schließt zuerst den Überspringen-Knopf
             if pauseCard.dismiss() { onUserInput(); poke(); return }   // Wave P-b: Menu closes only the pause card
@@ -487,14 +506,14 @@ struct PlayerControls<E: PlaybackEngine>: View {
             surfaceFocused = true
             if loadTask == nil { sleep.titleStarted(sleepTitleID) }
             scrub.attach(engine: engine,
-                         canScrub: { !leaving && !showTracks && upNext == nil && !skip.holdsFocus && failureNotice == nil
+                         canScrub: { !leaving && !showTracks && !quickActive && upNext == nil && !skip.holdsFocus && failureNotice == nil
                                      && !restorePending && !restoring && jumpsPossible },
                          edges: { SkipSegments.snapEdges(skip.segments) + engine.chapterMarks.map(\.start) },
                          holdAllowed: { !leaving },
                          holdOrigin: { fastSeekOrigin(forward: $0) },
                          holdLimit: { FastSeek.upperLimit(duration: engine.duration, creditsStart: skip.upNextAt, origin: $0) },
                          // F-h2: im offenen Panel ist senkrechtes Wischen ein Listenschritt (kein Öffnen, kein Log-Rauschen).
-                         swipe: { if !showTracks { openTracks($0) } },
+                         swipe: { if !showTracks { vertical($0) } },
                          verticalQuiet: { showTracks })
             idleTick(failed: failureNotice != nil || loadError != nil)
             NowPlayingBridge.route(engine, handlers: .init(context: { RemoteTransportContext(isPlaying: engine.isPlaying, isBusy: engine.isLoading, position: pendingSeek ?? engine.currentTime, inputBlocked: leaving || scrub.isActive || showTracks || failureNotice != nil, upNextShowing: upNext != nil, sinceLastPress: Date().timeIntervalSince(lastToggle)) }, toggle: { MainThreadWatchdog.note("Taste Play/Pause (System)"); onUserInput(); togglePlay() }, seekBy: { MainThreadWatchdog.note("Taste Sprung (System)"); onUserInput(); queueSeek($0); poke() }))
@@ -536,7 +555,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
             if sideOpen, let sideExtras { sidePanel(sideExtras) }   // Wave P-b
             else {
                 // Task 5.4: one panel for Seite / Unten / Mitte (PlayerTrackPanel.swift).
-                PlayerTrackPanel(engine: engine, profile: profile, style: trackStyle, sourceURL: url, audioLocked: restorePending,
+                PlayerTrackPanel(engine: engine, profile: profile, style: trackStyle, startColumn: trackColumn, sourceURL: url, audioLocked: restorePending,
                                  shownLock: trackLock, lock: { trackLock }, onAudioSwitch: { reloadMemory.userChose(); beginAudioSwitch($0) },
                                  onRemember: { if case .offset = $0 {} else { reloadMemory.userChose() }; onRemember?($0) }, onCoverBottom: { coverBottom = $0 },
                                  onSubtitleStyle: onSubtitleStyle)
@@ -876,7 +895,9 @@ struct PlayerControls<E: PlaybackEngine>: View {
     private var overlay: some View {
         let _ = tick
         let look = profile.themeLook.player
-        return PlayerControlBar(mode: look.controlBar, content: controlBarContent(look), onHeight: { controlsHeight = $0 })
+        return PlayerControlBar(mode: look.controlBar, content: controlBarContent(look), onHeight: { controlsHeight = $0 },
+                                onQuick: { pressQuick($0) }, onQuickMoved: { onUserInput(); poke() },
+                                onQuickMissed: { RemoteLog.info("player", "Schnellknöpfe ohne Fokus"); setQuick(false) })
     }
 
     private func controlBarContent(_ look: LookPlayer) -> PlayerControlBar.Content {
@@ -900,7 +921,54 @@ struct PlayerControls<E: PlaybackEngine>: View {
             tracksDown: !SidePanelGesture.opensDownward(trackStyle: trackStyle),
             sideHint: pages.flatMap { SidePanelMenu.hint(trackStyle: trackStyle, pages: $0) },   // Wave P-b
             sideHintSpoken: pages.map { "Mehr: " + $0.map(\.title).joined(separator: ", ") },
-            gestureHint: "◀▶ 10 s · ◀▶ halten: Schnellsuchlauf · waagerecht wischen/Rand drehen: spulen · \(SidePanelGesture.trackHint(trackStyle: trackStyle)) · ⏯ Pause · Zurück beenden")
+            gestureHint: "◀▶ 10 s · ◀▶ halten: Schnellsuchlauf · waagerecht wischen/Rand drehen: spulen · \(SidePanelGesture.trackHint(trackStyle: trackStyle)) · ⏯ Pause · Zurück beenden",
+            targetChapter: scrub.isActive ? SideChapters.rows(engine.chapterMarks, position: scrub.target).first(where: \.isCurrent)?.title : nil,
+            quick: quickButtons, quickActive: quickActive, quickStep: quickStep, sleepRunning: sleep.timer.choice != .off)
+    }
+
+    // MARK: Quick buttons („Stille Bühne“; rules: PlayerCore `QuickButtonStep`)
+
+    private var quickButtons: [PlayerQuickButton] {
+        guard theme.stage else { return [] }
+        return PlayerQuickButton.available(bar: profile.themeLook.player.controlBar, audioTracks: engine.audioTracks.count,
+                                           subtitleTracks: engine.subtitleTracks.count,
+                                           sidePanel: sideExtras?.pages(chapters: engine.chapterMarks.count))
+    }
+
+    /// The bar with the buttons is on screen and nothing else holds the focus.
+    private var quickAvailable: Bool {
+        theme.stage && showOverlay && !showTracks && !leaving && !scrub.isActive && !pauseCard.isVisible && upNext == nil
+            && !skip.holdsFocus && failureNotice == nil && loadError == nil && engine.errorText == nil && !quickButtons.isEmpty
+    }
+
+    private var quickActive: Bool { quick && quickAvailable }
+
+    private func setQuick(_ on: Bool) {
+        quick = on
+        quickChangedAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// ▲/▼ as click or swipe: into the quick buttons, out of them, or the way of the picture (`openTracks`).
+    private func vertical(_ gesture: TrackPanelGesture) {
+        let since = quickChangedAt.map { ProcessInfo.processInfo.systemUptime - $0 }
+        switch QuickButtonStep.decide(gesture, available: quickAvailable, active: quickActive, sinceChange: since) {
+        case .enter: onUserInput(); setQuick(true); poke()
+        case .leave: onUserInput(); setQuick(false); poke()
+        case .leaveAndPass: setQuick(false); openTracks(gesture)
+        case .pass: openTracks(gesture)
+        case .ignore: break
+        }
+    }
+
+    private func pressQuick(_ b: PlayerQuickButton) {
+        quickPressedAt = ProcessInfo.processInfo.systemUptime
+        setQuick(false)
+        switch b {
+        case .audio: openPanel(side: false, guardStyle: trackStyle, column: .audio, via: "Knopf \(b.title)")
+        case .subtitles: openPanel(side: false, guardStyle: trackStyle, column: .subtitles, via: "Knopf \(b.title)")
+        case .chapters: openPanel(side: true, guardStyle: trackStyle, page: .chapters, via: "Knopf \(b.title)")
+        case .sleep: openPanel(side: true, guardStyle: trackStyle, page: .sleep, via: "Knopf \(b.title)")
+        }
     }
 
     /// Task 5.4: "Pausiert, 42:10 von 2:08:00" for VoiceOver.
@@ -936,8 +1004,15 @@ struct PlayerControls<E: PlaybackEngine>: View {
             poke()   // the press shows the control bar (a swipe does not reach onMoveCommand's poke)
             return
         }
-        let via = "\(gesture.logText), \(side ? "Seitenpanel" : trackStyle.title)"
-        switch TrackPanelEntry.decide(style: side ? SidePanelGesture.guardStyle(for: gesture) : trackStyle, gesture: gesture,
+        openPanel(side: side, guardStyle: side ? SidePanelGesture.guardStyle(for: gesture) : trackStyle, gesture: gesture,
+                  via: "\(gesture.logText), \(side ? "Seitenpanel" : trackStyle.title)")
+    }
+
+    /// Opens the track or side panel behind the same guards for a gesture and a quick button (`gesture` nil).
+    private func openPanel(side: Bool, guardStyle: TrackPanelStyle, gesture given: TrackPanelGesture? = nil,
+                           page: SidePanelPage? = nil, column: TrackPanelColumn? = nil, via: String) {
+        let gesture = given ?? (TrackPanelEntry.opens(style: guardStyle, gesture: .clickDown) ? .clickDown : .clickUp)
+        switch TrackPanelEntry.decide(style: guardStyle, gesture: gesture,
                                       leaving: leaving, scrubbing: scrub.isActive, upNextShowing: upNext != nil,
                                       failureShowing: failureNotice != nil, alreadyOpen: showTracks,
                                       skipPromptShowing: skip.holdsFocus, lock: trackLock) {
@@ -953,6 +1028,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
                 subtitle: TrackChoice.active(engine.subtitleTracks, id: engine.activeSubtitleID))
                 + " · \(engine.audioTracks.count) Ton, \(engine.subtitleTracks.count) UT")
             sideOpen = side
+            sidePage = page; trackColumn = column
             showTracks = true
         case .cancelUpNext:
             onUserInput()
@@ -1266,7 +1342,7 @@ struct PlayerControls<E: PlaybackEngine>: View {
         withAnimation(theme.motion.gated(.default)) { showOverlay = true }
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(quick ? 8 : 4))
             if !Task.isCancelled && engine.isPlaying && !scrub.isActive { withAnimation(theme.motion.gated(.default)) { showOverlay = false } }
         }
     }

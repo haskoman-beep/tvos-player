@@ -123,6 +123,8 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
     @ObservedObject var engine: E
     let profile: Profile
     var style: TrackPanelStyle = .topBar
+    /// Column with the first focus (quick button); nil = the first one.
+    var startColumn: TrackPanelColumn? = nil
     /// Adresse der Quelle (für den Dateinamen in der Info-Zeile).
     var sourceURL: URL? = nil
     /// Tonspur-Wechsel gesperrt (nach dem Hintergrund bis Play neu aufgebaut hat).
@@ -175,7 +177,7 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .defaultFocus($focus, TrackPanelLayout.initialSpot(columns))
+        .defaultFocus($focus, TrackPanelLayout.initialSpot(columns, prefer: startColumn))
         .onChange(of: focus) { old, new in
             swipe.spot = new
             // Erster Fokus beim Öffnen (old == nil) ist kein Nutzerschritt.
@@ -201,7 +203,7 @@ struct PlayerTrackPanel<E: PlaybackEngine>: View {
         }
         .task {
             try? await Task.sleep(for: .milliseconds(80))
-            let start = TrackPanelLayout.initialSpot(columns)
+            let start = TrackPanelLayout.initialSpot(columns, prefer: startColumn)
             if !userMoved, focus != start { focus = start }
         }
         .onAppear {

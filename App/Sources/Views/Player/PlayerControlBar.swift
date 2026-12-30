@@ -7,7 +7,8 @@ import PlayerCore
 ///   the timeline.
 /// - `ausfuehrlich`: `standard` plus chapter marks on the timeline and the gesture help line.
 /// Every layout has a low shade behind its content (`ControlBarShade`).
-/// The bar has no focusable element: every remote key keeps reaching the play surface (gestures of Build 198).
+/// The bar has no focusable element: every remote key keeps reaching the play surface (gestures of Build 198). Only
+/// „Stille Bühne“ has round quick buttons between the times; they take the focus while `quickActive` (▼ on the picture).
 struct PlayerControlBar: View {
     struct Content {
         var title: String
@@ -30,12 +31,28 @@ struct PlayerControlBar: View {
         var sideHint: String?
         var sideHintSpoken: String?
         var gestureHint: String
+        /// Name of the chapter at the scrub target, for the flag („Stille Bühne“).
+        var targetChapter: String?
+        var quick: [PlayerQuickButton] = []
+        /// The buttons have the focus instead of the picture.
+        var quickActive = false
+        /// Counts the ◀/▶ presses while they have the focus; the sign of the last step.
+        var quickStep = QuickStep()
+        var sleepRunning = false
     }
+
+    struct QuickStep: Equatable { var count = 0; var forward = true }
 
     let mode: LookControlBar
     let content: Content
     /// Height of the bar's content from the screen bottom (for the subtitle inset; the shade's fade does not count).
     var onHeight: (CGFloat) -> Void = { _ in }
+    var onQuick: (PlayerQuickButton) -> Void = { _ in }
+    /// The focus moved along the buttons: the bar stays.
+    var onQuickMoved: () -> Void = {}
+    /// The focus did not land on a button: back to the picture.
+    var onQuickMissed: () -> Void = {}
+    @FocusState private var quickFocus: PlayerQuickButton?
     @Environment(\.theme) private var theme
 
     static let edgeH: CGFloat = 80
@@ -65,12 +82,14 @@ struct PlayerControlBar: View {
 
     @ViewBuilder private var stack: some View {
         VStack(alignment: .leading, spacing: theme.space.s) {
-            if mode != .minimal { header }
-            timeline
+            // While scrubbing the flag and the preview stand here on the stage.
+            if mode != .minimal { header.opacity(theme.stage && content.scrubTarget != nil ? 0 : 1) }
+            timeline.zIndex(1)   // the flag over the lines above
             times
-            if mode == .ausfuehrlich, theme.stage {
-                hints([Hint("arrow.left.and.right", "10 s · halten: Suchlauf"), Hint("hand.draw", "Wischen: spulen"),
-                       Hint("playpause", "Pause"), Hint("chevron.backward", "Zurück: beenden")])
+            if mode != .minimal, theme.stage {
+                // The line stays without hints too: the name of the focused quick button stands here.
+                hints(mode == .ausfuehrlich ? stageGestures : [Hint("arrow.down", "Knöpfe")])
+                    .opacity(content.quickActive || (mode != .ausfuehrlich && content.quick.isEmpty) ? 0 : 1)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(content.gestureHint)
             } else if mode == .ausfuehrlich {
@@ -94,6 +113,12 @@ struct PlayerControlBar: View {
         if theme.stage { stageHints } else { chips }
     }
 
+    private var stageGestures: [Hint] {
+        [Hint("arrow.left.and.right", "10 s · halten: Suchlauf"), Hint("hand.draw", "Wischen: spulen"),
+         content.quick.isEmpty ? nil : Hint("arrow.down", "Knöpfe"),
+         Hint("playpause", "Pause"), Hint("chevron.backward", "Zurück: beenden")].compactMap { $0 }
+    }
+
     private struct Hint: Hashable {
         let symbol: String
         let text: String
@@ -102,7 +127,7 @@ struct PlayerControlBar: View {
 
     /// „Stille Bühne“: the same ways as `chips`, without boxes: nothing that cannot take the focus looks like a button.
     @ViewBuilder private var stageHints: some View {
-        let list = [content.trackChoice.map { Hint(content.tracksDown ? "arrow.down" : "arrow.up", $0) },
+        let list = [content.trackChoice.map { Hint(!content.tracksDown ? "arrow.up" : content.quick.isEmpty ? "arrow.down" : "waveform", $0) },
                     content.sideHint.map { Hint(content.tracksDown ? "arrow.up" : "arrow.down",
                                                 $0.trimmingCharacters(in: CharacterSet(charactersIn: "▲▼ "))) }].compactMap { $0 }
         if !list.isEmpty {
@@ -149,7 +174,8 @@ struct PlayerControlBar: View {
     private var timeline: some View {
         PlayerTimeline(position: content.position, duration: content.duration, marks: content.marks,
                        chapters: mode == .ausfuehrlich ? content.chapters : [],
-                       scrubTarget: content.scrubTarget, current: content.current)
+                       scrubTarget: content.scrubTarget, current: content.current,
+                       flag: content.scrubTarget.map { TimelineFlag.text(time: PlayerClock.text($0), chapter: content.targetChapter) })
     }
 
     private var times: some View {
@@ -160,6 +186,45 @@ struct PlayerControlBar: View {
         }
         .font(theme.type.font(.rowDetail).monospacedDigit())
         .foregroundStyle(theme.color.primary)
+        .overlay { if theme.stage, !content.quick.isEmpty { quickRow } }
+        .frame(minHeight: theme.stage && mode != .minimal ? StageMetrics.mini : nil)
+    }
+
+    private var quickRow: some View {
+        HStack(spacing: StageMetrics.gap) {
+            ForEach(content.quick, id: \.self) { b in
+                let on = b == .sleep && content.sleepRunning
+                Button { onQuick(b) } label: { Label(b.title, systemImage: on ? "moon.fill" : b.symbol) }
+                    .buttonStyle(StageButtonStyle(kind: .mini, name: b.title, active: on))
+                    .focused($quickFocus, equals: b)
+                    .accessibilityLabel(b.title)
+                    .accessibilityValue(on ? "An" : "")
+            }
+        }
+        .focusSection()
+        .disabled(!content.quickActive)
+        // The player's own `onMoveCommand` around the buttons takes ◀/▶ away from the focus engine: step here, unless
+        // the engine has moved the focus itself.
+        .onChange(of: content.quickStep) { _, step in
+            guard content.quickActive, let from = quickFocus, let i = content.quick.firstIndex(of: from) else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(40))
+                let to = i + (step.forward ? 1 : -1)
+                if quickFocus == from, content.quick.indices.contains(to) { quickFocus = content.quick[to] }
+            }
+        }
+        .onChange(of: quickFocus) { old, new in if old != nil, new != nil { onQuickMoved() } }
+        .task(id: content.quickActive) {
+            guard content.quickActive else { return }
+            // At once and again: the buttons are enabled in this same update (like the skip button).
+            for _ in 0..<4 {
+                if quickFocus == nil { quickFocus = content.quick.first }
+                try? await Task.sleep(for: .milliseconds(60))
+                guard !Task.isCancelled else { return }
+                if quickFocus != nil { return }
+            }
+            onQuickMissed()
+        }
     }
 
     /// VoiceOver text of a short badge.

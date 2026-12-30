@@ -175,8 +175,10 @@ public enum TrackPanelLayout {
     // MARK: Fokus
 
     /// Startfokus: Ton auf der aktiven Spur, ohne Tonspuren die Untertitel-Spalte.
-    public static func initialSpot(_ columns: [TrackPanelColumnModel]) -> TrackPanelSpot? {
-        for c in columns where c.column != .offset && c.column != .look && !c.isLocked {
+    /// `prefer`: the column asked for (quick button „Untertitel“), when it can take the focus.
+    public static func initialSpot(_ columns: [TrackPanelColumnModel], prefer: TrackPanelColumn? = nil) -> TrackPanelSpot? {
+        let order = columns.filter { $0.column == prefer } + columns.filter { $0.column != prefer }
+        for c in order where c.column != .offset && c.column != .look && !c.isLocked {
             if let r = c.entryRow { return TrackPanelSpot(c.column, r) }
         }
         return nil

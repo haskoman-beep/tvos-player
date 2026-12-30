@@ -486,13 +486,18 @@ struct ScrubPreviewCard: View {
     @Environment(\.theme) private var theme
     let duration: Double
     let current: Double
+    @State private var cardSize = CGSize.zero
+    /// Bottom of the card on the stage, above the flag of the timeline.
+    private static let stageBottom: CGFloat = 332
 
     var body: some View {
         GeometryReader { geo in
             if controller.isActive {
                 let d = max(duration, 1), f = min(max(controller.target / d, 0), 1)
                 let cardW: CGFloat = 480, inset: CGFloat = 60
-                let x = min(max(inset + f * (geo.size.width - 2 * inset), cardW / 2 + 20), geo.size.width - cardW / 2 - 20)
+                // The help line can be wider than the picture; the stage keeps the whole card on screen.
+                let half = (theme.stage ? max(cardW, cardSize.width) : cardW) / 2 + 20
+                let x = min(max(inset + f * (geo.size.width - 2 * inset), half), geo.size.width - half)
                 VStack(spacing: 10) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.6))
@@ -511,7 +516,8 @@ struct ScrubPreviewCard: View {
                                 .padding(.horizontal, 12).padding(.vertical, 4)
                                 .background(.white.opacity(0.18), in: Capsule())
                         }
-                        Text(PlayerClock.text(controller.target)).font(.title3.monospacedDigit().bold())
+                        // On the stage the flag at the timeline names the target.
+                        if !theme.stage { Text(PlayerClock.text(controller.target)).font(.title3.monospacedDigit().bold()) }
                         Text(PlayerClock.delta(controller.target - current)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     if controller.holdAtLimit {
@@ -524,7 +530,9 @@ struct ScrubPreviewCard: View {
                 }
                 .padding(14)
                 .overlayCard()   // Task 5.4
-                .position(x: x, y: geo.size.height - (theme.stage ? 340 : 300) - cardW * 9 / 32)   // clear of the handle
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+                .opacity(theme.stage && cardSize == .zero ? 0 : 1)
+                .position(x: x, y: theme.stage ? geo.size.height - Self.stageBottom - cardSize.height / 2 : geo.size.height - 300 - cardW * 9 / 32)
                 .transition(.opacity)
             }
         }
@@ -544,6 +552,9 @@ struct PlayerTimeline: View {
     /// Ziel beim Spulen (nil = kein Spulen); dann zeigt `position` die laufende Stelle als dünnen Strich.
     var scrubTarget: Double? = nil
     var current: Double = 0
+    /// „Stille Bühne“: text of the white flag above the scrub target; nil = none.
+    var flag: String? = nil
+    @State private var flagWidth: CGFloat = 0
     @Environment(\.theme) private var theme
 
     /// „Stille Bühne“: 10 pt, 12 while scrubbing; muted segments, rounded with the bar.
@@ -573,8 +584,33 @@ struct PlayerTimeline: View {
                 }
             }
             .frame(maxHeight: .infinity, alignment: .center)
+            .overlay(alignment: .topLeading) {
+                if scrubTarget != nil, let flag { stageFlag(flag, fraction: shown, bar: w) }
+            }
         }
         .frame(height: 22)
+    }
+
+    /// Time and chapter of the scrub target over its handle; kept inside the bar at both ends, its stem at the target.
+    private func stageFlag(_ text: String, fraction: Double, bar: CGFloat) -> some View {
+        let stem: CGFloat = 12
+        return ZStack(alignment: .bottomLeading) {
+            Rectangle().fill(.white).frame(width: 4, height: stem + 6)
+                .offset(x: min(max(CGFloat(fraction) * bar - 2, 24), max(24, bar - 28)))
+            Text(text).font(theme.type.stage(30, .bold)).monospacedDigit().lineLimit(1)
+                .foregroundStyle(Theme.Stage.ink)
+                .padding(.horizontal, 24).padding(.vertical, 6)
+                .background(.white, in: Capsule())
+                .frame(maxWidth: bar, alignment: .leading)
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { flagWidth = $0 }
+                .offset(x: TimelineFlag.leading(fraction: fraction, bar: bar, flag: flagWidth), y: -stem)
+                .opacity(flagWidth > 0 ? 1 : 0)
+        }
+        .frame(width: bar, height: 60, alignment: .bottomLeading)
+        .offset(y: -64)   // clear of the handle
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private static func stageColor(_ k: SkipSegment.Kind) -> Color {

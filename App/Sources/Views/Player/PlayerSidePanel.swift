@@ -138,7 +138,7 @@ extension PlayerControls {
     /// Content of the player's cover when the side panel is open. Actions that leave the player run only after the
     /// cover is gone (`runSideAfterClose`), so two presentations never close at the same time.
     @ViewBuilder func sidePanel(_ extras: PlayerExtras) -> some View {
-        PlayerSidePanel(engine: engine, extras: extras, sourceURL: url, scrubbing: { scrub.isActive },
+        PlayerSidePanel(engine: engine, extras: extras, sourceURL: url, scrubbing: { scrub.isActive }, startPage: sidePage,
                         onSeek: { t in sideAfterClose = { sidePanelSeek(t) } },
                         onEpisode: { r in
                             guard let links = extras.links else { return }
@@ -239,6 +239,8 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
     /// The user is scrubbing (then the preview session is theirs; the chapter stills do not end it).
     var scrubbing: () -> Bool = { false }
     var gesture: String = ""
+    /// Opens on this page (quick button); Back leads to the list.
+    var startPage: SidePanelPage? = nil
     let onSeek: (Double) -> Void
     let onEpisode: (PlayRequest) -> Void
     let onSource: (StreamItem) -> Void
@@ -304,6 +306,7 @@ struct PlayerSidePanel<E: PlaybackEngine>: View {
         .defaultFocus($focus, initialFocus)
         .onAppear {
             nav = SidePanelNav(entries: entries)
+            if let startPage, entries.contains(where: { $0.page == startPage }) { nav.open(startPage) }
             season = SideEpisodes.initialSeason(current: extras.request?.season, in: extras.episodes)
             RemoteLog.info("player", "Seitenpanel auf (\(gesture)) · " + entries.map(\.title).joined(separator: ", "))
             refocus()
