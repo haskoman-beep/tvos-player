@@ -21,6 +21,11 @@ struct StreamListView: View {
     /// used autostart is also kept in `StreamListAutostarts` (survives a rebuild of the TabView).
     @State private var autostartDone = false
     @State private var fallbacks = 0
+    /// The list started playback by itself, and since when; something else starts after this player (`SourceListExit`).
+    @State private var autostarted = false
+    @State private var playingSince = Date.distantPast
+    @State private var continues = false
+    @Environment(\.dismiss) private var dismiss
     /// „Noch da?“-Zähler, Addon je Quelle, offene Abfrage (StillWatchingPrompt.swift).
     @State private var autoNext = AutoNextState()
     /// Welle D-b (M3): veralteter, lückenhafter Stand gezeigt, die Erneuerung läuft und wird übernommen.
@@ -112,6 +117,7 @@ struct StreamListView: View {
                         Button {
                             fallbacks = 0; nextNote = nil; AutoNextState.userInput($autoNext); autoNext.ask = nil
                             PlaybackStability.shared.timing.markTap()
+                            autostarted = false
                             playing = entry.stream
                         } label: {
                             StreamRow(addon: showAddon ? entry.addon : nil, stream: entry.stream, traits: traits(entry.stream)).opacity(failed.contains(entry.stream.id) ? 0.4 : 1)
@@ -250,6 +256,7 @@ struct StreamListView: View {
                     if await autostartAfterPush(since: appeared) {
                         entryFocusDone = true   // Review F-c M3: Rückkehr regelt focusAfterPlayer, nicht der Eintritt
                         startNote = pick.note.map { (s.id, $0) }
+                        autostarted = true
                         playing = s
                     }
                 } else {
@@ -266,6 +273,7 @@ struct StreamListView: View {
                     RemoteLog.info("play", "Beste Wahl startet\(same == nil ? " (neu gewählt)" : ""): \(s.name ?? "") \(s.label.prefix(60))")
                     if await autostartAfterPush(since: appeared) {
                         entryFocusDone = true
+                        autostarted = true
                         playing = s
                     }
                 } else {
@@ -303,6 +311,8 @@ struct StreamListView: View {
         .onChange(of: playing) { old, s in
             if s == nil, let old { closedPlayer = old; sideStart = nil; startNote = nil }
             guard let s else { return }
+            continues = false
+            playingSince = Date()
             // Addon aus der Liste, sonst das bei der nächsten Folge gemerkte (sonst „Addon nicht installiert“ beim Neuauflösen).
             model.rememberSource(current ?? request, stream: s,
                                  addon: streams.first { $0.stream.id == s.id }?.addon ?? autoNext.addons[s.id] ?? "")
@@ -410,6 +420,12 @@ extension StreamListView {
         if PostPlayRoute.flushNow() { closedPlayer = nil; return }   // wave P-a: card pick → its detail page, no focus move
         guard let old = closedPlayer else { return }
         closedPlayer = nil
+        let played = (model.progress.entries[(current ?? request).id]?.updated ?? .distantPast) >= playingSince
+        if SourceListExit.closes(autostarted: autostarted, played: played, failed: !failed.isEmpty, continues: continues) {
+            RemoteLog.info("nav", "Quellenliste schließt mit dem Player (selbst gestartet)")
+            dismiss()
+            return
+        }
         focusAfterPlayer(old)
     }
 
@@ -474,6 +490,7 @@ extension StreamListView {
                         sources: { streams }, failed: { failed },
                         switchSource: { next, held in
                             fallbacks = 0; AutoNextState.userInput($autoNext); autoNext.ask = nil
+                            continues = true
                             playing = nil
                             Task {
                                 await playerClosed(atLeast: 900)
@@ -524,6 +541,7 @@ extension StreamListView {
     func ended(_ stream: StreamItem, autoplay: Bool = true) {
         playing = nil
         guard autoplay, model.profile.autoplayNext, let next = (current ?? request).nextRequest else { return }
+        continues = true
         if autoNext.promptDue(model.profile) {
             RemoteLog.info("player", "Noch da?: nach \(autoNext.counter.autoStarts) automatischen Folgen, vor \(next.title)")
             // Erst nach dem Schließen des Players zeigen (Alert während der Cover-Animation geht verloren).
@@ -541,6 +559,7 @@ extension StreamListView {
 
     /// Quellen der nächsten Folge holen und die zum laufenden Release passende starten (Rückfall: Listenreihenfolge).
     func startNext(_ next: PlayRequest, after stream: StreamItem, auto: Bool) {
+        continues = true
         nextNote = "Nächste Folge wird gesucht: \(next.title) …"
         let ref = autoNext.releaseProfile(stream, listAddon: streams.first { $0.stream.id == stream.id }?.addon)
         Task {

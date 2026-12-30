@@ -107,6 +107,17 @@ public enum SourceFocus {
     }
 }
 
+/// Leaving the player: does the source list below close too?
+public enum SourceListExit {
+    /// - `autostarted`: the list started the source by itself (resume, „Sofort abspielen“); the user never chose here.
+    /// - `played`: something really played; backing out of a source that never came up leads to the choice.
+    /// - `failed`: a source failed: the list stays for another choice.
+    /// - `continues`: something starts next (next episode, other source, a question on screen).
+    public static func closes(autostarted: Bool, played: Bool, failed: Bool, continues: Bool) -> Bool {
+        autostarted && played && !failed && !continues
+    }
+}
+
 /// Menu im Player (Plan §3.1, N5): offene Überlagerung schließt nur sich selbst, erst bei freiem Bild verlässt
 /// Menu den Player. Spulen und Überspringen-Knopf prüft der Player vorher selbst (unverändert).
 public enum PlayerMenuStep: Hashable, Sendable {

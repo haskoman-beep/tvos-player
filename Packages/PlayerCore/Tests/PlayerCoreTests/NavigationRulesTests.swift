@@ -133,3 +133,19 @@ private let twoSeasons = [ep(1, 1), ep(1, 2), ep(1, 3), ep(2, 1), ep(2, 2)]
     #expect(PlayerMenuStep.decide(upNext: false, controlsVisible: true, hasPicture: false, failed: false) == .leave)
     #expect(PlayerMenuStep.decide(upNext: true, controlsVisible: true, hasPicture: true, failed: true) == .leave)
 }
+
+// MARK: Source list the user never opened
+
+@Test func autostartedListClosesWithItsPlayer() {
+    #expect(SourceListExit.closes(autostarted: true, played: true, failed: false, continues: false))
+}
+
+@Test func listStaysWhenOpenedByHandAfterAFailureOrWhileSomethingFollows() {
+    #expect(!SourceListExit.closes(autostarted: false, played: true, failed: false, continues: false))
+    #expect(!SourceListExit.closes(autostarted: true, played: true, failed: true, continues: false))
+    #expect(!SourceListExit.closes(autostarted: true, played: true, failed: false, continues: true))
+}
+
+@Test func listStaysWhenTheSourceNeverCameUp() {
+    #expect(!SourceListExit.closes(autostarted: true, played: false, failed: false, continues: false))
+}
